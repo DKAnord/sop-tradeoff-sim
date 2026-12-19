@@ -1,86 +1,90 @@
-# ChainCraft — S&OP Trade-Off Lab
+# ChainCraft — Enterprise IBP Control Tower
 
-An interactive, zero-dependency, browser-first **Sales & Operations Planning (S&OP) Trade-Off Explorable** and **12-Month Season Challenge Simulation Game** powered by a deterministic Operations Research (OR) Pareto optimizer.
+An interactive, zero-dependency, browser-first **Integrated Business Planning (IBP) Control Tower**, **12-Month Executive Simulation Game**, and **Deterministic Pareto Trade-Off Explorer**.
 
-- **100% Offline & Zero External Dependencies:** Pure ESM JavaScript, semantic HTML, modern CSS custom properties, inline SVG charts, and native Canvas2D export. Zero CDNs, zero trackers, zero build step.
-- **Dual Mode:**
-  1. **Sandbox Explorable:** Manipulate 5 core S&OP levers (Air-Chase Share, Safety Stock Cover, Ocean Lead Time, Q4 Markdown Trigger, Demand Volatility) and compare your policy live against **630 swept candidates** and exact **2D Pareto frontiers** (`EBT vs. CO₂e` and `EBT vs. Working Capital`).
-  2. **12-Month Season Challenge:** Steer a fictional €24M European consumer goods brand from January through December across 4 scenarios and curated supply chain shocks while racing a **Shadow OR Optimizer Bot** on the exact same seeded demand stream. Finishes with a **Boardroom End-of-Year Review** and downloadable **1200×675 LinkedIn PNG Score Card**.
+- **Live Demo:** [https://dkanord.github.io/sop-tradeoff-sim/](https://dkanord.github.io/sop-tradeoff-sim/)
+- **Source Repository:** [https://github.com/DKAnord/sop-tradeoff-sim](https://github.com/DKAnord/sop-tradeoff-sim)
+- **100% Offline & Zero External Dependencies:** Pure ESM JavaScript, semantic HTML, CSS custom properties, inline SVG visualizations, and native Canvas2D export. Zero CDNs, zero trackers, zero backend, zero build step.
 
 ---
 
-## Architecture
+## Progressive Disclosure: Simple on Top, Deep Underneath
+
+ChainCraft boots directly into the **12-Month IBP Game** in **Executive (Simple)** mode so any visitor can steer a €24M European consumer goods business inside 10 seconds — while keeping a full **5-Stage Deep IBP Workbench** one click away.
+
+1. **Executive (Simple) Cockpit (Default):**
+   - Pick a scenario and seed, monitor the 12-month progress strip and live supply chain shocks.
+   - Make **4 core executive calls**: Stat ↔ Sales Consensus slider, Ops Pushback 1-click Response selector, Air-Chase Expedite %, and Pricing / Markdown stance.
+   - Scan the compact 4-tier Supply Network mini-graph and live **You vs. OR Bot** scoreboard, then click **Commit Month →** or **Go Deeper: Open 5-Stage IBP Cycle ▾**.
+2. **Deep IBP Workbench (5-Stage Stepper):**
+   - **Stage 1 — Statistical Model Fit Arena:** Compare 5 real mathematical forecasting models (*Seasonal Naive*, *Holt-Winters ETS*, *Damped Trend*, *Driver-Regressed ML*, *Inverse-WAPE Ensemble*) with live WAPE, Bias, FVA, and P10–P50–P90 fan chart.
+   - **Stage 2 — Sales Input vs. Stat Baseline Consensus:** Audit commercial stakeholder proposals (`VP Retail & Wholesale`, `Head of D2C E-Com`, `Key Account Lead`) to uncover evidence strength (`strong` / `mixed` / `weak`), apply **Auto-Debias**, or override consensus weight per product family.
+   - **Stage 3 — Supply Graph & Operations Pushback:** Inspect the interactive 4-tier Supply Chain Graph (*Suppliers → Freight Lanes → Regional Hubs → Channels*), click any node for causal utilization impact, tune Hub Shift % & Pull-Forward %, track frozen-window Late-Churn tax, and choose from 4 Operations Pushback strategies.
+   - **Stage 4 — Zero-Plug PVM Bridge & Executive Debate:** Reconcile gap-to-budget in an exact Price–Volume–Mix waterfall (`Residual: €0.00`), weigh stances across 4 C-Suite personas (`CFO`, `CSCO`, `CCO`, `CSO`), and adopt one of 3 Pareto-ranked Pre-S&OP decision packages in one click.
+   - **Stage 5 — MBR Sign-Off, Vintage Sailing & Decision Log:** Review cumulative Vintage Forecast Value Add (FVA) vs. Late-Churn tax, inspect the `DEC-01..12` closed-loop log, and sign off the month.
+3. **Boardroom End-of-Year Review & Score Card Studio:**
+   - Full **You vs. OR Optimizer Bot** scorecard (`S+` to `D` rank, executive archetype, EBT, Working Capital, Fill Rate, CO₂e, Net FVA, Org Alignment), Vintage FVA family accountability, closed-loop decision post-mortem, Top 3 Coaching Insights, and a local `1200×675` Canvas PNG export.
+4. **Sandbox Explorable:**
+   - Sweep 5 operational levers plus **Sales Bias %** and **Auto-Debias** across 4 shock presets, watching hundreds of policies map onto live **EBT vs. CO₂e** and **EBT vs. Working Capital** Pareto frontiers with a 12-month trajectory chart.
+
+---
+
+## 5-Stage IBP Cycle Architecture
 
 ```mermaid
 flowchart LR
-  UI["src/ui/app.mjs (Mode Router & Theme)"] --> SB["sandbox-view.mjs"]
-  UI --> GM["game-view.mjs"]
-  SB --> OPT["src/engine/optimizer.mjs (Pareto Sweep)"]
-  SB --> CH["charts.mjs (SVG Pareto + Trajectory)"]
-  OPT --> MOD["src/engine/model.mjs (Mulberry32 + Physics)"]
-  GM --> GE["src/engine/game.mjs (12-Turn + Shadow Bot)"]
-  GM --> RV["game-review.mjs"]
-  RV --> SC["scorecard.mjs (1200×675 Canvas PNG)"]
-  GE --> MOD
-  GE --> EV["game-eval.mjs (Grades & Coaching)"]
-  GE --> SH["src/engine/shocks.mjs (Scenarios & Shock Deck)"]
+  S1["Stage 1: Statistical Arena<br/>5 Real Models & Fan Chart"] --> S2["Stage 2: Demand Consensus<br/>Audit Evidence & Debias"]
+  S2 --> S3["Stage 3: Supply Graph & Ops<br/>Hubs, Lanes & Pushback"]
+  S3 --> S4["Stage 4: Zero-Plug PVM Bridge<br/>4 C-Suite & Pre-S&OP Options"]
+  S4 --> S5["Stage 5: MBR Sign-Off<br/>Vintage FVA & DEC Log"]
+  S5 -->|"Closed-Loop Feedback<br/>Trust, Bias & Late-Churn"| S1
 ```
 
-Every simulation module under `src/engine/` is pure ESM shared identically between the browser app and `node --test`.
+Every simulation, statistical, optimization, graph, and financial reconciliation module under `src/engine/` is pure ESM shared identically between the browser UI and `node --test`.
 
 ---
 
-## Baseline Economics (€24M European Consumer Goods)
+## Core Physics & Mathematical Formulations
 
-| Parameter | Baseline Value | Notes |
-| --- | --- | --- |
-| Annual Revenue Baseline | €24,000,000 | 600,000 units/yr across 12 seasonal months |
-| Average Selling Price (ASP) | €40.00 / unit | Markdown `-28%`, clearance recovery €16.50, salvage €8.50 |
-| Unit Landed COGS (ex-freight) | €18.00 / unit | Used for inventory & pipeline working capital valuation |
-| Unit Packaged Mass | 1.6 kg / unit | `0.0016 t / unit` for GLEC freight emission accounting |
-| Fixed SG&A / Overhead | €740,000 / month | €8.88M / yr |
-| Working Capital WACC | 18% annual | `1.5% / month` on avg on-hand + in-transit pipeline value |
-| Warehousing Fee | €0.18 / unit / month | Scales up during port congestion shocks |
-| Stockout Penalty | €6.50 / unit | Emergency SLA / expedite / lost-LTV charge beyond lost margin |
+### 1. Statistical Forecasting & Forecast Value Add (FVA)
+All five models execute live against generated multi-year seasonal history for 3 product families (*Core Essentials*, *Seasonal Line*, *Hero Launches*):
+- **WAPE:** `WAPE = Σ |Actual − Forecast| / Σ Actual`
+- **Bias:** `Bias = Σ (Forecast − Actual) / Σ Actual`
+- **Gross FVA vs. Naive:** `FVA = WAPE(Naive) − WAPE(Model)` (positive = value added in percentage points)
+- **Inverse-WAPE Ensemble:** Weighted blend of ETS, Damped Trend, and Driver-Regressed ML using `wᵢ = (1 / max(WAPEᵢ, ε)) / Σ (1 / max(WAPEⱼ, ε))`
+- **Vintage Sailing Net FVA:** Tracks forecast accuracy across horizons minus late frozen-window plan churn (`Net FVA = Gross FVA − Late-Churn Penalty`)
 
-### Exact Inventory Conservation
-
-Each monthly transition tracks discrete integer arrival buckets allocated across fractional ocean lead time `L = leadTimeDays / 30`. Air-chase replenishment arrives inside the same month. Across every 12-month Sandbox run:
+### 2. Zero-Plug Price–Volume–Mix (PVM) Financial Bridge
+Month-level EBT variance vs. target budget reconciles identically through price, volume, mix, freight/expedite, markdown, holding/WACC, carbon, and late-churn components:
 
 ```text
-initialOnHand + initialPipeline + totalOrderedOcean + totalOrderedAir
-  === totalFullPriceSales + totalMarkdownSales + totalLiquidated + endOnHand + endPipeline
+EBT(Actual) − EBT(Budget) = Σ Bridge Steps    |    Residual = €0.00
 ```
 
-Conservation residual is verified to `< 1e-5` units in automated tests.
+### 3. GLEC Freight Emissions & EU ETS Pricing
+Baseline synthetic enterprise: **€24M annual revenue** (600,000 units/yr, blended €40 ASP, €18 landed COGS, 1.6 kg packaged mass/unit).
 
-### Freight Cost & GLEC Carbon Methodology
-
-| Mode | Base Freight | Distance (Baseline) | GLEC Factor | Emissions per Unit (1.6 kg) |
+| Mode | Base Freight | Emission Factor | Per-Unit CO₂e | Carbon Cost (@ €85/tCO₂e) |
 | --- | --- | --- | --- | --- |
-| Ocean | €0.85 / unit | 18,500 km (+325 km/d past 35d) | `0.015 kg CO₂e / (t·km)` | **0.444 kg CO₂e / unit** |
-| Air-Chase | €5.50 / unit | 9,500 km | `0.60 kg CO₂e / (t·km)` | **9.120 kg CO₂e / unit** |
+| Ocean | €0.85 / unit | `0.015 kg CO₂e / (t·km)` | **0.444 kg** | €0.038 / unit |
+| Nearshore | €2.60 / unit flex | road/short-sea blend | **1.150 kg** | €0.098 / unit |
+| Air-Chase | €5.50 / unit | `0.60 kg CO₂e / (t·km)` | **9.120 kg** | €0.775 / unit |
 
-Air freight is **20.5× more carbon-intensive per unit** than baseline ocean shipping. Default EU ETS carbon pricing is **€85 / tCO₂e** (surging to €130 / tCO₂e under the Carbon Tax Shock preset and scenario).
-
-### Composite Balanced Score (0–100)
-
-- **35%** EBT Margin (`0%` → 0, `16%` → 100)
-- **25%** Service Level / Fill Rate (`78%` → 0, `100%` → 100)
-- **20%** Peak Working Capital Efficiency (`€4.2M` → 0, `€1.3M` → 100)
-- **20%** Freight Carbon Intensity (`3.6 kg/u` → 0, `0.4 kg/u` → 100)
+Air-chase expedite freight emits **20.5× more CO₂e per unit** than baseline ocean shipping.
 
 ---
 
 ## Running Locally
 
-Serve the repo with any static HTTP server (needed for ES modules):
+Serve the repository with any static HTTP server (required for native ES modules):
 
 ```bash
-python3 -m http.server 8080
+python3 -m http.server 8093
 ```
 
-Then open `http://localhost:8080`. Keyboard shortcuts: `1` Sandbox Explorable, `2` 12-Month Season Challenge, `T` Light / Dark theme.
+Open `http://localhost:8093`.
+
+Keyboard shortcuts: `1` 12-Month IBP Game · `2` Sandbox Explorable · `D` Toggle Executive / Deep Workbench · `T` Toggle Light / Dark theme.
 
 ## Verification & Checks
 
@@ -90,11 +94,11 @@ Requires Node.js >= 20 (zero npm dependencies):
 node scripts/check.mjs
 ```
 
-This enforces:
-1. `< 400` lines on every authored `.mjs`, `.js`, `.css`, and `.html` file
-2. Zero external CDN URLs or remote assets
-3. Zero sensitive/private strings across source and docs
-4. Full `node --test` suite (`tests/model.test.mjs`, `tests/optimizer.test.mjs`, `tests/game.test.mjs`)
+Runs:
+1. Strict `< 400` line modularity check on every `.mjs`, `.js`, `.css`, and `.html` file
+2. Zero external CDN URL / remote asset check
+3. Dynamic clean-room, privacy, and secret scan
+4. Full `node --test` unit and integration suite (`tests/*.test.mjs`)
 
 ## License
 

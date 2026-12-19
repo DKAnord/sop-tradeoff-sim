@@ -57,4 +57,21 @@ test('solver returns valid Balanced, Max-EBT, Low-Carbon policies and exact delt
   assert.ok(res.paretoWc.length >= 4);
   assert.equal(res.deltasVsBalanced.ebtEur, res.human.kpis.ebtEur - res.balancedSim.kpis.ebtEur);
   assert.equal(res.deltasVsBalanced.co2Tonnes, Number((res.human.kpis.co2Tonnes - res.balancedSim.kpis.co2Tonnes).toFixed(1)));
+  assert.ok(Number.isFinite(res.balanced.peakHubUtilPct));
+  assert.ok(Number.isFinite(res.deltasVsBalanced.peakHubUtilPct));
+});
+
+test('optimizer exposes debiasing uplift when human applies un-debiased optimism bias', () => {
+  const res = solvePareto({
+    airChasePct: 10,
+    safetyWeeks: 3.5,
+    leadTimeDays: 36,
+    markdownWeek: 7,
+    demandVolatility: 20,
+    salesBiasPct: 20,
+    autoDebias: false,
+  });
+  assert.ok(res.evaluatedCount === 630);
+  assert.ok(res.balanced.balancedScore >= res.humanPoint.balancedScore);
+  assert.ok(res.balanced.peakWorkingCapitalEur < res.humanPoint.peakWorkingCapitalEur);
 });

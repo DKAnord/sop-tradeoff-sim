@@ -91,3 +91,15 @@ test('extreme / NaN inputs are cleanly clamped with zero NaN or Infinity', () =>
     assert.ok(Number.isFinite(val), `expected finite KPI, got ${val}`);
   }
 });
+
+test('sales optimism bias inflates working capital while autoDebias restores efficiency', () => {
+  const unbiased = simulateSeason({ ...DEFAULT_LEVERS, salesBiasPct: 0, autoDebias: false }, { seed: 2026 });
+  const biased = simulateSeason({ ...DEFAULT_LEVERS, salesBiasPct: 22, autoDebias: false }, { seed: 2026 });
+  const debiased = simulateSeason({ ...DEFAULT_LEVERS, salesBiasPct: 22, autoDebias: true }, { seed: 2026 });
+
+  assert.ok(biased.kpis.peakWorkingCapitalEur > unbiased.kpis.peakWorkingCapitalEur);
+  assert.ok(biased.kpis.peakHubUtilPct > unbiased.kpis.peakHubUtilPct);
+  assert.ok(debiased.kpis.peakWorkingCapitalEur < biased.kpis.peakWorkingCapitalEur);
+  assert.ok(Math.abs(debiased.kpis.effectiveSalesBiasPct) < Math.abs(biased.kpis.effectiveSalesBiasPct));
+  assert.ok(biased.conservation.residual < 1e-5);
+});

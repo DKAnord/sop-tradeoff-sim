@@ -1,53 +1,159 @@
 /**
- * ChainCraft — Game End-of-Year Evaluation, Archetype & Coaching
+ * ChainCraft — End-of-Year Evaluation, Ranks, Archetypes, Coaching & IBP P&L Helpers
+ * Supports both legacy Sandbox/Game summaries and the 5-Stage IBP Control Tower.
  */
+
+import { ANNUAL_BASE_UNITS, CHANNELS, FAMILIES, FAMILY_IDS, GLEC_FACTORS, SEASONALITY_WEIGHTS } from './catalog.mjs';
+import { clamp, round } from './rng.mjs';
+import { summarizeVintageMetrics } from './vintage-fva.mjs';
+
+export const CHANNEL_MARGIN_MULT = CHANNELS.reduce((s, c) => s + c.share * c.marginMult, 0);
+export const FIXED_OPEX_EUR = 740_000;
+export const ANNUAL_WACC = 0.18;
+export const HOLDING_FEE_PER_UNIT_MO = 0.18;
+export const STOCKOUT_PENALTY_EUR = 6.5;
+
+export const MARKDOWN_ACTIONS = Object.freeze({
+  hold: Object.freeze({ id: 'hold', label: 'Hold Full Price', priceFactor: 1.0, demandLift: 1.0 }),
+  targeted: Object.freeze({ id: 'targeted', label: 'Targeted -15%', priceFactor: 0.85, demandLift: 1.12 }),
+  clearance: Object.freeze({ id: 'clearance', label: 'Clearance -30%', priceFactor: 0.68, demandLift: 1.28 }),
+});
+
+export function sumFamilyUnits(map) {
+  return FAMILY_IDS.reduce((s, f) => s + Math.max(0, Number(map?.[f]) || 0), 0);
+}
+
+export function sumActorPipeline(actor, afterMonth) {
+  let total = 0;
+  for (const fid of FAMILY_IDS) {
+    const arr = actor.pipelineByFamily[fid];
+    for (let i = afterMonth + 1; i < arr.length; i += 1) total += arr[i] || 0;
+  }
+  return total;
+}
+
+export function calcIbpBalancedScore({ ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur, co2PerUnitKg }) {
+  const m = clamp((ebtMarginPct / 18) * 100, 0, 100);
+  const s = clamp(((serviceLevelPct - 78) / 22) * 100, 0, 100);
+  const w = clamp(((4_600_000 - peakWorkingCapitalEur) / 3_200_000) * 100, 0, 100);
+  const c = clamp(((3.6 - co2PerUnitKg) / 3.2) * 100, 0, 100);
+  return round(0.35 * m + 0.25 * s + 0.20 * w + 0.20 * c, 1);
+}
+
+export function buildBudgetBaseline(scenario) {
+  return Array.from({ length: 12 }, (_, m) => {
+    const total = Math.round((ANNUAL_BASE_UNITS / 12) * SEASONALITY_WEIGHTS[m]);
+    const revenueEur = Math.round(FAMILIES.reduce((s, f) => s + total * f.share * f.aspEur * CHANNEL_MARGIN_MULT, 0));
+    const cogsEur = Math.round(FAMILIES.reduce((s, f) => s + total * f.share * f.cogsEur, 0));
+    const freightEur = Math.round(total * 0.94 * 0.85 + total * 0.06 * 2.6);
+    const carbonCostEur = Math.round(((total * GLEC_FACTORS.oceanKgPerUnit * 1.08) / 1000) * scenario.baseCarbonPriceEur);
+    const holdingEur = Math.round(total * 0.85 * 17.8 * (ANNUAL_WACC / 12) + total * 0.65 * HOLDING_FEE_PER_UNIT_MO);
+    const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur - FIXED_OPEX_EUR;
+    return {
+      monthIdx: m, unitsSold: total, avgAspEur: revenueEur / Math.max(1, total), revenueEur, cogsEur,
+      freightEur, carbonCostEur, holdingEur, stockoutPenaltyEur: 0, liquidationLossEur: 0,
+      churnAndOpsEur: 0, fixedOpexEur: FIXED_OPEX_EUR, ebtEur,
+    };
+  });
+}
+
+/**
+ * Single-month P&L & physical inventory math (guarantees throughput cap NEVER erases stock).
+ */
+export function computeMonthPnl({ actor, monthIdx, demandByFamily, shockFx, decision, constraints, isDec }) {
+  const md = MARKDOWN_ACTIONS[decision.markdownAction] || MARKDOWN_ACTIONS.hold;
+  const demandMult = Number(shockFx.demandMult ?? 1.0) * md.demandLift;
+  const priceBonus = Number(shockFx.priceBonusEur ?? 0);
+  const arrivalsThisMonth = FAMILY_IDS.reduce((s, f) => s + (actor.pipelineByFamily[f][monthIdx] || 0), 0);
+  const onHandStart = sumFamilyUnits(actor.onHandByFamily);
+  const instantAir = Number(shockFx.instantAirUnits ?? 0);
+  const leadMonths = Math.max(0.5, clamp(actor.leadTimeDays + (shockFx.leadTimeDelta || 0), 25, 75) / 30);
+  const sameMonthOcean = leadMonths < 1 ? constraints.oceanUnits * (1 - leadMonths) : 0;
+
+  const physicalAvailable = onHandStart + arrivalsThisMonth + sameMonthOcean + constraints.airUnits + constraints.nearshoreUnits + instantAir;
+  const throughputCap = Math.max(0, constraints.constrainedSupplyUnits + onHandStart * 0.88);
+  const demandTotal = Math.max(4_000, Math.round(sumFamilyUnits(demandByFamily) * demandMult));
+  const rawDemSum = Math.max(1, sumFamilyUnits(demandByFamily));
+  const salesTotal = Math.min(physicalAvailable, throughputCap, demandTotal);
+  const stockoutTotal = Math.max(0, demandTotal - salesTotal);
+  let endOnHand = Math.max(0, physicalAvailable - salesTotal);
+  let liquidated = 0;
+  if (isDec && endOnHand > 22_000) {
+    liquidated = endOnHand - 22_000;
+    endOnHand = 22_000;
+  }
+
+  let revenueEur = 0;
+  let cogsEur = 0;
+  let liquidationLossEur = 0;
+  for (const fam of FAMILIES) {
+    const share = (demandByFamily[fam.id] || 0) / rawDemSum;
+    revenueEur += salesTotal * share * (fam.aspEur + priceBonus) * CHANNEL_MARGIN_MULT * md.priceFactor;
+    cogsEur += salesTotal * share * fam.cogsEur;
+    liquidationLossEur += liquidated * share * (fam.cogsEur * fam.markdownLoss + 2.5);
+  }
+  revenueEur = Math.round(revenueEur);
+  cogsEur = Math.round(cogsEur);
+  liquidationLossEur = Math.round(liquidationLossEur);
+
+  const effCarbon = Number(shockFx.carbonPriceSet ?? shockFx.carbonPriceEur ?? actor.carbonPriceEur);
+  const orderTotal = constraints.oceanUnits + constraints.airUnits + constraints.nearshoreUnits;
+  const freightEur = Math.round(constraints.oceanUnits * 0.85 + (constraints.airUnits + instantAir) * 5.5 + constraints.nearshoreUnits * 2.6);
+  const co2Tonnes = round(constraints.co2Tonnes + (instantAir * GLEC_FACTORS.airKgPerUnit) / 1000, 2);
+  const carbonCostEur = Math.round(co2Tonnes * effCarbon);
+  const pipeNow = sumActorPipeline(actor, monthIdx) + constraints.oceanUnits - sameMonthOcean;
+  const workingCapitalEur = Math.round((endOnHand + Math.max(0, pipeNow) * 0.82) * 17.8);
+  const whFactor = Number(shockFx.warehouseFactorSet ?? actor.warehouseFactor);
+  const holdingEur = Math.round(workingCapitalEur * (ANNUAL_WACC / 12) + ((onHandStart + endOnHand) * 0.5) * HOLDING_FEE_PER_UNIT_MO * whFactor);
+  const stockoutPenaltyEur = Math.round(stockoutTotal * STOCKOUT_PENALTY_EUR);
+  const churnAndOpsEur = Math.round(constraints.frozenChurnTaxEur + Math.max(0, constraints.opsResponseCostEur) + (shockFx.cashDeltaEur ? -Math.round(shockFx.cashDeltaEur) : 0));
+  const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur - stockoutPenaltyEur - liquidationLossEur - churnAndOpsEur - FIXED_OPEX_EUR;
+  const serviceLevelPct = round(Math.min(100, ((demandTotal - stockoutTotal) / Math.max(1, demandTotal)) * 100), 1);
+  const co2PerUnitKg = round((co2Tonnes * 1000) / Math.max(1, orderTotal + instantAir), 2);
+  const ebtMarginPct = revenueEur > 0 ? (ebtEur / revenueEur) * 100 : 0;
+
+  return {
+    unitsSold: Math.round(salesTotal), exactSold: salesTotal, exactLiquidated: liquidated, exactEndOnHand: endOnHand,
+    exactSameMonthOcean: sameMonthOcean, exactInstantAir: instantAir,
+    demandUnits: demandTotal, stockoutUnits: Math.round(stockoutTotal), liquidatedUnits: Math.round(liquidated),
+    endOnHand: Math.round(endOnHand), workingCapitalEur, revenueEur, cogsEur, freightEur, carbonCostEur,
+    holdingEur, stockoutPenaltyEur, liquidationLossEur, churnAndOpsEur, fixedOpexEur: FIXED_OPEX_EUR,
+    ebtEur, ebtMarginPct: round(ebtMarginPct, 2), serviceLevelPct, co2Tonnes, co2PerUnitKg,
+    balancedScore: calcIbpBalancedScore({ ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur: workingCapitalEur, co2PerUnitKg }),
+  };
+}
+
+export function summarizeIbpActor(actor) {
+  const vs = summarizeVintageMetrics(actor.vintage);
+  const ebtMarginPct = actor.cumRevenueEur > 0 ? (actor.cumEbtEur / actor.cumRevenueEur) * 100 : 0;
+  const serviceLevelPct = actor.cumDemand > 0 ? Math.min(100, ((actor.cumDemand - actor.cumStockouts) / actor.cumDemand) * 100) : 100;
+  const co2Tonnes = actor.cumCo2Kg / 1000;
+  const co2PerUnitKg = actor.cumMoved > 0 ? actor.cumCo2Kg / actor.cumMoved : 0.5;
+  const balancedScore = calcIbpBalancedScore({ ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur: actor.peakWorkingCapitalEur, co2PerUnitKg });
+  const onTargetShare = actor.decisionLog.filter((d) => d.status === 'ON_TARGET').length / Math.max(1, actor.decisionLog.length);
+  return {
+    cashEur: Math.round(actor.cashEur), ebtEur: Math.round(actor.cumEbtEur), ebtMarginPct: round(ebtMarginPct, 2),
+    peakWorkingCapitalEur: Math.round(actor.peakWorkingCapitalEur), serviceLevelPct: round(serviceLevelPct, 2),
+    co2Tonnes: round(co2Tonnes, 1), co2PerUnitKg: round(co2PerUnitKg, 2), balancedScore,
+    netFvaPp: vs.consensusFvaPp, netFvaEur: vs.netFvaEur, totalChurnTaxEur: Math.round(actor.cumChurnTaxEur),
+    peakHubUtilPct: round(actor.peakHubUtilPct, 1), trust: round(actor.trust, 1),
+    orgAlignment: round(clamp(actor.trust * 0.8 + onTargetShare * 20, 0, 100), 0),
+    totalLiquidated: Math.round(actor.cumLiquidated), totalStockouts: Math.round(actor.cumStockouts),
+  };
+}
 
 export function classifyArchetype(humanSummary, botSummary, humanLog) {
   const avgAir = humanLog.reduce((s, r) => s + r.airChasePct, 0) / Math.max(1, humanLog.length);
-  const orderSwings =
-    humanLog.slice(1).reduce((s, r, i) => s + Math.abs(r.oceanOrderPct - humanLog[i].oceanOrderPct), 0) /
-    Math.max(1, humanLog.length - 1);
-
+  const orderSwings = humanLog.slice(1).reduce((s, r, i) => s + Math.abs(r.oceanOrderPct - humanLog[i].oceanOrderPct), 0) / Math.max(1, humanLog.length - 1);
   if (humanSummary.balancedScore >= 82 && humanSummary.balancedScore >= botSummary.balancedScore - 2) {
-    return {
-      name: 'Pareto Grandmaster',
-      tagline: 'Balanced margin, service, capital lockup, and emissions near the efficient frontier.',
-    };
+    return { name: 'Pareto Grandmaster', tagline: 'Balanced margin, service, capital lockup, and emissions near the efficient frontier.' };
   }
-  if (avgAir >= 18) {
-    return {
-      name: 'Air-Freight Gambler',
-      tagline: 'Leaned heavily on expedited air capacity to rescue short-term fill rates.',
-    };
-  }
-  if (orderSwings >= 32 || humanSummary.totalLiquidated >= 45_000) {
-    return {
-      name: 'Bullwhip Survivor',
-      tagline: 'Rode sharp ordering swings and post-season overstock through volatile peaks.',
-    };
-  }
-  if (humanSummary.co2PerUnitKg <= 0.62 && avgAir <= 4) {
-    return {
-      name: 'Green Navigator',
-      tagline: 'Protected freight carbon intensity with disciplined ocean-first planning.',
-    };
-  }
-  if (humanSummary.peakWorkingCapitalEur <= botSummary.peakWorkingCapitalEur * 0.92) {
-    return {
-      name: 'Cash-Flow Hawk',
-      tagline: 'Kept balance-sheet working capital tight across the seasonal peak.',
-    };
-  }
-  if (humanSummary.serviceLevelPct >= 97.5) {
-    return {
-      name: 'Service Hero',
-      tagline: 'Prioritized retail availability above almost every other cost constraint.',
-    };
-  }
-  return {
-    name: 'Pareto Grandmaster',
-    tagline: 'Navigated the seasonal trade-offs with disciplined execution.',
-  };
+  if (avgAir >= 18) return { name: 'Air-Freight Gambler', tagline: 'Leaned heavily on expedited air capacity to rescue short-term fill rates.' };
+  if (orderSwings >= 32 || humanSummary.totalLiquidated >= 45_000) return { name: 'Bullwhip Survivor', tagline: 'Rode sharp ordering swings and post-season overstock through volatile peaks.' };
+  if (humanSummary.co2PerUnitKg <= 0.62 && avgAir <= 4) return { name: 'Green Navigator', tagline: 'Protected freight carbon intensity with disciplined ocean-first planning.' };
+  if (humanSummary.peakWorkingCapitalEur <= botSummary.peakWorkingCapitalEur * 0.92) return { name: 'Cash-Flow Hawk', tagline: 'Kept balance-sheet working capital tight across the seasonal peak.' };
+  if (humanSummary.serviceLevelPct >= 97.5) return { name: 'Service Hero', tagline: 'Prioritized retail availability above almost every other cost constraint.' };
+  return { name: 'Pareto Grandmaster', tagline: 'Navigated the seasonal trade-offs with disciplined execution.' };
 }
 
 export function computeGrade(humanScore, botScore) {
@@ -63,34 +169,89 @@ export function buildCoachingTakeaways(humanLog, botLog, humanSum, botSum) {
   const notes = [];
   const worstAir = [...humanLog].sort((a, b) => b.airOrder - a.airOrder)[0];
   if (worstAir && worstAir.airOrder >= 5_000) {
-    notes.push(
-      `Peak air-chase hit in ${worstAir.month} (${worstAir.airOrder.toLocaleString('en-US')} units, ${worstAir.co2Tonnes.toFixed(1)} tCO₂e). Ordering ocean 1–2 months earlier cuts freight and carbon sharply.`
-    );
+    notes.push(`Peak air-chase hit in ${worstAir.month} (${worstAir.airOrder.toLocaleString('en-US')} units, ${worstAir.co2Tonnes.toFixed(1)} tCO₂e). Ordering ocean 1–2 months earlier cuts freight and carbon sharply.`);
   }
   const worstStockout = [...humanLog].sort((a, b) => b.stockout - a.stockout)[0];
   if (worstStockout && worstStockout.stockout >= 4_000) {
-    notes.push(
-      `${worstStockout.month} suffered ${worstStockout.stockout.toLocaleString('en-US')} unmet units. Buffer safety stock before seasonal ramps or viral spikes.`
-    );
+    notes.push(`${worstStockout.month} suffered ${worstStockout.stockout.toLocaleString('en-US')} unmet units. Buffer safety stock before seasonal ramps or viral spikes.`);
   }
   if (humanSum.totalLiquidated >= 20_000) {
-    notes.push(
-      `Year-end liquidated ${humanSum.totalLiquidated.toLocaleString('en-US')} leftover units. Triggering Targeted/Clearance pricing in Oct–Dec recovers more gross margin.`
-    );
+    notes.push(`Year-end liquidated ${humanSum.totalLiquidated.toLocaleString('en-US')} leftover units. Triggering Targeted/Clearance pricing in Oct–Dec recovers more gross margin.`);
   }
   const ebtDiff = humanSum.ebtEur - botSum.ebtEur;
   if (notes.length < 2) {
-    notes.push(
-      ebtDiff >= 0
-        ? `You beat the OR Bot by €${Math.round(ebtDiff / 1000)}k EBT while staying disciplined on pipeline timing.`
-        : `The OR Bot finished €${Math.round(Math.abs(ebtDiff) / 1000)}k EBT ahead by keeping ocean pacing steadier across Q2–Q4.`
-    );
+    notes.push(ebtDiff >= 0
+      ? `You beat the OR Bot by €${Math.round(ebtDiff / 1000)}k EBT while staying disciplined on pipeline timing.`
+      : `The OR Bot finished €${Math.round(Math.abs(ebtDiff) / 1000)}k EBT ahead by keeping ocean pacing steadier across Q2–Q4.`);
   }
   if (notes.length < 2) {
     const sign = humanSum.co2Tonnes - botSum.co2Tonnes >= 0 ? '+' : '';
-    notes.push(
-      `Carbon delta vs OR Bot: ${sign}${(humanSum.co2Tonnes - botSum.co2Tonnes).toFixed(1)} tCO₂e across the full season.`
-    );
+    notes.push(`Carbon delta vs OR Bot: ${sign}${(humanSum.co2Tonnes - botSum.co2Tonnes).toFixed(1)} tCO₂e across the full season.`);
   }
   return notes.slice(0, 2);
+}
+
+const RANK_LABELS = Object.freeze({
+  'S+': 'Boardroom Legend', S: 'Executive Mastery', A: 'Strong IBP Steward',
+  B: 'Solid Operator', C: 'Reactive Planner', D: 'Turnaround Needed',
+});
+
+export function computeIbpRank(playerScore, botScore) {
+  const diff = playerScore - botScore;
+  const rank = playerScore >= 88 && diff >= 1.5 ? 'S+'
+    : playerScore >= 82 || (playerScore >= 75 && diff >= 2.5) ? 'S'
+      : playerScore >= 72 ? 'A' : playerScore >= 60 ? 'B' : playerScore >= 46 ? 'C' : 'D';
+  return { rank, rankLabel: RANK_LABELS[rank] };
+}
+
+export function classifyIbpArchetype(player, bot, monthlyLog, vintageSummary) {
+  const n = Math.max(1, monthlyLog.length);
+  const avgAir = monthlyLog.reduce((s, r) => s + (r.airChasePct || 0), 0) / n;
+  const debiasMonths = monthlyLog.filter((r) => r.autoDebias).length;
+  const avgSalesBias = monthlyLog.reduce((s, r) => s + (r.biasWarningPct || 0), 0) / n;
+  const opsMitigated = monthlyLog.filter((r) => r.opsResponseId === 'rebalance_smooth' || r.opsResponseId === 'overtime_3pl').length;
+
+  if (player.balancedScore >= 83 && player.balancedScore >= bot.balancedScore - 2 && (vintageSummary?.consensusFvaPp ?? 0) >= 0) {
+    return { archetype: 'IBP Maestro', archetypeTagline: 'Orchestrated statistical fit, consensus discipline, hub capacity, and PVM targets near the frontier.' };
+  }
+  if (avgAir >= 17) return { archetype: 'Air-Freight Gambler', archetypeTagline: 'Relied heavily on expedited air lanes to rescue fill rate at steep margin and CO₂e cost.' };
+  if (avgSalesBias >= 5.5 && debiasMonths < 5) return { archetype: 'Optimism Victim', archetypeTagline: 'Accepted un-debiased commercial upside that inflated working capital and late-year markdowns.' };
+  if (debiasMonths >= 7 && (vintageSummary?.consensusFvaPp ?? 0) >= 0.5) return { archetype: 'Bias Buster', archetypeTagline: 'Audited weak commercial claims rigorously and turned statistical consensus into positive Net FVA.' };
+  if (player.co2PerUnitKg <= 0.65 && avgAir <= 6) return { archetype: 'Green Navigator', archetypeTagline: 'Defended freight carbon intensity with disciplined ocean-first routing and peak smoothing.' };
+  if (opsMitigated >= 6 && player.peakHubUtilPct <= 104) return { archetype: 'Operations Shield', archetypeTagline: 'Absorbed peak hub and factory bottlenecks early with balanced pushback decisions.' };
+  if (player.peakWorkingCapitalEur <= bot.peakWorkingCapitalEur * 0.94 || player.ebtEur >= bot.ebtEur) {
+    return { archetype: 'Cash-Flow Hawk', archetypeTagline: 'Kept balance-sheet working capital disciplined and protected free cash across the cycle.' };
+  }
+  return { archetype: 'IBP Maestro', archetypeTagline: 'Steered cross-functional demand, supply, and finance trade-offs through all 12 MBR cycles.' };
+}
+
+export function buildIbpCoaching(player, bot, monthlyLog, decisionLog, vintageSummary) {
+  const insights = [];
+  const netFvaPp = vintageSummary?.consensusFvaPp ?? 0;
+  const churnTax = player.totalChurnTaxEur ?? 0;
+  const peakHub = [...monthlyLog].sort((a, b) => (b.peakHubUtilPct || 0) - (a.peakHubUtilPct || 0))[0];
+  if (peakHub && peakHub.peakHubUtilPct >= 98) {
+    insights.push(`${peakHub.month} pushed network hubs to ${peakHub.peakHubUtilPct.toFixed(0)}% utilization. Earlier Hub Shift and Pull-Forward smoothing lowers overtime, 3PL overflow, and stockout risk.`);
+  }
+  if (netFvaPp < 0 || churnTax >= 95_000) {
+    insights.push(`Late-churn taxes (€${Math.round(churnTax / 1000)}k) pressed Net FVA to ${netFvaPp >= 0 ? '+' : ''}${netFvaPp.toFixed(1)} pp. Lock frozen horizons and enable Auto-Debias on weak-evidence proposals.`);
+  }
+  const worstAir = [...monthlyLog].sort((a, b) => (b.airOrder || 0) - (a.airOrder || 0))[0];
+  if (worstAir && worstAir.airOrder >= 5_500) {
+    insights.push(`Highest air expedite occurred in ${worstAir.month} (${worstAir.airOrder.toLocaleString('en-US')} units, ${worstAir.co2Tonnes.toFixed(1)} tCO₂e). Ocean pre-build protects both EBT and carbon score.`);
+  }
+  const slipCount = decisionLog.filter((d) => d.status !== 'ON_TARGET').length;
+  if (insights.length < 3 && slipCount >= 4) {
+    insights.push(`${slipCount} of 12 MBR decisions drifted from plan. Audit Sales evidence tags in Stage 2 and align Stage 3 Ops Pushback before signing off.`);
+  }
+  const ebtDiff = player.ebtEur - bot.ebtEur;
+  if (insights.length < 3) {
+    insights.push(ebtDiff >= 0
+      ? `You outperformed the Shadow OR Bot by €${Math.round(ebtDiff / 1000)}k EBT while keeping cross-functional alignment at ${player.orgAlignment}/100.`
+      : `The Shadow OR Bot led by €${Math.round(Math.abs(ebtDiff) / 1000)}k EBT mainly through ensemble forecasting, Auto-Debias, and earlier hub rebalancing.`);
+  }
+  if (insights.length < 3) {
+    insights.push(`Net FVA ended at ${netFvaPp >= 0 ? '+' : ''}${netFvaPp.toFixed(1)} pp with ${player.serviceLevelPct.toFixed(1)}% fill rate and ${player.co2Tonnes.toFixed(1)} tCO₂e total freight emissions.`);
+  }
+  return insights.slice(0, 3);
 }

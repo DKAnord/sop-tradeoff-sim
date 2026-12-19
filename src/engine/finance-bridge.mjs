@@ -1,0 +1,256 @@
+/**
+ * ChainCraft — Zero-Plug PVM Financial Bridge & C-Suite Pre-S&OP Debate Engine
+ * Guarantees exact algebraic reconciliation (residualEur === 0) with zero plug line.
+ */
+
+import { clamp } from './rng.mjs';
+
+function cleanMoney(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.round(n) : 0;
+}
+
+function normalizePnl(src = {}) {
+  const unitsSold = Math.max(0, cleanMoney(src.unitsSold ?? src.salesUnits ?? 0));
+  const revenueEur = cleanMoney(src.revenueEur);
+  const cogsEur = cleanMoney(src.cogsEur);
+  const freightEur = cleanMoney(src.freightEur);
+  const carbonCostEur = cleanMoney(src.carbonCostEur);
+  const holdingEur = cleanMoney(src.holdingEur);
+  const stockoutPenaltyEur = cleanMoney(src.stockoutPenaltyEur);
+  const liquidationLossEur = cleanMoney(src.liquidationLossEur);
+  const churnAndOpsEur = cleanMoney(src.churnAndOpsEur);
+  const fixedOpexEur = cleanMoney(src.fixedOpexEur);
+  const ebtEur =
+    revenueEur - cogsEur - freightEur - carbonCostEur -
+    holdingEur - stockoutPenaltyEur - liquidationLossEur - churnAndOpsEur - fixedOpexEur;
+  const avgAspEur = unitsSold > 0 ? revenueEur / unitsSold : 40;
+  return {
+    unitsSold,
+    avgAspEur,
+    revenueEur,
+    cogsEur,
+    freightEur,
+    carbonCostEur,
+    holdingEur,
+    stockoutPenaltyEur,
+    liquidationLossEur,
+    churnAndOpsEur,
+    fixedOpexEur,
+    ebtEur,
+  };
+}
+
+/**
+ * Exact Zero-Plug Price/Volume/Mix & Cost Bridge from Operating Budget EBT to Plan EBT.
+ * Invariant: sum(intermediate deltas) === planEbtEur - budgetEbtEur, |residualEur| < 1e-6.
+ */
+export function computeZeroPlugBridge({ budgetBaseline = {}, planMetrics = {} } = {}) {
+  const b = normalizePnl(budgetBaseline);
+  const p = normalizePnl(planMetrics);
+
+  // Exact PVM revenue decomposition: volumeRevDelta + priceMixDelta === p.revenueEur - b.revenueEur
+  const volumeRevDelta = Math.round((p.unitsSold - b.unitsSold) * b.avgAspEur);
+  const priceMixDelta = (p.revenueEur - b.revenueEur) - volumeRevDelta;
+
+  const drivers = [
+    { id: 'volume', label: 'Sales Volume', deltaEur: volumeRevDelta },
+    { id: 'price_mix', label: 'Price & Mix', deltaEur: priceMixDelta },
+    { id: 'cogs', label: 'Product COGS', deltaEur: -(p.cogsEur - b.cogsEur) },
+    { id: 'freight', label: 'Freight Modes', deltaEur: -(p.freightEur - b.freightEur) },
+    { id: 'carbon', label: 'Carbon ETS', deltaEur: -(p.carbonCostEur - b.carbonCostEur) },
+    { id: 'holding', label: 'WC & Holding', deltaEur: -(p.holdingEur - b.holdingEur) },
+    { id: 'service_penalty', label: 'Stockout SLA', deltaEur: -(p.stockoutPenaltyEur - b.stockoutPenaltyEur) },
+    { id: 'markdown_liq', label: 'Markdown & Liq', deltaEur: -(p.liquidationLossEur - b.liquidationLossEur) },
+    { id: 'ops_churn', label: 'Ops & Churn Tax', deltaEur: -(p.churnAndOpsEur - b.churnAndOpsEur) },
+  ];
+
+  const fixedDelta = -(p.fixedOpexEur - b.fixedOpexEur);
+  if (fixedDelta !== 0) {
+    drivers.push({ id: 'fixed_opex', label: 'Fixed Opex', deltaEur: fixedDelta });
+  }
+
+  let runningEur = b.ebtEur;
+  const steps = [{ id: 'budget', label: 'Budget EBT', deltaEur: b.ebtEur, runningEur, kind: 'start' }];
+
+  for (const d of drivers) {
+    runningEur += d.deltaEur;
+    steps.push({
+      id: d.id,
+      label: d.label,
+      deltaEur: d.deltaEur,
+      runningEur,
+      kind: d.deltaEur >= 0 ? 'positive' : 'negative',
+    });
+  }
+
+  steps.push({ id: 'plan', label: 'Plan EBT', deltaEur: p.ebtEur, runningEur: p.ebtEur, kind: 'end' });
+  const residualEur = p.ebtEur - runningEur;
+
+  return {
+    budgetEbtEur: b.ebtEur,
+    planEbtEur: p.ebtEur,
+    gapToBudgetEur: p.ebtEur - b.ebtEur,
+    residualEur: Math.abs(residualEur) < 1e-9 ? 0 : residualEur,
+    steps,
+  };
+}
+
+function stanceFromScore(score) {
+  if (score >= 72) return 'approve';
+  if (score >= 52) return 'caution';
+  return 'block';
+}
+
+function projectFallbackPackage(patch, planMetrics, constraints) {
+  const baseEbt = cleanMoney(planMetrics?.ebtEur ?? 500_000);
+  const baseHub = Number(constraints?.peakHubUtilPct ?? 92);
+  const baseFill = Number(planMetrics?.serviceLevelPct ?? 94);
+  const baseCo2 = Number(planMetrics?.co2Tonnes ?? 80);
+  const airDelta = (patch.airChasePct ?? 8) - 8;
+  const shiftBoost = (patch.hubShiftPct ?? 10) * 0.55;
+  const pullBoost = (patch.pullForwardPct ?? 8) * 0.45;
+
+  const projectedEbtEur = Math.round(baseEbt - airDelta * 14_000 + (patch.id === 'margin_protect' ? 58_000 : patch.id === 'balanced_consensus' ? 28_000 : -24_000));
+  const projectedHubPeakPct = Number(clamp(baseHub - shiftBoost - pullBoost + (patch.opsResponseId === 'rebalance_smooth' ? -6 : 0), 62, 130).toFixed(1));
+  const projectedFillPct = Number(clamp(baseFill + airDelta * 0.32 + (patch.opsResponseId === 'overtime_3pl' ? 1.8 : 0), 75, 99.8).toFixed(1));
+  const projectedCo2Tonnes = Number(Math.max(12, baseCo2 + airDelta * 4.1).toFixed(1));
+  const projectedScore = Number(clamp(70 + (projectedEbtEur - baseEbt) / 22_000 + (projectedFillPct - 92) * 1.4 - (projectedCo2Tonnes - 60) * 0.14 - Math.max(0, projectedHubPeakPct - 95) * 0.6, 25, 98).toFixed(1));
+  return { projectedEbtEur, projectedHubPeakPct, projectedFillPct, projectedCo2Tonnes, projectedScore };
+}
+
+/**
+ * Generates 4 C-Suite debate personas and 3 Pareto-ranked Pre-S&OP decision packages.
+ */
+export function runExecutiveDebate({
+  planMetrics = {},
+  constraints = {},
+  consensusMeta = {},
+  bridge = {},
+  projectPackageFn = null,
+} = {}) {
+  const ebtEur = cleanMoney(planMetrics.ebtEur ?? bridge.planEbtEur ?? 0);
+  const gapEur = cleanMoney(bridge.gapToBudgetEur ?? 0);
+  const fillPct = Number(planMetrics.serviceLevelPct ?? 93);
+  const co2 = Number(planMetrics.co2Tonnes ?? 60);
+  const co2PerUnit = Number(planMetrics.co2PerUnitKg ?? 0.7);
+  const peakHub = Number(constraints.peakHubUtilPct ?? 88);
+  const factoryUtil = Number(constraints.factoryUtilPct ?? 86);
+  const churnTax = cleanMoney(constraints.frozenChurnTaxEur ?? 0);
+  const biasPct = Number(consensusMeta.biasWarningPct ?? 0);
+  const trust = Number(consensusMeta.nextTrust ?? 70);
+
+  const cfoScore = Math.round(clamp(74 + gapEur / 12_000 - churnTax / 14_000 - Math.max(0, biasPct - 4) * 2.2, 22, 98));
+  const cscoScore = Math.round(clamp(92 - Math.max(0, peakHub - 88) * 2.4 - Math.max(0, factoryUtil - 92) * 1.8 - churnTax / 18_000, 18, 98));
+  const ccoScore = Math.round(clamp(68 + (fillPct - 90) * 3.1 + (trust - 65) * 0.55 - (constraints.selectedOpsResponseId === 'ration_defer' ? 14 : 0), 20, 98));
+  const csoScore = Math.round(clamp(92 - Math.max(0, co2PerUnit - 0.52) * 28 - Math.max(0, co2 - 70) * 0.25, 18, 98));
+
+  const personas = [
+    {
+      role: 'CFO',
+      title: 'Chief Financial Officer',
+      iconKey: 'scale',
+      stance: stanceFromScore(cfoScore),
+      score: cfoScore,
+      headline: gapEur >= 0 ? 'Budget EBT Protected' : 'Margin Gap Under Pressure',
+      concern: gapEur < 0
+        ? `Plan trails budget by €${Math.round(Math.abs(gapEur) / 1000)}k; late-churn tax is €${Math.round(churnTax / 1000)}k.`
+        : `Zero-plug bridge verifies +€${Math.round(gapEur / 1000)}k ahead of budget with €${Math.round(churnTax / 1000)}k churn.`,
+    },
+    {
+      role: 'CSCO',
+      title: 'VP Supply Chain & Ops',
+      iconKey: 'network',
+      stance: stanceFromScore(cscoScore),
+      score: cscoScore,
+      headline: peakHub >= 100 ? 'Hub Capacity Breached' : peakHub >= 90 ? 'Peak Network Tight' : 'Flow Balanced',
+      concern: peakHub >= 100
+        ? `Peak DC at ${peakHub.toFixed(0)}% (factory ${factoryUtil.toFixed(0)}%); shift hubs or approve 3PL overflow.`
+        : `DC utilization at ${peakHub.toFixed(0)}% with ${Math.round(constraints.overflowUnits || 0)} overflow units.`,
+    },
+    {
+      role: 'CCO',
+      title: 'VP Commercial & Sales',
+      iconKey: 'users',
+      stance: stanceFromScore(ccoScore),
+      score: ccoScore,
+      headline: fillPct >= 95 ? 'Retail SLAs Defended' : 'Shelf Availability Risk',
+      concern: fillPct < 94
+        ? `Fill rate at ${fillPct.toFixed(1)}% risks wholesale chargebacks; trust stands at ${Math.round(trust)}/100.`
+        : `Fill rate holds at ${fillPct.toFixed(1)}% while Commercial Trust tracks ${Math.round(trust)}/100.`,
+    },
+    {
+      role: 'CSO',
+      title: 'Head of Sustainability',
+      iconKey: 'leaf',
+      stance: stanceFromScore(csoScore),
+      score: csoScore,
+      headline: co2PerUnit <= 0.75 ? 'Low-Carbon Ocean Mix' : 'Air Emissions Spike',
+      concern: co2PerUnit > 0.85
+        ? `${co2.toFixed(1)} tCO₂e (${co2PerUnit.toFixed(2)} kg/u) exceeds green corridor budget — cut air chase.`
+        : `Freight intensity holds at ${co2PerUnit.toFixed(2)} kg CO₂e/u (${co2.toFixed(1)} tCO₂e this cycle).`,
+    },
+  ];
+
+  const defs = [
+    {
+      id: 'margin_protect',
+      name: 'Margin Protector',
+      tagline: 'De-bias aggressively, rebalance hubs, minimize air freight & churn tax.',
+      badge: 'Profit & CO₂ Lead',
+      decisionPatch: { salesWeightPct: 25, autoDebias: true, opsResponseId: 'rebalance_smooth', airChasePct: 3, hubShiftPct: 20, pullForwardPct: 16, markdownAction: 'hold' },
+    },
+    {
+      id: 'balanced_consensus',
+      name: 'Balanced Consensus',
+      tagline: 'Audit commercial signals, balance DC headroom, moderate air bridge.',
+      badge: 'Pareto Recommended',
+      decisionPatch: {
+        salesWeightPct: 45,
+        autoDebias: true,
+        opsResponseId: (constraints.rawPeakHubUtilPct ?? peakHub) >= 96 ? 'rebalance_smooth' : 'overtime_3pl',
+        airChasePct: 7,
+        hubShiftPct: 14,
+        pullForwardPct: 12,
+        markdownAction: 'hold',
+      },
+    },
+    {
+      id: 'service_shield',
+      name: 'Service Shield',
+      tagline: 'Protect flagship availability with overtime/3PL and proactive air cover.',
+      badge: 'Max SLA',
+      decisionPatch: { salesWeightPct: 62, autoDebias: true, opsResponseId: 'overtime_3pl', airChasePct: 14, hubShiftPct: 12, pullForwardPct: 12, markdownAction: 'targeted' },
+    },
+  ];
+
+  const packages = defs.map((def) => {
+    const proj = typeof projectPackageFn === 'function'
+      ? projectPackageFn(def.decisionPatch)
+      : projectFallbackPackage({ ...def.decisionPatch, id: def.id }, planMetrics, constraints);
+    return {
+      id: def.id,
+      name: def.name,
+      tagline: def.tagline,
+      badge: def.badge,
+      decisionPatch: def.decisionPatch,
+      projectedEbtEur: cleanMoney(proj.projectedEbtEur),
+      projectedHubPeakPct: Number(proj.projectedHubPeakPct),
+      projectedFillPct: Number(proj.projectedFillPct),
+      projectedCo2Tonnes: Number(proj.projectedCo2Tonnes),
+      projectedScore: Number(proj.projectedScore),
+    };
+  });
+
+  const ranked = [...packages].sort((a, b) => b.projectedScore - a.projectedScore);
+  const recommendedPackageId = ranked[0]?.id || 'balanced_consensus';
+
+  packages.forEach((pkg) => {
+    if (pkg.id === recommendedPackageId) pkg.badge = 'Recommended';
+    else if (pkg.id === 'margin_protect') pkg.badge = 'Profit & CO₂';
+    else if (pkg.id === 'service_shield') pkg.badge = 'SLA First';
+    else pkg.badge = 'Balanced';
+  });
+
+  return { personas, packages, recommendedPackageId, baseEbtEur: ebtEur };
+}

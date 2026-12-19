@@ -5,33 +5,42 @@
   --bg: #FAF8F4;
   --bg-muted: #F1EDE5;
   --surface: #FFFFFF;
-  --surface-subtle: #F7F4EE;
+  --surface-subtle: #F6F3EC;
+  --surface-raised: #FFFEFC;
   --ink: #14181F;
-  --ink-secondary: #434C5A;
-  --ink-muted: #626C7C;
+  --ink-secondary: #3C4554;
+  --ink-muted: #596373;
   --border: #DFDAD0;
-  --border-strong: #C6BEB0;
+  --border-strong: #C4BCB0;
 
   --primary: #0F766E;
-  --primary-hover: #0C5F58;
+  --primary-hover: #0B5C56;
   --primary-soft: #E6F4F2;
+  --primary-border: #99D5CE;
   --primary-ink: #0A534D;
 
   --cobalt: #2563EB;
+  --cobalt-hover: #1D4ED8;
   --cobalt-soft: #EBF2FE;
+  --cobalt-border: #9EC0F8;
   --cobalt-ink: #1D4ED8;
 
   --amber: #D97706;
   --amber-soft: #FEF3E2;
-  --amber-ink: #9A4E04;
+  --amber-border: #F2C77E;
+  --amber-ink: #924903;
 
   --crimson: #DC2626;
   --crimson-soft: #FEEBEB;
-  --crimson-ink: #B01C1C;
+  --crimson-border: #F3ACAC;
+  --crimson-ink: #A91B1B;
 
-  --chart-grid: #E6E1D8;
-  --chart-dot-muted: #B6AFA2;
+  --chart-grid: #E6E1D7;
+  --chart-axis: #CFC8BC;
+  --chart-dot-muted: #B2ABA0;
   --focus-ring: #2563EB;
+  --shadow-sm: 0 1px 2px rgba(20, 24, 31, 0.06);
+  --shadow-pop: 0 8px 24px rgba(20, 24, 31, 0.14);
 
   --font-sans: "Inter", "Segoe UI", "Helvetica Neue", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
@@ -50,42 +59,51 @@
   --space-8: 32px;
 
   --header-h: 64px;
-  --container-max: 1360px;
+  --container-max: 1380px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html[data-theme="dark"] {
   color-scheme: dark;
   --bg: #0E1217;
-  --bg-muted: #151B23;
+  --bg-muted: #151B24;
   --surface: #171D26;
-  --surface-subtle: #1D2530;
+  --surface-subtle: #1C2430;
+  --surface-raised: #202937;
   --ink: #F2F4F8;
-  --ink-secondary: #C5CDD9;
-  --ink-muted: #93A0B2;
+  --ink-secondary: #C8D0DC;
+  --ink-muted: #96A3B5;
   --border: #2A3342;
-  --border-strong: #3B465A;
+  --border-strong: #3C485C;
 
   --primary: #2DD4BF;
   --primary-hover: #5EEAD4;
   --primary-soft: rgba(45, 212, 191, 0.14);
+  --primary-border: rgba(45, 212, 191, 0.42);
   --primary-ink: #5EEAD4;
 
   --cobalt: #60A5FA;
-  --cobalt-soft: rgba(96, 165, 250, 0.16);
+  --cobalt-hover: #93C5FD;
+  --cobalt-soft: rgba(96, 165, 250, 0.15);
+  --cobalt-border: rgba(96, 165, 250, 0.42);
   --cobalt-ink: #93C5FD;
 
   --amber: #FBBF24;
-  --amber-soft: rgba(251, 191, 36, 0.15);
+  --amber-soft: rgba(251, 191, 36, 0.14);
+  --amber-border: rgba(251, 191, 36, 0.42);
   --amber-ink: #FCD34D;
 
   --crimson: #F87171;
-  --crimson-soft: rgba(248, 113, 113, 0.16);
+  --crimson-soft: rgba(248, 113, 113, 0.15);
+  --crimson-border: rgba(248, 113, 113, 0.45);
   --crimson-ink: #FCA5A5;
 
   --chart-grid: #273040;
-  --chart-dot-muted: #505D72;
+  --chart-axis: #3C485C;
+  --chart-dot-muted: #56647B;
   --focus-ring: #60A5FA;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.28);
+  --shadow-pop: 0 10px 28px rgba(0, 0, 0, 0.48);
 }
 
 *, *::before, *::after {
@@ -100,6 +118,7 @@ html {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  scrollbar-color: var(--border-strong) transparent;
 }
 
 body {
@@ -109,11 +128,12 @@ body {
   color: var(--ink);
   overflow-x: hidden;
   accent-color: var(--primary);
+  caret-color: var(--primary);
 }
 
 ::selection {
   background: var(--primary-soft);
-  color: var(--ink);
+  color: var(--primary-ink);
 }
 
 :focus-visible {
@@ -125,9 +145,14 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-button, input, select {
+button, input, select, textarea {
   font: inherit;
   color: inherit;
+}
+
+a {
+  color: var(--primary-ink);
+  text-underline-offset: 3px;
 }
 
 h1, h2, h3, h4, p {
@@ -151,6 +176,27 @@ h1, h2, h3, h4, p {
   left: 12px;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 [hidden] {
   display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -365,3 +365,6 @@ export function stepTurn(state, decision = {}) {
 }
 
 export { summarizeActor };
+export { SCENARIOS, getScenario } from './shocks.mjs';
+export { MONTH_NAMES } from './catalog.mjs';
+export { createIbpGame, getDefaultMonthDecision, previewMonthPlan, commitIbpMonth, evaluateIbpGame, MARKDOWN_ACTIONS } from './ibp-cycle.mjs';

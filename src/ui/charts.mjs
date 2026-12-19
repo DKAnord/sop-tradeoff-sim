@@ -1,10 +1,19 @@
 /**
  * ChainCraft — Pure Crisp SVG Charts
- * 1) Pareto Frontier Plot (EBT vs CO₂e / EBT vs Working Capital) with hover tooltips
- * 2) 12-Month Inventory, Demand & Cash Flow Trajectory Chart
+ * Pareto Frontier, 12-Month Trajectory, Forecast Confidence Fan & Vintage FVA
  */
 
-import { fmtEurM, fmtEurK, fmtPct, fmtUnits, escapeHtml } from './format.mjs';
+import {
+  escapeHtml,
+  fmtEurM,
+  fmtEurK,
+  fmtPct,
+  fmtUnits,
+  formatCompactEur,
+  formatCompactUnits,
+  formatSignedEur,
+  formatSignedPp,
+} from './format.mjs';
 
 function starPath(cx, cy, outerR, innerR) {
   const pts = [];
@@ -25,6 +34,7 @@ function paddedExtent(values, padRatio = 0.08) {
   let min = Infinity;
   let max = -Infinity;
   for (const v of values) {
+    if (!Number.isFinite(v)) continue;
     if (v < min) min = v;
     if (v > max) max = v;
   }
@@ -33,9 +43,41 @@ function paddedExtent(values, padRatio = 0.08) {
   return [min - span * padRatio, max + span * padRatio];
 }
 
+function bindTooltip(container) {
+  const wrap = container.querySelector('.chart-wrap');
+  const tip = container.querySelector('.chart-tooltip');
+  if (!wrap || !tip) return;
+  const show = (el) => {
+    tip.innerHTML = el.getAttribute('data-tip') || '';
+    tip.hidden = false;
+    const wRect = wrap.getBoundingClientRect();
+    const eRect = el.getBoundingClientRect();
+    const tipW = Math.min(235, tip.offsetWidth || 190);
+    const left = Math.min(Math.max(6, wRect.width - tipW - 6), Math.max(6, eRect.left - wRect.left + eRect.width / 2 - tipW / 2));
+    const top = Math.max(6, eRect.top - wRect.top - tip.offsetHeight - 10);
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  };
+  container.querySelectorAll('[data-tip]').forEach((el) => {
+    el.addEventListener('pointerenter', () => show(el));
+    el.addEventListener('focus', () => show(el));
+    el.addEventListener('pointerleave', () => { tip.hidden = true; });
+    el.addEventListener('blur', () => { tip.hidden = true; });
+  });
+}
+
+function encodeParetoTip(title, p) {
+  return escapeHtml(
+    `<strong>${title}</strong><br/>` +
+    `EBT: <b>${fmtEurK(p.ebtEur)}</b> (${fmtPct(p.ebtMarginPct)})<br/>` +
+    `WC Peak: ${fmtEurM(p.peakWorkingCapitalEur, 2)} · Fill: ${fmtPct(p.serviceLevelPct)}<br/>` +
+    `CO₂e: ${Math.round(p.co2Tonnes)} t (${(p.co2PerUnitKg || 0).toFixed(2)} kg/u)<br/>` +
+    `Air ${p.airChasePct}% · Safety ${p.safetyWeeks}w · Mkdn Wk ${p.markdownWeek}`
+  );
+}
+
 /**
- * Renders interactive Pareto Frontier SVG into `container`.
- * `metric` is 'carbon' (EBT vs CO₂e) or 'wc' (EBT vs Peak Working Capital).
+ * Interactive Pareto Frontier SVG (`metric`: 'carbon' or 'wc').
  */
 export function renderParetoChart(container, result, metric = 'carbon') {
   const isCarbon = metric === 'carbon';
@@ -43,69 +85,44 @@ export function renderParetoChart(container, result, metric = 'carbon') {
   const xLabel = isCarbon ? 'Annual Freight Emissions (tCO₂e) — lower is better' : 'Peak Working Capital (€M) — lower is better';
   const frontier = isCarbon ? result.paretoCarbon : result.paretoWc;
   const cloud = isCarbon ? result.cloudCarbon : result.cloudWc;
-  const humanPt = result.humanPoint;
-  const optPt = result.balanced;
-  const maxEbtPt = result.maxEbt;
-  const lowCarbonPt = result.lowCarbon;
+  const { humanPoint: humanPt, balanced: optPt, maxEbt: maxEbtPt, lowCarbon: lowCarbonPt } = result;
 
   const allX = [...cloud, ...frontier, humanPt, optPt, maxEbtPt, lowCarbonPt].map((p) => p[xKey]);
   const allY = [...cloud, ...frontier, humanPt, optPt, maxEbtPt, lowCarbonPt].map((p) => p.ebtEur);
   const [rawXMin, rawXMax] = paddedExtent(allX, 0.08);
-  const xStep = isCarbon ? 500 : 500_000;
-  const xMin = isCarbon
-    ? Math.max(0, Math.floor(rawXMin / 200) * 200)
-    : Math.max(0, Math.floor(rawXMin / 250_000) * 250_000);
-  const xMax = Math.max(xMin + xStep, Math.ceil(rawXMax / (isCarbon ? 200 : 250_000)) * (isCarbon ? 200 : 250_000));
+  const unitStep = isCarbon ? 200 : 250_000;
+  const xMin = Math.max(0, Math.floor(rawXMin / unitStep) * unitStep);
+  const xMax = Math.max(xMin + unitStep * 2, Math.ceil(rawXMax / unitStep) * unitStep);
   const [yMin, yMax] = paddedExtent(allY, 0.12);
 
-  const W = 700;
-  const H = 330;
-  const pad = { top: 22, right: 24, bottom: 48, left: 66 };
-  const plotW = W - pad.left - pad.right;
-  const plotH = H - pad.top - pad.bottom;
-
+  const W = 700, H = 326;
+  const pad = { top: 20, right: 24, bottom: 48, left: 66 };
+  const plotW = W - pad.left - pad.right, plotH = H - pad.top - pad.bottom;
   const sx = linearScale(xMin, xMax, pad.left, pad.left + plotW);
   const sy = linearScale(yMin, yMax, pad.top + plotH, pad.top);
 
-  const xTicks = 5;
-  const yTicks = 4;
   let gridSvg = '';
-  for (let i = 0; i <= yTicks; i += 1) {
-    const val = yMin + ((yMax - yMin) * i) / yTicks;
+  for (let i = 0; i <= 4; i += 1) {
+    const val = yMin + ((yMax - yMin) * i) / 4;
     const y = sy(val);
-    gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1" />`;
+    gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>`;
     gridSvg += `<text x="${pad.left - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="11" class="tabular">${fmtEurM(val, 1)}</text>`;
   }
-  for (let i = 0; i <= xTicks; i += 1) {
-    const val = xMin + ((xMax - xMin) * i) / xTicks;
+  for (let i = 0; i <= 5; i += 1) {
+    const val = xMin + ((xMax - xMin) * i) / 5;
     const x = sx(val);
-    const label = isCarbon ? `${Math.round(val).toLocaleString('en-US')}` : fmtEurM(val, 1);
-    gridSvg += `<line x1="${x.toFixed(1)}" y1="${pad.top}" x2="${x.toFixed(1)}" y2="${pad.top + plotH}" stroke="var(--chart-grid)" stroke-width="1" stroke-dasharray="3 4" />`;
+    const label = isCarbon ? Math.round(val).toLocaleString('en-US') : fmtEurM(val, 1);
+    gridSvg += `<line x1="${x.toFixed(1)}" y1="${pad.top}" x2="${x.toFixed(1)}" y2="${pad.top + plotH}" stroke="var(--chart-grid)" stroke-width="1" stroke-dasharray="3 4"/>`;
     gridSvg += `<text x="${x.toFixed(1)}" y="${pad.top + plotH + 18}" text-anchor="middle" fill="var(--ink-muted)" font-size="11" class="tabular">${label}</text>`;
   }
 
   const linePts = frontier.map((p) => `${sx(p[xKey]).toFixed(1)},${sy(p.ebtEur).toFixed(1)}`).join(' ');
-  const cloudSvg = cloud
-    .map((p) => `<circle cx="${sx(p[xKey]).toFixed(1)}" cy="${sy(p.ebtEur).toFixed(1)}" r="2.7" fill="var(--chart-dot-muted)" opacity="0.48" data-tip="${encodeTip('Dominated Policy', p)}" tabindex="0" class="pareto-dot" />`)
-    .join('');
-
-  const frontierDots = frontier
-    .map((p) => `<circle cx="${sx(p[xKey]).toFixed(1)}" cy="${sy(p.ebtEur).toFixed(1)}" r="4.2" fill="var(--surface)" stroke="var(--cobalt)" stroke-width="2" data-tip="${encodeTip('Pareto Efficient', p)}" tabindex="0" class="pareto-dot" />`)
-    .join('');
-
-  const humanX = sx(humanPt[xKey]).toFixed(1);
-  const humanY = sy(humanPt.ebtEur).toFixed(1);
-  const optX = sx(optPt[xKey]);
-  const optY = sy(optPt.ebtEur);
-  const lowX = sx(lowCarbonPt[xKey]).toFixed(1);
-  const lowY = sy(lowCarbonPt.ebtEur).toFixed(1);
-  const maxX = sx(maxEbtPt[xKey]).toFixed(1);
-  const maxY = sy(maxEbtPt.ebtEur).toFixed(1);
-
-  const maxSameAsOpt = Math.abs(Number(maxX) - optX) < 3 && Math.abs(Number(maxY) - optY) < 3;
-  const maxMarker = maxSameAsOpt
-    ? ''
-    : `<rect x="${Number(maxX) - 5}" y="${Number(maxY) - 5}" width="10" height="10" rx="2" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="2" data-tip="${encodeTip('Max-EBT Policy', maxEbtPt)}" tabindex="0" class="pareto-dot" />`;
+  const cloudSvg = cloud.map((p) => `<circle cx="${sx(p[xKey]).toFixed(1)}" cy="${sy(p.ebtEur).toFixed(1)}" r="2.6" fill="var(--chart-dot-muted)" opacity="0.46" data-tip="${encodeParetoTip('Dominated Policy', p)}" tabindex="0" class="pareto-dot"/>`).join('');
+  const frontierDots = frontier.map((p) => `<circle cx="${sx(p[xKey]).toFixed(1)}" cy="${sy(p.ebtEur).toFixed(1)}" r="4" fill="var(--surface)" stroke="var(--cobalt)" stroke-width="2" data-tip="${encodeParetoTip('Pareto Efficient', p)}" tabindex="0" class="pareto-dot"/>`).join('');
+  const optX = sx(optPt[xKey]), optY = sy(optPt.ebtEur);
+  const maxX = sx(maxEbtPt[xKey]), maxY = sy(maxEbtPt.ebtEur);
+  const maxMarker = Math.abs(maxX - optX) < 3 && Math.abs(maxY - optY) < 3 ? ''
+    : `<rect x="${(maxX - 5).toFixed(1)}" y="${(maxY - 5).toFixed(1)}" width="10" height="10" rx="2" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="2" data-tip="${encodeParetoTip('Max-EBT Policy', maxEbtPt)}" tabindex="0" class="pareto-dot"/>`;
 
   container.innerHTML = `
     <div class="chart-wrap">
@@ -114,65 +131,59 @@ export function renderParetoChart(container, result, metric = 'carbon') {
         <text x="${pad.left + plotW / 2}" y="${H - 8}" text-anchor="middle" fill="var(--ink-secondary)" font-size="11.5" font-weight="600">${escapeHtml(xLabel)}</text>
         <text x="16" y="${pad.top + plotH / 2}" text-anchor="middle" fill="var(--ink-secondary)" font-size="11.5" font-weight="600" transform="rotate(-90 16 ${pad.top + plotH / 2})">Annual EBT (€M)</text>
         ${cloudSvg}
-        <polyline fill="none" stroke="var(--cobalt)" stroke-width="2.4" stroke-linejoin="round" points="${linePts}" />
+        <polyline fill="none" stroke="var(--cobalt)" stroke-width="2.4" stroke-linejoin="round" points="${linePts}"/>
         ${frontierDots}
-        <circle cx="${lowX}" cy="${lowY}" r="5" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="2" data-tip="${encodeTip('Low-Carbon Policy', lowCarbonPt)}" tabindex="0" class="pareto-dot" />
+        <circle cx="${sx(lowCarbonPt[xKey]).toFixed(1)}" cy="${sy(lowCarbonPt.ebtEur).toFixed(1)}" r="5" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="2" data-tip="${encodeParetoTip('Low-Carbon Policy', lowCarbonPt)}" tabindex="0" class="pareto-dot"/>
         ${maxMarker}
-        <path d="${starPath(optX, optY, 10.5, 4.8)}" fill="var(--cobalt)" stroke="var(--surface)" stroke-width="1.6" data-tip="${encodeTip('OR Balanced Optimum', optPt)}" tabindex="0" class="pareto-dot" />
-        <circle cx="${humanX}" cy="${humanY}" r="7.5" fill="var(--primary)" stroke="var(--surface)" stroke-width="2.4" data-tip="${encodeTip('Your Current Policy', humanPt)}" tabindex="0" class="pareto-dot" />
+        <path d="${starPath(optX, optY, 10.5, 4.8)}" fill="var(--cobalt)" stroke="var(--surface)" stroke-width="1.6" data-tip="${encodeParetoTip('OR Balanced Optimum', optPt)}" tabindex="0" class="pareto-dot"/>
+        <circle cx="${sx(humanPt[xKey]).toFixed(1)}" cy="${sy(humanPt.ebtEur).toFixed(1)}" r="7.5" fill="var(--primary)" stroke="var(--surface)" stroke-width="2.4" data-tip="${encodeParetoTip('Your Current Policy', humanPt)}" tabindex="0" class="pareto-dot"/>
       </svg>
       <div class="chart-tooltip" hidden></div>
     </div>
     <div class="chart-legend">
       <span class="legend-item"><span class="legend-swatch" style="background:var(--primary)"></span>Your Policy</span>
-      <span class="legend-item"><span class="legend-swatch" style="background:var(--cobalt)"></span>OR Balanced Optimum &amp; Pareto Curve</span>
+      <span class="legend-item"><span class="legend-swatch" style="background:var(--cobalt)"></span>OR Optimum &amp; Pareto Curve</span>
       <span class="legend-item"><span class="legend-swatch" style="background:var(--amber)"></span>Max-EBT</span>
       <span class="legend-item"><span class="legend-swatch" style="background:var(--chart-dot-muted)"></span>Dominated (${result.evaluatedCount} swept)</span>
     </div>`;
-
   bindTooltip(container);
 }
 
 /**
- * Renders 12-Month Inventory, Demand & Cash Flow Trajectory SVG.
+ * 12-Month Inventory, Demand & Cash Flow Trajectory SVG.
  */
 export function renderTrajectoryChart(container, monthly, titleLabel = 'Your Plan') {
-  const W = 700;
-  const H = 265;
-  const pad = { top: 20, right: 64, bottom: 38, left: 58 };
-  const plotW = W - pad.left - pad.right;
-  const plotH = H - pad.top - pad.bottom;
-
+  const W = 700, H = 260;
+  const pad = { top: 20, right: 64, bottom: 36, left: 58 };
+  const plotW = W - pad.left - pad.right, plotH = H - pad.top - pad.bottom;
   const maxUnits = Math.max(10_000, ...monthly.map((m) => Math.max(m.demand, m.endOnHand + m.sales * 0.1, m.endPipeline)));
-  const cashVals = monthly.map((m) => m.cashEur);
-  const [cashMin, cashMax] = paddedExtent(cashVals, 0.18);
-
+  const [cashMin, cashMax] = paddedExtent(monthly.map((m) => m.cashEur), 0.18);
   const syUnits = linearScale(0, maxUnits * 1.12, pad.top + plotH, pad.top);
   const syCash = linearScale(cashMin, cashMax, pad.top + plotH, pad.top);
-  const bandW = plotW / 12;
-  const barW = Math.min(26, bandW * 0.52);
+  const bandW = plotW / 12, barW = Math.min(26, bandW * 0.52);
 
   let gridSvg = '';
   for (let i = 0; i <= 4; i += 1) {
     const valU = (maxUnits * 1.12 * i) / 4;
     const valC = cashMin + ((cashMax - cashMin) * i) / 4;
     const y = syUnits(valU);
-    gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1" />`;
+    gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>`;
     gridSvg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="10.5" class="tabular">${Math.round(valU / 1000)}k</text>`;
     gridSvg += `<text x="${W - pad.right + 8}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="var(--cobalt-ink)" font-size="10.5" class="tabular">${fmtEurM(valC, 1)}</text>`;
   }
 
   let barsSvg = '';
-  const invPts = [];
-  const pipePts = [];
-  const cashPts = [];
+  const invPts = [], pipePts = [], cashPts = [];
   monthly.forEach((m, idx) => {
     const cx = pad.left + bandW * (idx + 0.5);
-    const barTop = syUnits(m.demand);
-    const barH = Math.max(2, pad.top + plotH - barTop);
-    const tip = encodeMonthTip(m);
-    const hasStockout = m.stockout > 500;
-    barsSvg += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${barTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="3" fill="${hasStockout ? 'var(--crimson-soft)' : 'var(--bg-muted)'}" stroke="${hasStockout ? 'var(--crimson)' : 'var(--border-strong)'}" stroke-width="1" data-tip="${tip}" tabindex="0" class="pareto-dot" />`;
+    const top = syUnits(m.demand), h = Math.max(2, pad.top + plotH - top);
+    const stockout = m.stockout > 500;
+    const tip = escapeHtml(
+      `<strong>${m.month}</strong><br/>Demand: ${fmtUnits(m.demand)} · Sales: ${fmtUnits(m.sales)}<br/>` +
+      (m.stockout > 0 ? `<span style="color:var(--crimson-ink)">Stockout: ${fmtUnits(m.stockout)}</span><br/>` : '') +
+      `On-Hand: ${fmtUnits(m.endOnHand)} · Pipe: ${fmtUnits(m.endPipeline)}<br/>Cash: ${fmtEurM(m.cashEur, 2)} · CO₂: ${m.co2Tonnes} t`
+    );
+    barsSvg += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${stockout ? 'var(--crimson-soft)' : 'var(--bg-muted)'}" stroke="${stockout ? 'var(--crimson)' : 'var(--border-strong)'}" stroke-width="1" data-tip="${tip}" tabindex="0" class="pareto-dot"/>`;
     barsSvg += `<text x="${cx.toFixed(1)}" y="${pad.top + plotH + 18}" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5">${m.month}</text>`;
     invPts.push(`${cx.toFixed(1)},${syUnits(m.endOnHand).toFixed(1)}`);
     pipePts.push(`${cx.toFixed(1)},${syUnits(m.endPipeline).toFixed(1)}`);
@@ -182,66 +193,187 @@ export function renderTrajectoryChart(container, monthly, titleLabel = 'Your Pla
   container.innerHTML = `
     <div class="chart-wrap">
       <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="12-month trajectory for ${escapeHtml(titleLabel)}">
-        ${gridSvg}
-        ${barsSvg}
-        <polyline fill="none" stroke="var(--amber)" stroke-width="2" stroke-dasharray="4 3" points="${pipePts.join(' ')}" />
-        <polyline fill="none" stroke="var(--primary)" stroke-width="2.4" stroke-linejoin="round" points="${invPts.join(' ')}" />
-        <polyline fill="none" stroke="var(--cobalt)" stroke-width="2.4" stroke-linejoin="round" points="${cashPts.join(' ')}" />
+        ${gridSvg}${barsSvg}
+        <polyline fill="none" stroke="var(--amber)" stroke-width="2" stroke-dasharray="4 3" points="${pipePts.join(' ')}"/>
+        <polyline fill="none" stroke="var(--primary)" stroke-width="2.4" stroke-linejoin="round" points="${invPts.join(' ')}"/>
+        <polyline fill="none" stroke="var(--cobalt)" stroke-width="2.4" stroke-linejoin="round" points="${cashPts.join(' ')}"/>
       </svg>
       <div class="chart-tooltip" hidden></div>
     </div>
     <div class="chart-legend">
-      <span class="legend-item"><span class="legend-swatch" style="background:var(--border-strong)"></span>Demand (units, crimson if stockout)</span>
-      <span class="legend-item"><span class="legend-swatch" style="background:var(--primary)"></span>On-Hand Inventory</span>
-      <span class="legend-item"><span class="legend-swatch" style="background:var(--amber)"></span>Ocean Pipeline (dashed)</span>
-      <span class="legend-item"><span class="legend-swatch" style="background:var(--cobalt)"></span>Cash Balance (right axis)</span>
+      <span class="legend-item"><span class="legend-swatch" style="background:var(--border-strong)"></span>Demand (crimson = stockout)</span>
+      <span class="legend-item"><span class="legend-swatch is-line" style="background:var(--primary)"></span>On-Hand Inventory</span>
+      <span class="legend-item"><span class="legend-swatch is-line" style="background:var(--amber)"></span>Ocean Pipeline</span>
+      <span class="legend-item"><span class="legend-swatch is-line" style="background:var(--cobalt)"></span>Cash Balance</span>
     </div>`;
-
   bindTooltip(container);
 }
 
-function encodeTip(title, p) {
-  return escapeHtml(
-    `<strong>${title}</strong><br/>` +
-    `EBT: <b>${fmtEurK(p.ebtEur)}</b> (${fmtPct(p.ebtMarginPct)})<br/>` +
-    `WC Peak: ${fmtEurM(p.peakWorkingCapitalEur, 2)} · Fill: ${fmtPct(p.serviceLevelPct)}<br/>` +
-    `CO₂e: ${Math.round(p.co2Tonnes)} t (${p.co2PerUnitKg.toFixed(2)} kg/u)<br/>` +
-    `Air ${p.airChasePct}% · Safety ${p.safetyWeeks}w · Mkdn Wk ${p.markdownWeek}`
-  );
-}
-
-function encodeMonthTip(m) {
-  return escapeHtml(
-    `<strong>${m.month}</strong><br/>` +
-    `Demand: ${fmtUnits(m.demand)} · Sales: ${fmtUnits(m.sales)}<br/>` +
-    (m.stockout > 0 ? `<span style="color:var(--crimson-ink)">Stockout: ${fmtUnits(m.stockout)}</span><br/>` : '') +
-    `On-Hand: ${fmtUnits(m.endOnHand)} · Pipe: ${fmtUnits(m.endPipeline)}<br/>` +
-    `Cash: ${fmtEurM(m.cashEur, 2)} · CO₂: ${m.co2Tonnes} t`
-  );
-}
-
-function bindTooltip(container) {
-  const wrap = container.querySelector('.chart-wrap');
-  const tip = container.querySelector('.chart-tooltip');
-  if (!wrap || !tip) return;
-  const targets = container.querySelectorAll('[data-tip]');
-
-  const show = (el) => {
-    const raw = el.getAttribute('data-tip') || '';
-    tip.innerHTML = raw;
-    tip.hidden = false;
-    const wRect = wrap.getBoundingClientRect();
-    const eRect = el.getBoundingClientRect();
-    const left = Math.min(wRect.width - 230, Math.max(8, eRect.left - wRect.left + eRect.width / 2 - 90));
-    const top = Math.max(8, eRect.top - wRect.top - tip.offsetHeight - 10);
-    tip.style.left = `${left}px`;
-    tip.style.top = `${top}px`;
-  };
-
-  targets.forEach((el) => {
-    el.addEventListener('pointerenter', () => show(el));
-    el.addEventListener('focus', () => show(el));
-    el.addEventListener('pointerleave', () => { tip.hidden = true; });
-    el.addEventListener('blur', () => { tip.hidden = true; });
+/**
+ * Forecast Arena P10–P50–P90 Confidence Fan Chart with Actuals & Sales Override marker.
+ */
+export function renderForecastFanChart(container, { bandByMonth = [], selectedModelName = 'Model', salesTotal = null, actuals = [] } = {}) {
+  if (!Array.isArray(bandByMonth) || !bandByMonth.length) {
+    container.innerHTML = '<div class="chart-empty">Forecast bands unavailable for this model.</div>';
+    return;
+  }
+  const n = bandByMonth.length;
+  const sumP50 = bandByMonth.reduce((a, b) => a + (Number(b.p50) || 0), 0);
+  const avgP50 = sumP50 / Math.max(1, n);
+  const actualByIdx = bandByMonth.map((b, i) => {
+    if (Number.isFinite(b.actual)) return Number(b.actual);
+    const a = actuals[i];
+    return typeof a === 'number' ? a : Number.isFinite(a?.actual) ? Number(a.actual) : null;
   });
+
+  const salesNum = Number(salesTotal);
+  let salesMode = 'none';
+  let salesRatio = 1;
+  if (Number.isFinite(salesNum) && salesNum > 0) {
+    if (salesNum >= avgP50 * 0.25 && salesNum <= avgP50 * 3.0) salesMode = 'monthly';
+    else if (salesNum >= sumP50 * 0.25 && salesNum <= sumP50 * 3.0) { salesMode = 'horizon'; salesRatio = salesNum / Math.max(1, sumP50); }
+  }
+
+  const allVals = bandByMonth.flatMap((b) => [b.p10, b.p50, b.p90, b.naive]).concat(actualByIdx.filter((v) => v != null));
+  if (salesMode === 'monthly') allVals.push(salesNum);
+  if (salesMode === 'horizon') allVals.push(...bandByMonth.map((b) => b.p50 * salesRatio));
+  const [yMinRaw, yMaxRaw] = paddedExtent(allVals, 0.14);
+  const yMin = Math.max(0, yMinRaw), yMax = Math.max(yMin + 5000, yMaxRaw);
+
+  const W = 700, H = 264;
+  const pad = { top: 20, right: 24, bottom: 36, left: 56 };
+  const plotW = W - pad.left - pad.right, plotH = H - pad.top - pad.bottom;
+  const sx = (i) => pad.left + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+  const sy = linearScale(yMin, yMax, pad.top + plotH, pad.top);
+
+  let gridSvg = '';
+  for (let i = 0; i <= 4; i += 1) {
+    const val = yMin + ((yMax - yMin) * i) / 4;
+    const y = sy(val);
+    gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>`;
+    gridSvg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="10.5" class="tabular">${formatCompactUnits(val)}</text>`;
+  }
+
+  const p90Pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy(b.p90).toFixed(1)}`);
+  const p10Rev = [...bandByMonth].reverse().map((b, i) => `${sx(n - 1 - i).toFixed(1)},${sy(b.p10).toFixed(1)}`);
+  const p75Pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy((b.p50 + b.p90) / 2).toFixed(1)}`);
+  const p25Rev = [...bandByMonth].reverse().map((b, i) => `${sx(n - 1 - i).toFixed(1)},${sy((b.p50 + b.p10) / 2).toFixed(1)}`);
+  const p50Pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy(b.p50).toFixed(1)}`).join(' ');
+  const naivePts = bandByMonth
+    .map((b, i) => (Number.isFinite(b.naive) ? `${sx(i).toFixed(1)},${sy(b.naive).toFixed(1)}` : null))
+    .filter(Boolean)
+    .join(' ');
+  const actualPath = actualByIdx.map((v, i) => (v == null ? null : `${sx(i).toFixed(1)},${sy(v).toFixed(1)}`)).filter(Boolean);
+
+  let salesSvg = '';
+  if (salesMode === 'monthly') {
+    const syVal = sy(salesNum);
+    salesSvg = `<line x1="${pad.left}" y1="${syVal.toFixed(1)}" x2="${W - pad.right}" y2="${syVal.toFixed(1)}" stroke="var(--amber)" stroke-width="1.8" stroke-dasharray="6 4"/>` +
+      `<rect x="${(W - pad.right - 134).toFixed(1)}" y="${Math.max(4, syVal - 20).toFixed(1)}" width="132" height="17" rx="8.5" fill="var(--amber-soft)" stroke="var(--amber-border)"/>` +
+      `<text x="${(W - pad.right - 68).toFixed(1)}" y="${Math.max(16, syVal - 8).toFixed(1)}" text-anchor="middle" fill="var(--amber-ink)" font-size="9.5" font-weight="700" class="tabular">Sales input: ${formatCompactUnits(salesNum)}</text>`;
+  } else if (salesMode === 'horizon') {
+    const pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy(b.p50 * salesRatio).toFixed(1)}`).join(' ');
+    salesSvg = `<polyline fill="none" stroke="var(--amber)" stroke-width="2" stroke-dasharray="6 4" points="${pts}"/>` +
+      `<circle cx="${sx(n - 1).toFixed(1)}" cy="${sy(bandByMonth[n - 1].p50 * salesRatio).toFixed(1)}" r="4.5" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.5"/>`;
+  }
+
+  const xLabels = bandByMonth.map((b, i) => `<text x="${sx(i).toFixed(1)}" y="${pad.top + plotH + 18}" text-anchor="middle" fill="var(--ink-muted)" font-size="10.2">${escapeHtml(b.label || `M${i + 1}`)}</text>`).join('');
+  const hoverDots = bandByMonth.map((b, i) => {
+    const tip = escapeHtml(
+      `<strong>${b.label || `M${i + 1}`} · ${selectedModelName}</strong><br/>` +
+      `P90: ${fmtUnits(b.p90)} · <b>P50: ${fmtUnits(b.p50)}</b> · P10: ${fmtUnits(b.p10)}<br/>` +
+      (Number.isFinite(b.naive) ? `Naive: ${fmtUnits(b.naive)}<br/>` : '') +
+      (actualByIdx[i] != null ? `Actual: ${fmtUnits(actualByIdx[i])}` : '')
+    );
+    return `<circle cx="${sx(i).toFixed(1)}" cy="${sy(b.p50).toFixed(1)}" r="4" fill="var(--cobalt)" stroke="var(--surface)" stroke-width="1.6" data-tip="${tip}" tabindex="0" class="pareto-dot"/>`;
+  }).join('');
+
+  container.innerHTML = `
+    <div class="chart-wrap">
+      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Forecast confidence fan chart for ${escapeHtml(selectedModelName)}">
+        ${gridSvg}
+        <polygon points="${p90Pts.concat(p10Rev).join(' ')}" fill="var(--cobalt)" opacity="0.11"/>
+        <polygon points="${p75Pts.concat(p25Rev).join(' ')}" fill="var(--cobalt)" opacity="0.16"/>
+        ${naivePts ? `<polyline fill="none" stroke="var(--chart-dot-muted)" stroke-width="1.8" stroke-dasharray="4 4" points="${naivePts}"/>` : ''}
+        ${actualPath.length > 1 ? `<polyline fill="none" stroke="var(--ink)" stroke-width="1.9" points="${actualPath.join(' ')}"/>` : ''}
+        <polyline fill="none" stroke="var(--cobalt)" stroke-width="2.5" stroke-linejoin="round" points="${p50Pts}"/>
+        ${salesSvg}${xLabels}${hoverDots}
+      </svg>
+      <div class="chart-tooltip" hidden></div>
+    </div>
+    <div class="chart-legend">
+      <span class="legend-item"><span class="legend-swatch is-line" style="background:var(--cobalt)"></span>${escapeHtml(selectedModelName)} P50</span>
+      <span class="legend-item"><span class="legend-swatch" style="background:var(--cobalt);opacity:0.35"></span>P10–P90 Fan</span>
+      ${actualPath.length ? '<span class="legend-item"><span class="legend-swatch is-line" style="background:var(--ink)"></span>Actuals</span>' : ''}
+      ${naivePts ? '<span class="legend-item"><span class="legend-swatch is-line" style="background:var(--chart-dot-muted)"></span>Seasonal Naive</span>' : ''}
+      ${salesMode !== 'none' ? '<span class="legend-item"><span class="legend-swatch" style="background:var(--amber)"></span>Sales Override</span>' : ''}
+    </div>`;
+  bindTooltip(container);
+}
+
+/**
+ * Vintage Sailing FVA Bridge (Gross FVA vs. Late-Churn Tax → Net FVA) + WAPE Bars.
+ */
+export function renderVintageFvaChart(container, vintageSummary) {
+  const vs = vintageSummary;
+  if (!vs || !Array.isArray(vs.monthlyVintages) || vs.monthlyVintages.length === 0) {
+    container.innerHTML = '<div class="chart-empty">Commit Month 1 to unlock realized Vintage Sailing FVA vs. Late-Churn tracking.</div>';
+    return;
+  }
+
+  const gross = Number(vs.grossFvaEur) || 0;
+  const tax = -Math.abs(Number(vs.lateChurnTaxEur) || 0);
+  const net = Number(vs.netFvaEur ?? gross + tax) || 0;
+  const extVals = [0, gross, gross + tax, net];
+  const [minV, maxV] = paddedExtent(extVals, 0.22);
+  const W = 340, H = 190, pL = 56, pR = 14, pT = 22, pB = 34;
+  const sy = linearScale(Math.min(0, minV), Math.max(1000, maxV), H - pB, pT);
+  const zeroY = sy(0);
+
+  const items = [
+    { label: 'Gross FVA', low: Math.min(0, gross), high: Math.max(0, gross), val: gross, fill: gross >= 0 ? 'var(--primary)' : 'var(--crimson)' },
+    { label: 'Churn Tax', low: Math.min(gross, gross + tax), high: Math.max(gross, gross + tax), val: tax, fill: 'var(--crimson)' },
+    { label: 'Net FVA', low: Math.min(0, net), high: Math.max(0, net), val: net, fill: net >= 0 ? 'var(--cobalt)' : 'var(--crimson)' },
+  ];
+  const slot = (W - pL - pR) / 3, bw = 54;
+  const bridgeSvg = items.map((it, i) => {
+    const cx = pL + slot * (i + 0.5), yT = sy(it.high), h = Math.max(3, sy(it.low) - yT);
+    const valY = it.val >= 0 ? Math.max(13, yT - 6) : Math.min(H - pB - 4, yT + h + 12);
+    return `<rect x="${(cx - bw / 2).toFixed(1)}" y="${yT.toFixed(1)}" width="${bw}" height="${h.toFixed(1)}" rx="4" fill="${it.fill}" opacity="0.92"/>` +
+      `<text x="${cx.toFixed(1)}" y="${valY.toFixed(1)}" text-anchor="middle" fill="var(--ink)" font-size="10" font-weight="700" class="tabular">${formatSignedEur(it.val)}</text>` +
+      `<text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="var(--ink-muted)" font-size="10.2">${it.label}</text>`;
+  }).join('');
+
+  const wapeRows = [
+    { label: 'Stat Baseline', val: Number(vs.statWapePct) || 0, fill: 'var(--ink-secondary)' },
+    { label: 'Sales Input', val: Number(vs.salesWapePct) || 0, fill: 'var(--amber)' },
+    { label: 'Consensus', val: Number(vs.consensusWapePct) || 0, fill: 'var(--cobalt)' },
+  ];
+  const maxWape = Math.max(20, ...wapeRows.map((r) => r.val)) * 1.18;
+  const wapeSvg = wapeRows.map((r, i) => {
+    const y = 30 + i * 48, barMax = 186, w = Math.max(4, (r.val / maxWape) * barMax);
+    return `<text x="6" y="${y + 13}" fill="var(--ink-secondary)" font-size="11" font-weight="600">${r.label}</text>` +
+      `<rect x="102" y="${y}" width="${barMax}" height="18" rx="6" fill="var(--bg-muted)"/>` +
+      `<rect x="102" y="${y}" width="${w.toFixed(1)}" height="18" rx="6" fill="${r.fill}"/>` +
+      `<text x="${(102 + barMax + 8).toFixed(1)}" y="${y + 13}" fill="var(--ink)" font-size="11" font-weight="700" class="tabular">${fmtPct(r.val, 1)}</text>`;
+  }).join('');
+
+  container.innerHTML = `
+    <div class="fva-grid">
+      <div class="fva-panel">
+        <div class="fva-panel-title">Net FVA vs. Late-Churn Tax (€)</div>
+        <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gross FVA minus Late-Churn Tax equals Net FVA">
+          <line x1="${pL}" y1="${zeroY.toFixed(1)}" x2="${W - pR}" y2="${zeroY.toFixed(1)}" stroke="var(--chart-axis)" stroke-width="1.2"/>
+          <text x="${pL - 6}" y="${(zeroY + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="10" class="tabular">€0</text>
+          ${bridgeSvg}
+        </svg>
+      </div>
+      <div class="fva-panel">
+        <div class="fva-panel-title">WAPE Error Comparison (lower is better)</div>
+        <svg class="chart-svg" viewBox="0 0 340 176" role="img" aria-label="WAPE error comparison across Stat, Sales and Consensus forecasts">
+          ${wapeSvg}
+          <text x="6" y="166" fill="var(--ink-muted)" font-size="10" class="tabular">Consensus FVA vs Stat: ${formatSignedPp(vs.consensusFvaPp)} · Sales FVA: ${formatSignedPp(vs.salesFvaPp)}</text>
+        </svg>
+      </div>
+    </div>`;
 }

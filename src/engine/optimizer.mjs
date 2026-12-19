@@ -1,20 +1,17 @@
 /**
- * ChainCraft S&OP Trade-Off Lab — Deterministic OR Pareto Optimizer
- * Sweeps feasible (airChasePct, safetyWeeks, markdownWeek) at the active
- * lead time and volatility to identify Balanced, Max-EBT, Low-Carbon policies
- * and exact 2D Pareto frontiers.
+ * ChainCraft — Deterministic OR Pareto Optimizer
+ * Sweeps 630 feasible (airChasePct, safetyWeeks, markdownWeek) policies at the
+ * active lead time, volatility, and hub cap (with debiased demand baseline) to
+ * surface Balanced, Max-EBT, Low-Carbon policies and exact 2D Pareto frontiers.
  */
 
 import { simulateSeason, generateDemandSeries, normalizeLevers } from './model.mjs';
 
-const AIR_GRID = [0, 3, 6, 10, 14, 18, 24, 30, 40];
-const SAFETY_GRID = [1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6.5, 8];
-const MARKDOWN_GRID = [4, 5, 6, 7, 8, 9, 10];
+export const AIR_GRID = Object.freeze([0, 3, 6, 10, 14, 18, 24, 30, 40]);
+export const SAFETY_GRID = Object.freeze([1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6.5, 8]);
+export const MARKDOWN_GRID = Object.freeze([4, 5, 6, 7, 8, 9, 10]);
 
-/**
- * Extract the 2D Pareto frontier minimizing `xKey` and maximizing `yKey`.
- * Returns points sorted ascending by `xKey`.
- */
+/** Extract the 2D Pareto frontier minimizing `xKey` and maximizing `yKey`. */
 export function extractParetoFrontier(points, xKey, yKey) {
   const sorted = [...points].sort((a, b) => (a[xKey] - b[xKey]) || (b[yKey] - a[yKey]));
   const frontier = [];
@@ -28,7 +25,6 @@ export function extractParetoFrontier(points, xKey, yKey) {
   return frontier;
 }
 
-/** Lightweight point summary used by frontier charts & tables */
 function summarizePoint(sim) {
   return {
     airChasePct: sim.levers.airChasePct,
@@ -40,6 +36,7 @@ function summarizePoint(sim) {
     serviceLevelPct: sim.kpis.serviceLevelPct,
     co2Tonnes: sim.kpis.co2Tonnes,
     co2PerUnitKg: sim.kpis.co2PerUnitKg,
+    peakHubUtilPct: sim.kpis.peakHubUtilPct,
     balancedScore: sim.kpis.balancedScore,
   };
 }
@@ -53,28 +50,23 @@ export function computeDeltas(humanKpis, optKpis) {
     serviceLevelPct: Number((humanKpis.serviceLevelPct - optKpis.serviceLevelPct).toFixed(2)),
     co2Tonnes: Number((humanKpis.co2Tonnes - optKpis.co2Tonnes).toFixed(1)),
     co2PerUnitKg: Number((humanKpis.co2PerUnitKg - optKpis.co2PerUnitKg).toFixed(2)),
+    peakHubUtilPct: Number(((humanKpis.peakHubUtilPct ?? 0) - (optKpis.peakHubUtilPct ?? 0)).toFixed(1)),
     balancedScore: Number((humanKpis.balancedScore - optKpis.balancedScore).toFixed(1)),
   };
 }
 
-/**
- * Downsample dominated cloud cleanly for crisp SVG rendering while preserving
- * extreme corners and representative distribution.
- */
-function sampleCloud(allPoints, frontierSet, maxSamples = 220) {
+function sampleCloud(allPoints, frontierSet, maxSamples = 200) {
   const dominated = allPoints.filter((p) => !frontierSet.has(p));
   if (dominated.length <= maxSamples) return dominated;
   const stride = Math.ceil(dominated.length / maxSamples);
   const picked = [];
-  for (let i = 0; i < dominated.length; i += stride) {
-    picked.push(dominated[i]);
-  }
+  for (let i = 0; i < dominated.length; i += stride) picked.push(dominated[i]);
   return picked;
 }
 
 /**
- * Run deterministic grid optimization for current exogenous parameters.
- * Shares one generated demandSeries across all 1,092 candidates for fair comparison.
+ * Run deterministic 630-policy grid optimization for current exogenous parameters.
+ * Shares one generated demandSeries across all candidates for fair comparison.
  */
 export function solvePareto(humanLeversInput = {}, options = {}) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -87,6 +79,7 @@ export function solvePareto(humanLeversInput = {}, options = {}) {
     airDistanceKm: options.airDistanceKm,
     demandScale: options.demandScale,
     warehouseFactor: options.warehouseFactor,
+    hubCapUnits: options.hubCapUnits,
     includeMonthly: false,
     demandSeries: generateDemandSeries(seed, humanLevers.demandVolatility, options.demandScale ?? 1.0),
   };
@@ -98,6 +91,9 @@ export function solvePareto(humanLeversInput = {}, options = {}) {
   let maxEbt = null;
   let lowCarbonQualified = null;
   let lowCarbonFallback = null;
+
+  // OR Optimizer sweeps debiased plans to expose bias drag cleanly against human inputs
+  const botBias = humanLevers.salesBiasPct;
 
   for (let i = 0; i < AIR_GRID.length; i += 1) {
     const airChasePct = AIR_GRID[i];
@@ -112,18 +108,16 @@ export function solvePareto(humanLeversInput = {}, options = {}) {
             leadTimeDays: humanLevers.leadTimeDays,
             markdownWeek,
             demandVolatility: humanLevers.demandVolatility,
+            salesBiasPct: botBias,
+            autoDebias: true,
           },
           simOpts
         );
         const pt = summarizePoint(sim);
         allPoints.push(pt);
 
-        if (!balanced || pt.balancedScore > balanced.balancedScore) {
-          balanced = pt;
-        }
-        if (!maxEbt || pt.ebtEur > maxEbt.ebtEur) {
-          maxEbt = pt;
-        }
+        if (!balanced || pt.balancedScore > balanced.balancedScore) balanced = pt;
+        if (!maxEbt || pt.ebtEur > maxEbt.ebtEur) maxEbt = pt;
         if (!lowCarbonFallback || pt.co2Tonnes < lowCarbonFallback.co2Tonnes ||
             (pt.co2Tonnes === lowCarbonFallback.co2Tonnes && pt.ebtEur > lowCarbonFallback.ebtEur)) {
           lowCarbonFallback = pt;
@@ -141,7 +135,6 @@ export function solvePareto(humanLeversInput = {}, options = {}) {
   const lowCarbon = lowCarbonQualified || lowCarbonFallback;
   const paretoCarbon = extractParetoFrontier(allPoints, 'co2Tonnes', 'ebtEur');
   const paretoWc = extractParetoFrontier(allPoints, 'peakWorkingCapitalEur', 'ebtEur');
-
   const carbonSet = new Set(paretoCarbon);
   const wcSet = new Set(paretoWc);
 
@@ -151,6 +144,7 @@ export function solvePareto(humanLeversInput = {}, options = {}) {
       airChasePct: balanced.airChasePct,
       safetyWeeks: balanced.safetyWeeks,
       markdownWeek: balanced.markdownWeek,
+      autoDebias: true,
     },
     { ...simOpts, includeMonthly: true }
   );

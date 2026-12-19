@@ -1,0 +1,270 @@
+/**
+ * Demand Consensus & Commercial Trust physics (zero dependencies).
+ * Models stakeholder inputs with hidden evidence quality, chronic bias,
+ * auto-debiasing governance, and Commercial Trust dynamics.
+ */
+import { FAMILY_BY_ID, FAMILY_IDS, STAKEHOLDERS } from './catalog.mjs';
+import { clamp, createRng, round } from './rng.mjs';
+
+const RATIONALES = Object.freeze({
+  sales_vp: Object.freeze({
+    strong: 'Confirmed flagship end-cap placements signed with two tier-1 retail chains.',
+    mixed: 'Early sell-in interest on Hero Launches; pending confirmed reorder velocity.',
+    weak: 'Field optimism ahead of seasonal trade show; limited sell-through backing.',
+  }),
+  ecom_lead: Object.freeze({
+    strong: 'Paid social & search ROAS tracking +32% above plan with locked ad budget.',
+    mixed: 'Organic conversion up modestly; email cadence still ramping for peak.',
+    weak: 'Projected promo virality without historical cohort benchmark.',
+  }),
+  ka_dir: Object.freeze({
+    strong: 'Major account confirmed temporary DC destocking for the next four weeks.',
+    mixed: 'Buyer flagged cautious open-to-buy envelopes; baseline may soften slightly.',
+    weak: 'Conservative buffer against quarterly bonus target miss; no PO cancellations.',
+  }),
+});
+
+function hashString(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function getShockBias(shock) {
+  if (!shock) return { demandLift: 0, kind: 'none' };
+  const id = String(shock.id || '');
+  if (id.includes('viral') || id.includes('spike')) return { demandLift: 0.14, kind: 'spike' };
+  if (id.includes('miss') || id.includes('q4')) return { demandLift: -0.10, kind: 'miss' };
+  return { demandLift: 0, kind: 'other' };
+}
+
+/**
+ * Generates deterministic stakeholder forecast proposals for a planning cycle.
+ */
+export function generateSalesInputs({
+  statByFamily = {},
+  monthIdx = 0,
+  scenarioId = 'balanced_year',
+  shock = null,
+  seed = 2026,
+} = {}) {
+  const m = ((Math.trunc(monthIdx) % 12) + 12) % 12;
+  const comboSeed = (Math.trunc(seed) ^ Math.imul(m + 1, 2654435761) ^ hashString(`${scenarioId}:${shock?.id || ''}`)) >>> 0;
+  const rng = createRng(comboSeed);
+  const shockInfo = getShockBias(shock);
+
+  const proposals = STAKEHOLDERS.map((person) => {
+    const family = FAMILY_BY_ID[person.familyId];
+    const statUnits = Math.max(0, Math.round(Number(statByFamily[person.familyId] ?? 0)));
+    const roll = rng();
+
+    let evidenceQuality;
+    let deltaPct;
+    let trueSignalPct;
+
+    if (person.id === 'sales_vp') {
+      // Chronically optimistic (+12.5% historical bias), rarely strong evidence.
+      evidenceQuality = shockInfo.kind === 'spike' && roll > 0.45 ? 'mixed' : roll > 0.78 ? 'mixed' : 'weak';
+      const baseOpt = 15 + rng() * 9 + shockInfo.demandLift * 45;
+      deltaPct = round(clamp(baseOpt, 4, 34), 1);
+      trueSignalPct = evidenceQuality === 'mixed'
+        ? round(clamp(deltaPct * 0.45 + shockInfo.demandLift * 25, -8, 18), 1)
+        : round(clamp(1.5 + rng() * 3.5 + shockInfo.demandLift * 35, -10, 14), 1);
+    } else if (person.id === 'ecom_lead') {
+      // High-FVA D2C operator: predominantly strong, ad-backed real signal.
+      evidenceQuality = roll > 0.22 ? 'strong' : 'mixed';
+      const lift = 6 + rng() * 9 + shockInfo.demandLift * 55;
+      deltaPct = round(clamp(lift, -6, 28), 1);
+      trueSignalPct = evidenceQuality === 'strong'
+        ? round(clamp(deltaPct * (0.86 + rng() * 0.14), -8, 26), 1)
+        : round(clamp(deltaPct * 0.55 + (rng() - 0.5) * 3, -8, 20), 1);
+    } else {
+      // Key Account Lead: cautious sandbagger (-6.5% bias).
+      evidenceQuality = shockInfo.kind === 'miss' && roll > 0.35 ? 'strong' : roll > 0.72 ? 'mixed' : 'weak';
+      const cut = -5.5 - rng() * 4.5 + shockInfo.demandLift * 22;
+      deltaPct = round(clamp(cut, -16, 6), 1);
+      trueSignalPct = evidenceQuality === 'strong'
+        ? round(clamp(deltaPct * 0.85, -15, 6), 1)
+        : evidenceQuality === 'mixed'
+          ? round(clamp(deltaPct * 0.45, -12, 4), 1)
+          : round(clamp(-0.5 + (rng() - 0.5) * 2.5 + shockInfo.demandLift * 20, -10, 6), 1);
+    }
+
+    const salesUnits = Math.max(0, Math.round(statUnits * (1 + deltaPct / 100)));
+    return {
+      stakeholderId: person.id,
+      stakeholderName: person.name,
+      familyId: person.familyId,
+      familyName: family.name,
+      statUnits,
+      salesUnits,
+      deltaPct,
+      rationale: RATIONALES[person.id][evidenceQuality],
+      evidenceQuality,
+      trueSignalPct,
+      historicalBiasPct: person.historicalBiasPct,
+      historicalFvaPp: person.historicalFvaPp,
+    };
+  });
+
+  const totalStatUnits = FAMILY_IDS.reduce((s, fid) => s + Math.max(0, Math.round(Number(statByFamily[fid] ?? 0))), 0);
+  const totalSalesUnits = proposals.reduce((s, p) => s + p.salesUnits, 0);
+  const aggregateDeltaPct = totalStatUnits > 0
+    ? round(((totalSalesUnits - totalStatUnits) / totalStatUnits) * 100, 1)
+    : 0;
+
+  return { proposals, totalSalesUnits, totalStatUnits, aggregateDeltaPct };
+}
+
+function normalizeAuditedSet(auditedIds) {
+  if (!auditedIds) return new Set();
+  if (auditedIds instanceof Set) return auditedIds;
+  if (Array.isArray(auditedIds)) return new Set(auditedIds);
+  return new Set();
+}
+
+function debiasProposalUnits(proposal, isAudited) {
+  const { statUnits, deltaPct, historicalBiasPct, historicalFvaPp, evidenceQuality } = proposal;
+  if (statUnits <= 0) return 0;
+
+  let adjustedDelta = deltaPct;
+  if (historicalFvaPp < 0) {
+    // Strip chronic historical bias from negative-FVA submitters.
+    const stripFactor = isAudited
+      ? evidenceQuality === 'weak' ? 1.0 : evidenceQuality === 'mixed' ? 0.85 : 0.45
+      : 0.85;
+    adjustedDelta = deltaPct - historicalBiasPct * stripFactor;
+    if (isAudited && evidenceQuality === 'weak') {
+      // Weak audited proposals are trimmed harder toward statistical baseline.
+      adjustedDelta *= 0.45;
+    }
+  } else if (deltaPct > 0) {
+    // Positive-FVA operators keep strong evidence-backed uplifts intact.
+    if (evidenceQuality === 'strong') {
+      adjustedDelta = deltaPct - Math.max(0, historicalBiasPct) * 0.10;
+    } else if (isAudited && evidenceQuality === 'weak') {
+      adjustedDelta = deltaPct * 0.50;
+    } else {
+      adjustedDelta = deltaPct - Math.max(0, historicalBiasPct) * 0.25;
+    }
+  }
+
+  return Math.max(0, Math.round(statUnits * (1 + adjustedDelta / 100)));
+}
+
+/**
+ * Computes consensus demand, governance flags, bias exposure, and Commercial Trust delta.
+ */
+export function computeConsensusDemand({
+  statByFamily = {},
+  proposals = [],
+  salesWeightPct = 50,
+  familyWeights = {},
+  autoDebias = false,
+  auditedIds = [],
+  currentTrust = 70,
+} = {}) {
+  const audited = normalizeAuditedSet(auditedIds);
+  const byFamily = Object.fromEntries(proposals.map((p) => [p.familyId, p]));
+
+  const consensusByFamily = {};
+  const touchlessFamilies = [];
+  const exceptionFamilies = [];
+
+  let totalStatUnits = 0;
+  let totalConsensusUnits = 0;
+  let totalTrueUnits = 0;
+  let weightedSalesShare = 0;
+  let trustDelta = 0;
+  let unDebiasedOptimismUnits = 0;
+
+  for (const fid of FAMILY_IDS) {
+    const stat = Math.max(0, Math.round(Number(statByFamily[fid] ?? 0)));
+    const p = byFamily[fid];
+    const override = familyWeights && Object.prototype.hasOwnProperty.call(familyWeights, fid)
+      ? familyWeights[fid]
+      : undefined;
+    const wRaw = clamp(Number(override ?? salesWeightPct) / 100, 0, 1);
+
+    if (!p) {
+      consensusByFamily[fid] = stat;
+      totalStatUnits += stat;
+      totalConsensusUnits += stat;
+      totalTrueUnits += stat;
+      touchlessFamilies.push(fid);
+      continue;
+    }
+
+    const isAudited = audited.has(p.stakeholderId) || audited.has(fid);
+    const effectiveSalesUnits = autoDebias ? debiasProposalUnits(p, isAudited) : Math.max(0, Math.round(p.salesUnits));
+    const consensusUnits = Math.max(0, Math.round(stat * (1 - wRaw) + effectiveSalesUnits * wRaw));
+    const trueUnits = Math.max(0, stat * (1 + (p.trueSignalPct ?? 0) / 100));
+
+    consensusByFamily[fid] = consensusUnits;
+    totalStatUnits += stat;
+    totalConsensusUnits += consensusUnits;
+    totalTrueUnits += trueUnits;
+    weightedSalesShare += stat * wRaw;
+
+    if (!autoDebias && p.historicalBiasPct > 5 && consensusUnits > trueUnits) {
+      unDebiasedOptimismUnits += consensusUnits - trueUnits;
+    }
+
+    const isTouchless = Math.abs(p.deltaPct) <= 6 && (p.historicalFvaPp >= 0 || autoDebias);
+    if (isTouchless) touchlessFamilies.push(fid);
+    else exceptionFamilies.push(fid);
+
+    // Trust physics: respect strong evidence, reward auditing bad proposals before cutting.
+    if (p.evidenceQuality === 'strong' && p.historicalFvaPp > 0) {
+      if (wRaw < 0.25) trustDelta -= 4.0;
+      else if (wRaw < 0.50) trustDelta -= 1.2;
+      else trustDelta += 1.8;
+    } else if (p.evidenceQuality === 'weak') {
+      if (wRaw < 0.25) {
+        trustDelta += isAudited ? 0.6 : -2.0;
+      } else if (wRaw > 0.65) {
+        if (autoDebias) trustDelta += 0.4;
+        else trustDelta += isAudited ? -1.4 : 0.6;
+      } else {
+        trustDelta += isAudited ? 0.9 : 0.2;
+      }
+    } else {
+      // Mixed evidence rewards balanced weighting.
+      trustDelta += wRaw >= 0.25 && wRaw <= 0.70 ? 0.8 : -0.5;
+    }
+    if (autoDebias && isAudited) trustDelta += 0.4;
+  }
+
+  trustDelta = round(clamp(trustDelta, -8, 6), 1);
+  const nextTrust = round(clamp(Number(currentTrust ?? 70) + trustDelta, 0, 100), 1);
+  const effectiveSalesSharePct = totalStatUnits > 0
+    ? round((weightedSalesShare / totalStatUnits) * 100, 1)
+    : 0;
+  const biasWarningPct = totalTrueUnits > 0
+    ? round(((totalConsensusUnits - totalTrueUnits) / totalTrueUnits) * 100, 1)
+    : 0;
+
+  let fvaRiskNote = 'Balanced consensus aligned with statistical signal and evidence quality.';
+  if (unDebiasedOptimismUnits > totalStatUnits * 0.025) {
+    fvaRiskNote = `Un-debiased optimism inflates Hero/channel plan by +${Math.round(unDebiasedOptimismUnits).toLocaleString('en-US')} units above market signal; markdown risk elevated.`;
+  } else if (biasWarningPct < -4) {
+    fvaRiskNote = 'Plan sits meaningfully below market signal — verify D2C uplift wasn’t zeroed out.';
+  } else if (autoDebias) {
+    fvaRiskNote = 'Auto-debiasing clipped chronic bias while preserving evidence-backed D2C momentum.';
+  }
+
+  return {
+    consensusByFamily,
+    totalConsensusUnits,
+    effectiveSalesSharePct,
+    trustDelta,
+    nextTrust,
+    touchlessFamilies,
+    exceptionFamilies,
+    biasWarningPct,
+    fvaRiskNote,
+  };
+}
