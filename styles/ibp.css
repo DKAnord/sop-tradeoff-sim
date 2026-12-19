@@ -156,7 +156,7 @@ html[data-theme="dark"] .ibp-step-btn.is-active .ibp-step-num { color: #091526; 
 .ibp-step-sub { font-size: 0.8rem; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Supply Graph & Causal Inspector */
-.sg-shell { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sg-shell { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .sg-summary-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.8rem; }
 .sg-frame {
   width: 100%;
@@ -164,7 +164,7 @@ html[data-theme="dark"] .ibp-step-btn.is-active .ibp-step-num { color: #091526; 
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
-  padding: 6px;
+  padding: 4px;
 }
 .sg-svg { display: block; width: 100%; min-width: 560px; height: auto; }
 .sg-svg.is-compact { min-width: 0; }
@@ -319,13 +319,13 @@ html[data-theme="dark"] .ibp-step-btn.is-active .ibp-step-num { color: #091526; 
 .package-foot { margin-top: auto; padding-top: 6px; }
 
 /* Live Scoreboard & Tables */
-.scoreboard-list { display: flex; flex-direction: column; gap: 6px; }
+.scoreboard-list { display: flex; flex-direction: column; gap: 4px; }
 .scoreboard-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
-  padding: 6px 10px;
+  padding: 4px 10px;
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   border: 1px solid var(--border);

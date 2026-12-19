@@ -162,7 +162,7 @@ export function buildDecisionPostMortem({
       note = `Peak demand surge left ${realized.stockoutUnits.toLocaleString('en-US')} unmet units (hub ${Math.round(constraints.peakHubUtilPct)}%, fill ${realized.serviceLevelPct}%).`;
     }
   } else {
-    note = `Realized EBT trailed plan by €${Math.round(Math.abs(deltaEbtEur) / 1000)}k (${realized.serviceLevelPct}% fill, ${Math.round(constraints.peakHubUtilPct)}% hub).`;
+    note = `Realized EBT trailed plan by €${Math.round(Math.abs(deltaEbtEur) / 1000).toLocaleString('en-US')}k (${realized.serviceLevelPct}% fill, ${Math.round(constraints.peakHubUtilPct)}% hub).`;
   }
 
   return {

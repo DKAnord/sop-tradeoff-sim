@@ -143,7 +143,7 @@ export function renderOpsStage(container, ctx) {
           </div>
 
           ${c.pushbackReasons?.length
-            ? `<div class="card-subtle" style="margin-bottom:12px;font-size:0.78rem;color:var(--ink-secondary);line-height:1.45"><strong style="display:block;margin-bottom:3px;color:var(--ink)">Unmitigated risks (before mitigation)</strong>${c.pushbackReasons.map((r) => `• ${escapeHtml(r)}`).join('<br/>')}</div>`
+            ? `<div class="card-subtle" style="margin-bottom:12px;font-size:0.8rem;color:var(--ink-secondary);line-height:1.45"><strong style="display:block;margin-bottom:3px;color:var(--ink)">Unmitigated risks (before mitigation)</strong>${c.pushbackReasons.map((r) => `• ${escapeHtml(r)}`).join('<br/>')}</div>`
             : ''}
 
           <div class="ops-cards-grid">
@@ -156,7 +156,7 @@ export function renderOpsStage(container, ctx) {
                     <strong style="font-size:0.84rem">${escapeHtml(opt.label)}</strong>
                     ${isSel ? '<span class="badge badge-good">Active</span>' : ''}
                   </div>
-                  <p style="font-size:0.75rem;color:var(--ink-secondary);line-height:1.38">${escapeHtml(opt.summary)}</p>
+                  <p style="font-size:0.8rem;color:var(--ink-secondary);line-height:1.38">${escapeHtml(opt.summary)}</p>
                   <div class="ops-impacts">${buildOpsImpactChips(opt, { includeTrust: true })}</div>
                 </button>`;
             }).join('')}

@@ -68,7 +68,7 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
             <p class="page-lead" style="margin-top:4px">${escapeHtml(r.archetypeTagline)}</p>
           </div>
           <div style="text-align:right">
-            <div style="font-size:0.72rem;color:var(--ink-muted);font-weight:700;letter-spacing:0.04em">BALANCED SCORE</div>
+            <div style="font-size:0.8rem;color:var(--ink-muted);font-weight:700;letter-spacing:0.04em">BALANCED SCORE</div>
             <div class="kpi-value">${p.balancedScore.toFixed(1)} <span style="font-size:0.86rem;color:var(--ink-muted);font-weight:600">/ ${b.balancedScore.toFixed(1)} OR</span></div>
             <div class="card-subtitle">${escapeHtml(r.rankLabel)} · Balance Δ ${cons.residual < 1e-4 ? '0.00' : cons.residual.toFixed(2)} u</div>
           </div>

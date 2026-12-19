@@ -173,8 +173,8 @@ export function runExecutiveDebate({
       score: cfoScore,
       headline: gapEur >= 0 ? 'Budget EBT Protected' : 'Margin Gap Under Pressure',
       concern: gapEur < 0
-        ? `Plan trails budget by €${Math.round(Math.abs(gapEur) / 1000)}k; late-churn tax is €${Math.round(churnTax / 1000)}k.`
-        : `Zero-plug bridge verifies +€${Math.round(gapEur / 1000)}k ahead of budget with €${Math.round(churnTax / 1000)}k churn.`,
+        ? `Plan trails budget by €${Math.round(Math.abs(gapEur) / 1000).toLocaleString('en-US')}k; late-churn tax is €${Math.round(churnTax / 1000).toLocaleString('en-US')}k.`
+        : `Zero-plug bridge verifies +€${Math.round(gapEur / 1000).toLocaleString('en-US')}k ahead of budget with €${Math.round(churnTax / 1000).toLocaleString('en-US')}k churn.`,
     },
     {
       role: 'CSCO',

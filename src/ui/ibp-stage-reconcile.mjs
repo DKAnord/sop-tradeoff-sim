@@ -95,7 +95,7 @@ function renderStage4Reconcile(container, ctx) {
                     <span class="badge ${isRec ? 'badge-cobalt' : 'badge-neutral'}">${escapeHtml(pkg.badge)}</span>
                   </div>
                 </div>
-                <p style="font-size:0.78rem;color:var(--ink-secondary);line-height:1.4">${escapeHtml(pkg.tagline)}</p>
+                <p style="font-size:0.8rem;color:var(--ink-secondary);line-height:1.4">${escapeHtml(pkg.tagline)}</p>
                 <div class="package-metrics">
                   <div>EBT: <strong>${formatCompactEur(pkg.projectedEbtEur, 2)}</strong></div>
                   <div>Fill: <strong>${formatPct(pkg.projectedFillPct, 1)}</strong></div>

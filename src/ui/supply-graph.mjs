@@ -119,14 +119,14 @@ function buildMiniArc(cx, cy, r, pct) {
 }
 
 function layoutGraph(nodes, compact, oneBased) {
-  const W = compact ? 500 : 880;
-  const H = compact ? 260 : 344;
-  const nodeW = compact ? 110 : 186;
-  const nodeH = compact ? 62 : 74;
+  const W = compact ? 520 : 880;
+  const H = compact ? 208 : 344;
+  const nodeW = compact ? 116 : 186;
+  const nodeH = compact ? 50 : 74;
   const padX = compact ? 10 : 20;
-  const headerY = compact ? 20 : 28;
-  const bodyTop = compact ? 34 : 46;
-  const bodyBottom = H - (compact ? 10 : 18);
+  const headerY = compact ? 15 : 28;
+  const bodyTop = compact ? 24 : 46;
+  const bodyBottom = H - (compact ? 6 : 18);
   const availW = W - padX * 2 - nodeW;
 
   const tiers = [[], [], [], []];
@@ -138,7 +138,7 @@ function layoutGraph(nodes, compact, oneBased) {
   tiers.forEach((list, tIdx) => {
     const count = Math.max(1, list.length);
     const totalH = count * nodeH;
-    const gap = Math.max(10, (bodyBottom - bodyTop - totalH) / Math.max(1, count + 1));
+    const gap = Math.max(compact ? 8 : 10, (bodyBottom - bodyTop - totalH) / Math.max(1, count + 1));
     const startY = list.length === 1
       ? bodyTop + (bodyBottom - bodyTop - nodeH) / 2
       : bodyTop + Math.max(4, (bodyBottom - bodyTop - (totalH + gap * (count - 1))) / 2);
@@ -279,11 +279,11 @@ export function renderSupplyGraph(container, graph, options = {}) {
       <g class="sg-node" data-node-id="${escapeHtml(n.id)}" role="button" tabindex="0" aria-pressed="${isSel ? 'true' : 'false'}" aria-label="${escapeHtml(n.label)}, ${escapeHtml(info.ariaLabel)}, ${st.label}">
         ${pulseRect}
         <rect class="sg-node-box" x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" width="${p.w.toFixed(1)}" height="${p.h.toFixed(1)}" rx="10" fill="${bgFill}" stroke="${stroke}" stroke-width="${strokeW}"/>
-        <text x="${lx.toFixed(1)}" y="${(p.y + (compact ? 21 : 22)).toFixed(1)}" fill="var(--ink)" font-size="${compact ? 12.2 : 11.4}" font-weight="700">${escapeHtml(labelStr)}</text>
+        <text x="${lx.toFixed(1)}" y="${(p.y + (compact ? 17 : 22)).toFixed(1)}" fill="var(--ink)" font-size="${compact ? 12.2 : 11.4}" font-weight="700">${escapeHtml(labelStr)}</text>
         ${arcSvg}
-        <text x="${lx.toFixed(1)}" y="${(p.y + (compact ? 39 : 41)).toFixed(1)}" fill="${isRed ? 'var(--crimson-ink)' : 'var(--ink-secondary)'}" font-size="${compact ? 10.6 : 10.8}" font-weight="600" class="tabular">${escapeHtml(info.text)}</text>
-        <rect x="${lx.toFixed(1)}" y="${(p.y + p.h - (compact ? 12 : 16)).toFixed(1)}" width="${barW.toFixed(1)}" height="${compact ? 5 : 6}" rx="3" fill="var(--ring-track)"/>
-        <rect x="${lx.toFixed(1)}" y="${(p.y + p.h - (compact ? 12 : 16)).toFixed(1)}" width="${barFillW.toFixed(1)}" height="${compact ? 5 : 6}" rx="3" fill="${st.fill}"/>
+        <text x="${lx.toFixed(1)}" y="${(p.y + (compact ? 32 : 41)).toFixed(1)}" fill="${isRed ? 'var(--crimson-ink)' : 'var(--ink-secondary)'}" font-size="${compact ? 10.6 : 10.8}" font-weight="600" class="tabular">${escapeHtml(info.text)}</text>
+        <rect x="${lx.toFixed(1)}" y="${(p.y + p.h - (compact ? 10 : 16)).toFixed(1)}" width="${barW.toFixed(1)}" height="${compact ? 4.5 : 6}" rx="3" fill="var(--ring-track)"/>
+        <rect x="${lx.toFixed(1)}" y="${(p.y + p.h - (compact ? 10 : 16)).toFixed(1)}" width="${barFillW.toFixed(1)}" height="${compact ? 4.5 : 6}" rx="3" fill="${st.fill}"/>
       </g>`;
   }).join('');
 

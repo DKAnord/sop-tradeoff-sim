@@ -75,7 +75,7 @@ function renderStage1Arena(container, ctx) {
                           ${isRec ? '<span class="badge badge-cobalt">Best</span>' : ''}
                           ${isSel ? '<span class="badge badge-good">Active</span>' : ''}
                         </span>
-                        <span style="font-size:0.75rem;color:var(--ink-muted);white-space:normal;max-width:290px;font-weight:400">${escapeHtml(m.description)}</span>
+                        <span style="font-size:0.8rem;color:var(--ink-muted);white-space:normal;max-width:290px;font-weight:400">${escapeHtml(m.description)}</span>
                       </button>
                     </td>
                     <td><strong>${formatPct(m.wapePct, 2)}</strong></td>
@@ -191,7 +191,7 @@ function renderStage2Consensus(container, ctx) {
               <div class="meter-head"><span>Commercial Trust</span><span class="tabular">${trustPct} / 100</span></div>
               <div class="meter-track"><div class="meter-fill ${trustPct < 55 ? 'is-red' : trustPct < 70 ? 'is-amber' : ''}" style="width:${Math.max(4, Math.min(100, trustPct))}%"></div></div>
             </div>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:0.76rem">
+            <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:0.8rem">
               <span class="badge badge-good">Touchless: ${escapeHtml(humanizeFamilies(cons.touchlessFamilies, proposals))}</span>
               <span class="badge badge-warn">Exception: ${escapeHtml(humanizeFamilies(cons.exceptionFamilies, proposals))}</span>
               <span class="badge badge-neutral">Eff. Sales share: ${formatPct(cons.effectiveSalesSharePct, 0)}</span>
@@ -224,14 +224,14 @@ function renderStage2Consensus(container, ctx) {
                   <div>Consensus: <strong>${formatUnits(consUnits)}</strong></div>
                 </div>
                 <div class="card-subtitle" style="font-variant-numeric:tabular-nums">Hist Bias: <strong>${formatSignedPct(p.historicalBiasPct, 1)}</strong></div>
-                <p style="font-size:0.79rem;color:var(--ink-secondary);line-height:1.42">"${escapeHtml(p.rationale)}"</p>
+                <p style="font-size:0.8rem;color:var(--ink-secondary);line-height:1.42">"${escapeHtml(p.rationale)}"</p>
                 ${isAudited
                   ? `<div class="evidence-box ${ev.cls}"><strong>${iconSvg('shield', 13)} ${ev.label}</strong> · Hist FVA ${formatSignedPp(p.historicalFvaPp)} — ${ev.desc}</div>`
                   : `<button type="button" class="btn btn-sm" data-audit-id="${escapeHtml(p.stakeholderId)}">${iconSvg('search', 14)} Audit Evidence</button>`}
                 <div class="lever-item" style="margin-top:auto">
                   <div class="lever-top">
-                    <label class="lever-label" style="font-size:0.78rem" for="s2-fw-${p.familyId}">Family Weight ${hasOverride ? '<span class="badge badge-cobalt">Override</span>' : ''}</label>
-                    <span class="lever-val tabular" style="font-size:0.76rem" id="s2-fw-val-${p.familyId}">${Math.round(famWeight)}% Sales</span>
+                    <label class="lever-label" style="font-size:0.8rem" for="s2-fw-${p.familyId}">Family Weight ${hasOverride ? '<span class="badge badge-cobalt">Override</span>' : ''}</label>
+                    <span class="lever-val tabular" style="font-size:0.8rem" id="s2-fw-val-${p.familyId}">${Math.round(famWeight)}% Sales</span>
                   </div>
                   <input id="s2-fw-${p.familyId}" data-family-weight="${p.familyId}" type="range" min="0" max="100" step="5" value="${Math.round(famWeight)}" />
                 </div>

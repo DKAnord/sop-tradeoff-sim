@@ -354,6 +354,6 @@ export function evaluateIbpGame(game) {
     rank, rankLabel, archetype, archetypeTagline, player, bot, deltas, vintageSummary, decisionLog, realizedPct,
     insights, monthlyLog: game.human.monthlyLog, scenarioName: game.scenario.name, seed: game.seed,
     conservation: { inflow, outflow, residual: Math.abs(inflow - outflow) },
-    summary: `Ranked ${rank} (${rankLabel}) as ${archetype}: €${(player.ebtEur / 1_000_000).toFixed(2)}M EBT (${deltas.ebtEur >= 0 ? '+' : ''}€${Math.round(deltas.ebtEur / 1000)}k vs OR Bot), ${player.serviceLevelPct.toFixed(1)}% fill rate, ${realizedPct.toFixed(0)}% decisions on target.`,
+    summary: `Ranked ${rank} (${rankLabel}) as ${archetype}: €${(player.ebtEur / 1_000_000).toFixed(2)}M EBT (${deltas.ebtEur >= 0 ? '+' : '-'}€${Math.round(Math.abs(deltas.ebtEur) / 1000).toLocaleString('en-US')}k vs OR Bot), ${player.serviceLevelPct.toFixed(1)}% fill rate, ${realizedPct.toFixed(0)}% decisions on target.`,
   };
 }

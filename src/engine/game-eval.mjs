@@ -203,8 +203,8 @@ export function buildCoachingTakeaways(humanLog, botLog, humanSum, botSum) {
   const ebtDiff = humanSum.ebtEur - botSum.ebtEur;
   if (notes.length < 2) {
     notes.push(ebtDiff >= 0
-      ? `You beat the OR Bot by €${Math.round(ebtDiff / 1000)}k EBT while staying disciplined on pipeline timing.`
-      : `The OR Bot finished €${Math.round(Math.abs(ebtDiff) / 1000)}k EBT ahead by keeping ocean pacing steadier across Q2–Q4.`);
+      ? `You beat the OR Bot by €${Math.round(ebtDiff / 1000).toLocaleString('en-US')}k EBT while staying disciplined on pipeline timing.`
+      : `The OR Bot finished €${Math.round(Math.abs(ebtDiff) / 1000).toLocaleString('en-US')}k EBT ahead by keeping ocean pacing steadier across Q2–Q4.`);
   }
   if (notes.length < 2) {
     const sign = humanSum.co2Tonnes - botSum.co2Tonnes >= 0 ? '+' : '';
@@ -268,7 +268,7 @@ export function buildIbpCoaching(player, bot, monthlyLog, decisionLog, vintageSu
   if (player.totalLiquidated >= 10_000 || wcDeltaEur > Math.max(250_000, bot.peakWorkingCapitalEur * 0.18)) {
     const wcSign = wcDeltaEur >= 0 ? '+' : '-';
     insights.push(
-      `Year-end liquidated ${player.totalLiquidated.toLocaleString('en-US')} excess units (peak WC €${(player.peakWorkingCapitalEur / 1_000_000).toFixed(2)}M, ${wcSign}€${Math.round(Math.abs(wcDeltaEur) / 1000)}k vs OR Bot). Trim biased upside and trigger Oct–Dec markdowns earlier.`,
+      `Year-end liquidated ${player.totalLiquidated.toLocaleString('en-US')} excess units (peak WC €${(player.peakWorkingCapitalEur / 1_000_000).toFixed(2)}M, ${wcSign}€${Math.round(Math.abs(wcDeltaEur) / 1000).toLocaleString('en-US')}k vs OR Bot). Trim biased upside and trigger Oct–Dec markdowns earlier.`,
     );
   }
   const peakHub = [...monthlyLog].sort((a, b) => (b.peakHubUtilPct || 0) - (a.peakHubUtilPct || 0))[0];
@@ -280,7 +280,7 @@ export function buildIbpCoaching(player, bot, monthlyLog, decisionLog, vintageSu
     const action = debiasMonths >= 9
       ? 'Auto-Debias stayed on — dampen month-to-month consensus swings inside frozen horizons.'
       : 'Lock frozen horizons and enable Auto-Debias on weak-evidence proposals.';
-    insights.push(`Late-churn taxes (€${Math.round(churnTax / 1000)}k) ${verb} Net FVA to ${netFvaPp >= 0 ? '+' : ''}${netFvaPp.toFixed(1)} pp. ${action}`);
+    insights.push(`Late-churn taxes (€${Math.round(churnTax / 1000).toLocaleString('en-US')}k) ${verb} Net FVA to ${netFvaPp >= 0 ? '+' : ''}${netFvaPp.toFixed(1)} pp. ${action}`);
   }
   const worstAir = [...monthlyLog].sort((a, b) => (b.airOrder || 0) - (a.airOrder || 0))[0];
   if (insights.length < 3 && worstAir && worstAir.airOrder >= 5_500) {
@@ -293,8 +293,8 @@ export function buildIbpCoaching(player, bot, monthlyLog, decisionLog, vintageSu
   const ebtDiff = player.ebtEur - bot.ebtEur;
   if (insights.length < 3) {
     insights.push(ebtDiff >= 0
-      ? `You outperformed the Shadow OR Bot by €${Math.round(ebtDiff / 1000)}k EBT while keeping cross-functional alignment at ${player.orgAlignment}/100.`
-      : `The Shadow OR Bot led by €${Math.round(Math.abs(ebtDiff) / 1000)}k EBT mainly through ensemble forecasting, Auto-Debias, and earlier hub rebalancing.`);
+      ? `You outperformed the Shadow OR Bot by €${Math.round(ebtDiff / 1000).toLocaleString('en-US')}k EBT while keeping cross-functional alignment at ${player.orgAlignment}/100.`
+      : `The Shadow OR Bot led by €${Math.round(Math.abs(ebtDiff) / 1000).toLocaleString('en-US')}k EBT mainly through ensemble forecasting, Auto-Debias, and earlier hub rebalancing.`);
   }
   if (insights.length < 3) {
     insights.push(`Net FVA ended at ${netFvaPp >= 0 ? '+' : ''}${netFvaPp.toFixed(1)} pp with ${player.serviceLevelPct.toFixed(1)}% fill rate and ${player.co2Tonnes.toFixed(1)} tCO₂e total freight emissions.`);
