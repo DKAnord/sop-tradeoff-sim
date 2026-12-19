@@ -33,7 +33,7 @@
 .month-track { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; }
 .month-pip {
   position: relative;
-  min-height: 30px;
+  min-height: 27px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
@@ -166,7 +166,7 @@ html[data-theme="dark"] .ibp-step-btn.is-active .ibp-step-num { color: #091526; 
   background: var(--surface-subtle);
   padding: 4px;
 }
-.sg-svg { display: block; width: 100%; min-width: 560px; height: auto; }
+.sg-svg { display: block; width: 100%; min-width: 830px; height: auto; }
 .sg-svg.is-compact { min-width: 0; }
 .sg-node { cursor: pointer; outline: none; }
 .sg-node:focus-visible rect.sg-node-box { stroke: var(--focus-ring); stroke-width: 2.6; }
@@ -204,22 +204,8 @@ html[data-theme="dark"] .ibp-step-btn.is-active .ibp-step-num { color: #091526; 
 }
 
 /* Zero-Plug PVM Bridge & FVA Charts */
-.pvm-shell { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.pvm-shell { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .pvm-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.pvm-residual-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  font-size: 0.8rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  border: 1px solid var(--primary-border);
-  background: var(--primary-soft);
-  color: var(--primary-ink);
-}
-.pvm-residual-badge.is-error { border-color: var(--crimson-border); background: var(--crimson-soft); color: var(--crimson-ink); }
 .fva-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; min-width: 0; }
 .fva-panel { border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface-subtle); padding: 12px; min-width: 0; }
 .fva-panel-title { font-size: 0.82rem; font-weight: 680; color: var(--ink); margin-bottom: 8px; }
@@ -325,7 +311,7 @@ html[data-theme="dark"] .ibp-step-btn.is-active .ibp-step-num { color: #091526; 
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
-  padding: 4px 10px;
+  padding: 3px 10px;
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   border: 1px solid var(--border);
@@ -356,12 +342,13 @@ html[data-theme="dark"] .ibp-step-btn.is-active .ibp-step-num { color: #091526; 
   justify-content: center;
   flex-shrink: 0;
 }
+.grade-orb.is-cobalt { border-color: var(--cobalt); background: var(--cobalt-soft); color: var(--cobalt-ink); }
 .grade-orb.is-warn { border-color: var(--amber); background: var(--amber-soft); color: var(--amber-ink); }
 .grade-orb.is-risk { border-color: var(--crimson); background: var(--crimson-soft); color: var(--crimson-ink); }
 .insight-card { padding: 11px 13px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface-subtle); font-size: 0.85rem; line-height: 1.48; }
 .scorecard-canvas { width: 100%; height: auto; display: block; border-radius: var(--radius-md); border: 1px solid var(--border-strong); }
 
-@media (max-width: 780px) {
+@media (max-width: 740px) {
   .month-track { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .seg-group { grid-template-columns: 1fr; }
   .fva-grid { grid-template-columns: 1fr; }

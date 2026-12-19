@@ -30,6 +30,9 @@ function summarizePoint(sim) {
     airChasePct: sim.levers.airChasePct,
     safetyWeeks: sim.levers.safetyWeeks,
     markdownWeek: sim.levers.markdownWeek,
+    tailCutPct: sim.levers.tailCutPct,
+    customerPolicy: sim.levers.customerPolicy,
+    materialCapPct: sim.levers.materialCapPct,
     ebtEur: sim.kpis.ebtEur,
     ebtMarginPct: sim.kpis.ebtMarginPct,
     peakWorkingCapitalEur: sim.kpis.peakWorkingCapitalEur,
@@ -110,6 +113,9 @@ export function solvePareto(humanLeversInput = {}, options = {}) {
             demandVolatility: humanLevers.demandVolatility,
             salesBiasPct: botBias,
             autoDebias: true,
+            tailCutPct: humanLevers.tailCutPct,
+            customerPolicy: humanLevers.customerPolicy,
+            materialCapPct: humanLevers.materialCapPct,
           },
           simOpts
         );

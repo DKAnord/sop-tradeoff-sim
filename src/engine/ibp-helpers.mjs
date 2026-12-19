@@ -1,16 +1,108 @@
 /**
  * ChainCraft — IBP Cycle Causal Helpers (zero dependencies)
- * Driver-consistent actual demand generation, exact Ops Pushback P&L reconciliation,
- * and truthful DEC-XX post-mortem attribution.
+ * Driver-consistent actual demand generation, coupled 6-stage supply/constraint/customer
+ * physics, exact Ops Pushback P&L reconciliation, and truthful DEC-XX attribution.
  */
 
 import { ANNUAL_BASE_UNITS, FAMILIES, FAMILY_IDS, MONTH_NAMES, SEASONALITY_WEIGHTS } from './catalog.mjs';
-import { generateSalesInputs } from './demand-consensus.mjs';
-import { FAMILY_DRIVERS } from './forecast-models.mjs';
-import { computeMonthPnl, sumFamilyUnits } from './game-eval.mjs';
+import { evaluateMultiConstraints } from './constraints-lp.mjs';
+import { ALLOCATION_POLICIES, DEFAULT_CUSTOMER_PRIORITIES, allocateCustomerSupply } from './customer-cts.mjs';
+import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
+import { FAMILY_DRIVERS, MODEL_IDS } from './forecast-models.mjs';
+import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow, sumFamilyUnits } from './game-eval.mjs';
+import { NPI_GATES, PREPACK_MODES } from './portfolio-engine.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 import { getShockForMonth } from './shocks.mjs';
-import { evaluateSupplyConstraints } from './supply-network.mjs';
+import { PUSHBACK_IDS, evaluateSupplyConstraints } from './supply-network.mjs';
+import { createVintageTracker } from './vintage-fva.mjs';
+
+export function createActor(scenario, onHandTotal) {
+  const onHandByFamily = {};
+  const pipelineByFamily = {};
+  const lag = Math.max(0.5, scenario.baseLeadTimeDays / 30);
+  const full = Math.ceil(lag);
+  let assignedOnHand = 0;
+  let initialPipeline = 0;
+  FAMILIES.forEach((fam, idx) => {
+    const oh = idx === FAMILIES.length - 1 ? onHandTotal - assignedOnHand : Math.round(onHandTotal * fam.share);
+    onHandByFamily[fam.id] = oh;
+    assignedOnHand += oh;
+    const pipe = new Array(24).fill(0);
+    for (let i = 0; i < full; i += 1) {
+      const w = i < full - 1 ? 1 : (lag - Math.floor(lag) || 1);
+      const q = (ANNUAL_BASE_UNITS / 12) * fam.share * SEASONALITY_WEIGHTS[i % 12] * 0.92 * w;
+      pipe[i] = q;
+      initialPipeline += q;
+    }
+    pipelineByFamily[fam.id] = pipe;
+  });
+  return {
+    cashEur: 2_800_000, onHandByFamily, pipelineByFamily, leadTimeDays: scenario.baseLeadTimeDays,
+    carbonPriceEur: scenario.baseCarbonPriceEur, airEmissionScale: 1.0, warehouseFactor: 1.0,
+    frozenCommitmentUnits: Math.round((ANNUAL_BASE_UNITS / 12) * SEASONALITY_WEIGHTS[0] * 0.92),
+    prevLag1Total: null, prevLag2Total: null, trust: 72,
+    initialInflow: onHandTotal + initialPipeline, cumOrdered: 0, cumTrimmed: 0,
+    cumRevenueEur: 0, cumEbtEur: 0, cumDemand: 0, cumStockouts: 0, cumSold: 0, cumLiquidated: 0,
+    cumMoved: 0, cumCo2Kg: 0, cumChurnTaxEur: 0, cumSlaChargebacksEur: 0, cumCustomerAdvantageEur: 0,
+    peakWorkingCapitalEur: 0, peakHubUtilPct: 0,
+    monthlyLog: [], decisionLog: [], vintage: createVintageTracker(),
+  };
+}
+
+export function cloneActor(a) {
+  return {
+    ...a, onHandByFamily: { ...a.onHandByFamily },
+    pipelineByFamily: Object.fromEntries(FAMILY_IDS.map((f) => [f, [...a.pipelineByFamily[f]]])),
+    monthlyLog: [...a.monthlyLog], decisionLog: [...a.decisionLog],
+    vintage: { cycles: a.vintage.cycles.map((c) => ({ ...c })) },
+  };
+}
+
+export function normalizeDecision(decision, arena, shock) {
+  const rawPrio = decision?.customerPriorities && typeof decision.customerPriorities === 'object'
+    ? decision.customerPriorities
+    : {};
+  const customerPriorities = { ...DEFAULT_CUSTOMER_PRIORITIES, ...rawPrio };
+  for (const k of Object.keys(DEFAULT_CUSTOMER_PRIORITIES)) {
+    customerPriorities[k] = clamp(Number(customerPriorities[k] ?? DEFAULT_CUSTOMER_PRIORITIES[k]), 0, 100);
+  }
+  return {
+    modelId: MODEL_IDS.includes(decision?.modelId) ? decision.modelId : arena.recommendedModelId,
+    salesWeightPct: clamp(Number(decision?.salesWeightPct ?? 40), 0, 100),
+    familyWeights: decision?.familyWeights && typeof decision.familyWeights === 'object' ? { ...decision.familyWeights } : {},
+    autoDebias: Boolean(decision?.autoDebias),
+    auditedIds: Array.isArray(decision?.auditedIds) ? [...decision.auditedIds] : [],
+    opsResponseId: decision?.opsResponseId && PUSHBACK_IDS.includes(decision.opsResponseId) ? decision.opsResponseId : null,
+    airChasePct: clamp(Number(decision?.airChasePct ?? 6), 0, 40),
+    hubShiftPct: clamp(Number(decision?.hubShiftPct ?? 0), -30, 40),
+    pullForwardPct: clamp(Number(decision?.pullForwardPct ?? 0), 0, 30),
+    markdownAction: MARKDOWN_ACTIONS[decision?.markdownAction] ? decision.markdownAction : 'hold',
+    shockOptionId: shock ? (shock.options.find((o) => o.id === decision?.shockOptionId)?.id || shock.options[0].id) : null,
+    tailCutPct: clamp(Number(decision?.tailCutPct ?? 0), 0, 35),
+    npiGate: NPI_GATES.includes(decision?.npiGate) ? decision.npiGate : 'full_launch',
+    prepackRatio: PREPACK_MODES.includes(decision?.prepackRatio) ? decision.prepackRatio : 'balanced_packs',
+    customerPolicy: ALLOCATION_POLICIES.includes(decision?.customerPolicy) ? decision.customerPolicy : 'fair_share',
+    customerPriorities,
+  };
+}
+
+export function pickBotDecision(game, actor, shock) {
+  const shockOpt = shock
+    ? [...shock.options].sort((a, b) =>
+      ((b.effects.cashDeltaEur || 0) - (b.effects.leadTimeDelta || 0) * 18_000)
+      - ((a.effects.cashDeltaEur || 0) - (a.effects.leadTimeDelta || 0) * 18_000))[0]
+    : null;
+  return {
+    modelId: 'ensemble', salesWeightPct: 38, familyWeights: {}, autoDebias: true,
+    auditedIds: ['sales_vp', 'ecom_lead', 'ka_dir'], opsResponseId: 'rebalance_smooth',
+    airChasePct: actor.carbonPriceEur >= 115 ? 2 : actor.leadTimeDays >= 46 ? 8 : 4,
+    hubShiftPct: 18, pullForwardPct: 14,
+    markdownAction: game.monthIndex === 11 && sumFamilyUnits(actor.onHandByFamily) > 42_000 ? 'targeted' : 'hold',
+    shockOptionId: shockOpt?.id || null,
+    tailCutPct: 14, npiGate: shock ? 'phased_focus' : 'full_launch',
+    prepackRatio: 'balanced_packs', customerPolicy: 'pocket_margin_lp',
+  };
+}
 
 export function buildSignals(seed) {
   const rng = createRng(seed ^ 0x51f1);
@@ -21,10 +113,6 @@ export function buildSignals(seed) {
   return { promoSignals, macroSignals };
 }
 
-/**
- * Generates Year 3 actual demand from the same causal drivers as Years 1-2
- * plus each stakeholder's deterministic true market signal (independent of player choices).
- */
 export function buildActualDemand({ scenario, promoSignals, macroSignals, seed, volPct }) {
   const rng = createRng(seed ^ 0x9e37);
   const vol = clamp(volPct, 6, 55) / 100;
@@ -32,18 +120,11 @@ export function buildActualDemand({ scenario, promoSignals, macroSignals, seed, 
 
   return Array.from({ length: 12 }, (_, m) => {
     const shock = getShockForMonth(scenario, m);
-    const sigInputs = generateSalesInputs({
-      statByFamily: unitStat,
-      monthIdx: m,
-      scenarioId: scenario.id,
-      shock,
-      seed,
-    });
+    const sigInputs = generateSalesInputs({ statByFamily: unitStat, monthIdx: m, scenarioId: scenario.id, shock, seed });
     const sigByFam = Object.fromEntries(sigInputs.proposals.map((p) => [p.familyId, p.trueSignalPct ?? 0]));
     const shockId = String(shock?.id || '');
     const shockLiftAdj = shockId.includes('viral') || shockId.includes('spike') ? 0.06
       : shockId.includes('miss') || shockId.includes('q4') ? -0.05 : 0;
-
     const promo = promoSignals[m] ?? 0;
     const macro = macroSignals[m] ?? 0;
     const priceIdx = 1.0 - promo * 0.06;
@@ -66,72 +147,191 @@ export function buildActualDemand({ scenario, promoSignals, macroSignals, seed, 
 export function scaleFamilyMap(map, mult) {
   const out = {};
   for (const fid of FAMILY_IDS) {
-    out[fid] = Math.max(0, Math.round((Number(map?.[fid]) || 0) * mult));
+    const fMult = typeof mult === 'object' ? Number(mult?.[fid] ?? 1) : Number(mult);
+    out[fid] = Math.max(0, Math.round((Number(map?.[fid]) || 0) * fMult));
   }
   return out;
 }
 
-/**
- * Reconciles every Ops Pushback option's stated EBT, Fill, CO₂e, and Hub Peak deltas
- * directly against Stage 4 computeMonthPnl vs no-ops baseline (zero sign flips).
- */
-export function reconcilePushbackOptions({
-  actor, monthIdx, decision, shock, shockFx, effLead, effCarbon, effAirScale,
-  supplyDemandByFamily, vintageConsensusUnits, consensusByFamily, constraints,
+export function isNeutralPortfolio(pf) {
+  return !pf || (pf.tailCutPct === 0 && pf.npiGate === 'full_launch' && pf.prepackRatio === 'balanced_packs');
+}
+
+export function applyPortfolioDemand({
+  rawConsensus, arena = null, selectedModel, salesInputs, portfolio, decision = {}, currentTrust = 70,
 }) {
-  if (!constraints.pushbackOptions?.length) return constraints;
-  const baseEvalArgs = {
-    consensusByFamily: supplyDemandByFamily,
-    totalConsensusUnits: sumFamilyUnits(supplyDemandByFamily),
-    onHandByFamily: actor.onHandByFamily,
-    pipeline: actor.pipelineByFamily.core,
-    leadTimeDays: effLead,
-    airChasePct: decision.airChasePct,
-    hubShiftPct: decision.hubShiftPct,
-    pullForwardPct: decision.pullForwardPct,
-    carbonPriceEur: effCarbon,
-    airEmissionScale: effAirScale,
-    instantAirUnits: Number(shockFx.instantAirUnits ?? 0),
-    shock: shock ? { ...shock, ...shockFx } : null,
-    frozenCommitmentUnits: actor.frozenCommitmentUnits,
-    prevLag1Total: actor.prevLag1Total,
-    prevLag2Total: actor.prevLag2Total,
-    useVintageChurn: true,
-    vintageConsensusUnits,
-    skipPushbackOptions: true,
+  const rawSalesByFam = Object.fromEntries(
+    FAMILY_IDS.map((f) => [f, salesInputs.proposals.find((p) => p.familyId === f)?.salesUnits ?? selectedModel.forecastByFamily[f]]),
+  );
+  const wapeDeltaPp = round(Number(portfolio?.wapeDeltaPp ?? 0), 2);
+  if (isNeutralPortfolio(portfolio)) {
+    const decNeutral = (m) => ({
+      ...m, rawWapePct: m.wapePct, effectiveWapeDeltaPp: 0, effectiveWapePct: m.wapePct, rawForecastByFamily: m.forecastByFamily,
+    });
+    const nextArena = arena ? { ...arena, effectiveWapeDeltaPp: 0, models: arena.models.map(decNeutral) } : arena;
+    const nextSel = nextArena?.models?.find((m) => m.id === selectedModel.id) || decNeutral(selectedModel);
+    const proposals = salesInputs.proposals.map((p) => {
+      const debiasedUnits = rawConsensus.debiasedByFamily?.[p.familyId] ?? p.salesUnits;
+      return { ...p, rawStatUnits: p.statUnits, rawSalesUnits: p.salesUnits, debiasedUnits, trimmedUnits: Math.abs(p.salesUnits - debiasedUnits) };
+    });
+    return {
+      arena: nextArena, selectedModel: nextSel, salesInputs: { ...salesInputs, proposals },
+      consensus: rawConsensus, statByFamily: selectedModel.forecastByFamily, salesByFamily: rawSalesByFam,
+    };
+  }
+
+  const mults = portfolio.familyDemandMultipliers;
+  const scaleModel = (m) => {
+    const forecastByFamily = scaleFamilyMap(m.forecastByFamily, mults);
+    const totalUnits = sumFamilyUnits(forecastByFamily);
+    const ratio = m.totalUnits > 0 ? totalUnits / m.totalUnits : 1;
+    const bandByMonth = m.bandByMonth.map((b, idx) => {
+      const p50 = idx === 0 ? totalUnits : Math.max(0, Math.round(b.p50 * ratio));
+      const p10 = Math.min(p50, Math.max(0, Math.round(b.p10 * ratio)));
+      const p90 = Math.max(p50, Math.round(b.p90 * ratio));
+      const naive = Math.max(0, Math.round(b.naive * ratio));
+      return { ...b, p10, p50, p90, naive, seasonalNaive: naive };
+    });
+    const effectiveWapePct = round(Math.max(3.5, m.wapePct + wapeDeltaPp), 2);
+    return {
+      ...m, rawWapePct: m.wapePct, effectiveWapeDeltaPp: wapeDeltaPp, effectiveWapePct,
+      rawForecastByFamily: m.forecastByFamily, forecastByFamily, totalUnits,
+      p10Total: bandByMonth[0].p10, p50Total: totalUnits, p90Total: bandByMonth[0].p90, bandByMonth,
+    };
   };
-  const c0 = evaluateSupplyConstraints({ ...baseEvalArgs, opsResponseId: null });
-  const pm0 = computeMonthPnl({
-    actor, monthIdx, demandByFamily: consensusByFamily, shockFx, decision, constraints: c0, isDec: monthIdx === 11,
+  const nextArena = arena ? { ...arena, effectiveWapeDeltaPp: wapeDeltaPp, models: arena.models.map(scaleModel) } : arena;
+  const nextSel = nextArena?.models?.find((m) => m.id === selectedModel.id) || scaleModel(selectedModel);
+  const statByFamily = nextSel.forecastByFamily;
+  const scaledProposals = salesInputs.proposals.map((p) => ({
+    ...p, rawStatUnits: p.statUnits, rawSalesUnits: p.salesUnits,
+    statUnits: statByFamily[p.familyId],
+    salesUnits: Math.max(0, Math.round(p.salesUnits * Number(mults?.[p.familyId] ?? 1))),
+  }));
+  const scaledConsensus = computeConsensusDemand({
+    statByFamily, proposals: scaledProposals, salesWeightPct: decision.salesWeightPct,
+    familyWeights: decision.familyWeights, autoDebias: decision.autoDebias,
+    auditedIds: decision.auditedIds, currentTrust,
+  });
+  const proposals = scaledProposals.map((p) => {
+    const debiasedUnits = scaledConsensus.debiasedByFamily?.[p.familyId] ?? p.salesUnits;
+    return { ...p, debiasedUnits, trimmedUnits: Math.abs(p.salesUnits - debiasedUnits) };
+  });
+  const totalStatUnits = sumFamilyUnits(statByFamily);
+  const totalSalesUnits = proposals.reduce((s, p) => s + p.salesUnits, 0);
+  const salesByFamily = Object.fromEntries(proposals.map((p) => [p.familyId, p.salesUnits]));
+  portfolio.adjustedDemandByFamily = { ...scaledConsensus.consensusByFamily };
+  return {
+    arena: nextArena,
+    selectedModel: nextSel,
+    salesInputs: {
+      ...salesInputs, proposals, totalStatUnits, totalSalesUnits,
+      rawTotalStatUnits: salesInputs.totalStatUnits, rawTotalSalesUnits: salesInputs.totalSalesUnits,
+      aggregateDeltaPct: totalStatUnits > 0 ? round(((totalSalesUnits - totalStatUnits) / totalStatUnits) * 100, 1) : 0,
+    },
+    consensus: { ...scaledConsensus, totalStatUnits },
+    statByFamily,
+    salesByFamily,
+  };
+}
+
+export function computeUnifiedTrust({ currentTrust, rawConsensus, constraints, portfolio, customerAllocation }) {
+  const baseTrust = Number(currentTrust ?? 70);
+  const demandNext = Number(rawConsensus?.demandNextTrust ?? rawConsensus?.nextTrust ?? baseTrust);
+  const demandTrustDelta = Number(rawConsensus?.demandTrustDelta ?? rawConsensus?.trustDelta ?? 0);
+  const rawOpsTrust = Number(constraints?.selectedOpsTrustDelta ?? 0);
+  const opsUnderStress = Boolean(constraints?.hasPushback) || Number(constraints?.basePeakHubUtilPct ?? 0) >= 88;
+  const opsTrustDelta = rawOpsTrust < 0 || opsUnderStress ? rawOpsTrust : 0;
+  const portfolioTrustDelta = round(Number(portfolio?.trustDelta ?? 0), 2);
+  const customerTrustDelta = Number(customerAllocation?.totals?.trustDelta ?? 0);
+  const projectedTrust = round(clamp(demandNext + opsTrustDelta + portfolioTrustDelta + customerTrustDelta, 0, 100), 1);
+  const projectedTrustDelta = round(projectedTrust - baseTrust, 1);
+  return {
+    demandNextTrust: demandNext, demandTrustDelta, opsTrustDelta,
+    portfolioTrustDelta, customerTrustDelta, projectedTrust, projectedTrustDelta,
+  };
+}
+
+export function resolveRealizedDemand({ rawActualByFam, rawStatByFam, portfolio }) {
+  if (isNeutralPortfolio(portfolio)) return rawActualByFam;
+  const mults = portfolio.familyDemandMultipliers;
+  const noiseDamp = portfolio.wapeDeltaPp < 0 ? clamp(1 + portfolio.wapeDeltaPp * 0.06, 0.88, 1.0) : 1.0;
+  const out = {};
+  for (const fid of FAMILY_IDS) {
+    const actScaled = (Number(rawActualByFam[fid]) || 0) * (mults[fid] ?? 1);
+    const statScaled = (Number(rawStatByFam[fid]) || 0) * (mults[fid] ?? 1);
+    out[fid] = Math.max(1_500, Math.round(statScaled + (actScaled - statScaled) * noiseDamp));
+  }
+  return out;
+}
+
+/** Coupled Stage 4 + Stage 5 + Stage 6 physical & financial evaluation */
+export function evaluatePlanPhysics({
+  actor, monthIdx, decision, consensusByFamily, vintageConsensusUnits,
+  shock, shockFx, effLead, effCarbon, effAirScale, portfolio, opsResponseId, skipPushbackOptions,
+}) {
+  const supplyDemandByFamily = scaleFamilyMap(consensusByFamily, Number(shockFx.demandMult ?? 1.0));
+  const constraints = evaluateSupplyConstraints({
+    consensusByFamily: supplyDemandByFamily, totalConsensusUnits: sumFamilyUnits(supplyDemandByFamily),
+    onHandByFamily: actor.onHandByFamily, pipeline: actor.pipelineByFamily.core,
+    leadTimeDays: effLead, airChasePct: decision.airChasePct, hubShiftPct: decision.hubShiftPct,
+    pullForwardPct: decision.pullForwardPct, carbonPriceEur: effCarbon, airEmissionScale: effAirScale,
+    instantAirUnits: Number(shockFx.instantAirUnits ?? 0), shock: shock ? { ...shock, ...shockFx } : null,
+    frozenCommitmentUnits: actor.frozenCommitmentUnits, prevLag1Total: actor.prevLag1Total,
+    prevLag2Total: actor.prevLag2Total, useVintageChurn: true,
+    vintageConsensusUnits, opsResponseId, skipPushbackOptions, portfolioMeta: portfolio,
   });
 
-  const pushbackOptions = constraints.pushbackOptions.map((opt) => {
-    const cOpt = evaluateSupplyConstraints({ ...baseEvalArgs, opsResponseId: opt.id });
-    const pmOpt = computeMonthPnl({
-      actor, monthIdx, demandByFamily: consensusByFamily, shockFx, decision, constraints: cOpt, isDec: monthIdx === 11,
-    });
-    const ebtDeltaEur = pmOpt.ebtEur - pm0.ebtEur;
-    const fillRateDeltaPp = round(pmOpt.serviceLevelPct - pm0.serviceLevelPct, 1);
-    const co2DeltaTonnes = round(pmOpt.co2Tonnes - pm0.co2Tonnes, 1);
-    const hubPeakAfterPct = round(cOpt.peakHubUtilPct, 1);
+  const win = computeSupplyWindow({ actor, monthIdx, demandByFamily: consensusByFamily, shockFx, decision, constraints });
+  const prelimDeliverable = Math.min(win.physicalAvailable, win.baseThroughputCap);
+  const prelimSales = Math.min(prelimDeliverable, win.demandTotal);
+  const prelimWc = Math.round((Math.max(0, win.physicalAvailable - prelimSales) + Math.max(0, win.pipeNow) * 0.82) * 17.8);
+  const prelimAlloc = allocateCustomerSupply({
+    totalDemandUnits: win.demandTotal, constrainedSupplyUnits: prelimDeliverable,
+    policy: decision.customerPolicy, customPriorities: decision.customerPriorities, portfolioMeta: portfolio,
+  });
+  const prelimDsoDelta = (prelimAlloc.totals?.dsoWorkingCapDeltaEur || 0) || (prelimAlloc.waveDsoWcDeltaEur || 0);
+  const multiConstraints = evaluateMultiConstraints({
+    supplyFlow: constraints, portfolioMeta: portfolio,
+    customerD2cShare: prelimAlloc.waveD2cShare ?? prelimAlloc.d2cShareAllocated,
+    waveBatchMult: prelimAlloc.waveBatchMult ?? 1.0,
+    workingCapitalEur: Math.max(0, prelimWc + prelimDsoDelta),
+    co2Tonnes: constraints.co2Tonnes, airEmissionScale: effAirScale,
+    shock: shock ? { ...shock, ...shockFx } : null,
+  });
+  const effThroughputCap = Math.max(4_000, win.baseThroughputCap - (multiConstraints.extraCapShortfallUnits || 0));
+  const deliverableSupply = Math.min(win.physicalAvailable, effThroughputCap);
+  const customerAllocation = multiConstraints.extraCapShortfallUnits > 0
+    ? allocateCustomerSupply({
+      totalDemandUnits: win.demandTotal, constrainedSupplyUnits: deliverableSupply,
+      policy: decision.customerPolicy, customPriorities: decision.customerPriorities, portfolioMeta: portfolio,
+    })
+    : prelimAlloc;
+  const projectedMetrics = computeMonthPnl({
+    actor, monthIdx, demandByFamily: consensusByFamily, shockFx, decision, constraints,
+    isDec: monthIdx === 11, portfolio, multiConstraints, customerAllocation,
+  });
+  return { constraints, multiConstraints, customerAllocation, projectedMetrics };
+}
+
+export function reconcilePushbackOptions(baseArgs, evaluated) {
+  if (!evaluated.constraints.pushbackOptions?.length) return evaluated.constraints;
+  const base0 = evaluatePlanPhysics({ ...baseArgs, opsResponseId: null, skipPushbackOptions: true });
+  const pushbackOptions = evaluated.constraints.pushbackOptions.map((opt) => {
+    const sub = evaluatePlanPhysics({ ...baseArgs, opsResponseId: opt.id, skipPushbackOptions: true });
+    const ebtDeltaEur = sub.projectedMetrics.ebtEur - base0.projectedMetrics.ebtEur;
+    const fillRateDeltaPp = round(sub.projectedMetrics.serviceLevelPct - base0.projectedMetrics.serviceLevelPct, 1);
+    const co2DeltaTonnes = round(sub.projectedMetrics.co2Tonnes - base0.projectedMetrics.co2Tonnes, 1);
+    const hubPeakAfterPct = round(sub.constraints.peakHubUtilPct, 1);
     return {
-      ...opt,
-      ebtDeltaEur,
-      fillRateDeltaPp,
-      co2DeltaTonnes,
-      hubPeakAfterPct,
+      ...opt, ebtDeltaEur, fillRateDeltaPp, co2DeltaTonnes, hubPeakAfterPct,
       effects: { ...opt.effects, hubPeakAfterPct, fillRateDeltaPp, co2DeltaTonnes },
     };
   });
-
-  return { ...constraints, pushbackOptions };
+  return { ...evaluated.constraints, pushbackOptions };
 }
 
-/**
- * Classifies closed-loop DEC-XX post-mortem status with truthful causal attribution.
- */
 export function buildDecisionPostMortem({
-  monthIdx, decision, consensus, constraints, projectedMetrics, realized, actualByFam,
+  monthIdx, decision, consensus, constraints, multiConstraints = null, projectedMetrics, realized, actualByFam,
 }) {
   const actualTotal = sumFamilyUnits(actualByFam);
   const demGapPct = Math.abs(actualTotal - consensus.totalConsensusUnits) / Math.max(1, consensus.totalConsensusUnits);
@@ -140,6 +340,7 @@ export function buildDecisionPostMortem({
   const hubBreach = constraints.peakHubUtilPct >= 105 && constraints.overflowUnits > 0;
   const hubAbsorbed3pl = constraints.peakHubUtilPct >= 105 && constraints.absorbed3plUnits > 0;
   const millBreach = constraints.factoryUtilPct >= 105 && constraints.overtimeUnits > 0;
+  const topBtl = multiConstraints?.topBottleneck || null;
 
   const status = demGapPct > 0.14 ? 'DEMAND_SURPRISE'
     : (realized.stockoutUnits >= 4_500 && deltaEbtEur < 0) || (hubBreach && deltaEbtEur < -20_000) ? 'EXECUTION_SLIP'
@@ -154,10 +355,14 @@ export function buildDecisionPostMortem({
   } else if (status === 'EXECUTION_SLIP') {
     if (decision.opsResponseId === 'ration_defer') {
       note = `Wholesale rationing drove ${realized.stockoutUnits.toLocaleString('en-US')} unmet units (hub ${Math.round(constraints.peakHubUtilPct)}%).`;
+    } else if (topBtl && topBtl.isBinding && topBtl.id !== 'factory_hours' && topBtl.id !== 'dc_pallets' && realized.stockoutUnits > 0) {
+      note = `${topBtl.shortLabel} (${Math.round(topBtl.utilPct)}%) bottleneck left ${realized.stockoutUnits.toLocaleString('en-US')} unmet units (fill ${realized.serviceLevelPct}%).`;
     } else if (hubBreach) {
       note = `Hub overflow drove ${constraints.overflowUnits.toLocaleString('en-US')} excess units at ${Math.round(constraints.peakHubUtilPct)}% DC peak.`;
-    } else if (millBreach && realized.stockoutUnits > 0) {
+    } else if ((millBreach || (topBtl?.id === 'factory_hours' && topBtl.isBinding)) && realized.stockoutUnits > 0) {
       note = `Factory cap pressure left ${realized.stockoutUnits.toLocaleString('en-US')} unmet units (hub ${Math.round(constraints.peakHubUtilPct)}%).`;
+    } else if (topBtl && realized.stockoutUnits > 0) {
+      note = `${topBtl.shortLabel} (${Math.round(topBtl.utilPct)}%) constraint left ${realized.stockoutUnits.toLocaleString('en-US')} unmet units (fill ${realized.serviceLevelPct}%).`;
     } else {
       note = `Peak demand surge left ${realized.stockoutUnits.toLocaleString('en-US')} unmet units (hub ${Math.round(constraints.peakHubUtilPct)}%, fill ${realized.serviceLevelPct}%).`;
     }
@@ -166,19 +371,10 @@ export function buildDecisionPostMortem({
   }
 
   return {
-    id: `DEC-${String(monthIdx + 1).padStart(2, '0')}`,
-    monthIdx,
-    month: MONTH_NAMES[monthIdx],
-    modelId: decision.modelId,
-    salesWeightPct: decision.salesWeightPct,
-    autoDebias: decision.autoDebias,
-    opsResponseId: decision.opsResponseId || 'none',
-    projectedEbtEur: projectedMetrics.ebtEur,
-    realizedEbtEur: realized.ebtEur,
-    deltaEbtEur,
-    projectedFillPct: projectedMetrics.serviceLevelPct,
-    realizedFillPct: realized.serviceLevelPct,
-    status,
-    note,
+    id: `DEC-${String(monthIdx + 1).padStart(2, '0')}`, monthIdx, month: MONTH_NAMES[monthIdx],
+    modelId: decision.modelId, salesWeightPct: decision.salesWeightPct, autoDebias: decision.autoDebias,
+    opsResponseId: decision.opsResponseId || 'none', projectedEbtEur: projectedMetrics.ebtEur,
+    realizedEbtEur: realized.ebtEur, deltaEbtEur, projectedFillPct: projectedMetrics.serviceLevelPct,
+    realizedFillPct: realized.serviceLevelPct, status, note,
   };
 }

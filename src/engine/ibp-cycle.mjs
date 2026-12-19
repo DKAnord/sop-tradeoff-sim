@@ -1,25 +1,28 @@
 /**
- * ChainCraft — Full 5-Stage Monthly IBP Control Tower Cycle Engine
- * Orchestrates Forecast Arena, Demand Consensus, Supply Network Graph & Ops Pushback,
- * Zero-Plug PVM Bridge, C-Suite Debate, Vintage FVA, Closed-Loop DEC-XX Post-Mortem,
- * and a live Shadow Integrated OR Bot on identical seeded demand & shocks.
+ * ChainCraft — Full 6-Stage Monthly Enterprise IBP Control Tower Cycle Engine
+ * Orchestrates Portfolio & SKU Rationalization, Statistical Arena, Sales Consensus,
+ * 4-Tier Supply Network + 5-Constraint Shadow-Price Tower, Customer Tier CTS Allocation,
+ * Zero-Plug PVM Bridge, C-Suite Debate, Vintage FVA, DEC-XX Log, and Shadow OR Bot.
  */
 
 import { ANNUAL_BASE_UNITS, FAMILIES, FAMILY_BY_ID, FAMILY_IDS, MONTH_NAMES, SEASONALITY_WEIGHTS } from './catalog.mjs';
+import { DEFAULT_CUSTOMER_PRIORITIES, allocateCustomerSupply } from './customer-cts.mjs';
 import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
-import { generateDemandHistory, MODEL_IDS, runForecastArena } from './forecast-models.mjs';
 import { computeZeroPlugBridge, runExecutiveDebate } from './finance-bridge.mjs';
+import { generateDemandHistory, runForecastArena } from './forecast-models.mjs';
 import {
-  buildBudgetBaseline, buildIbpCoaching, classifyIbpArchetype, computeIbpRank,
-  computeMonthPnl, MARKDOWN_ACTIONS, sumActorPipeline, sumFamilyUnits, summarizeIbpActor,
+  MARKDOWN_ACTIONS, buildBudgetBaseline, buildIbpCoaching, classifyIbpArchetype, computeIbpRank,
+  computeMonthPnl, computeSupplyWindow, sumActorPipeline, sumFamilyUnits, summarizeIbpActor,
 } from './game-eval.mjs';
 import {
-  buildActualDemand, buildDecisionPostMortem, buildSignals, reconcilePushbackOptions, scaleFamilyMap,
+  applyPortfolioDemand, buildActualDemand, buildDecisionPostMortem, buildSignals, cloneActor,
+  computeUnifiedTrust, createActor, evaluatePlanPhysics, normalizeDecision, pickBotDecision,
+  reconcilePushbackOptions, resolveRealizedDemand,
 } from './ibp-helpers.mjs';
+import { evaluatePortfolioPolicy } from './portfolio-engine.mjs';
 import { clamp, round } from './rng.mjs';
 import { getScenario, getShockForMonth } from './shocks.mjs';
-import { evaluateSupplyConstraints, PUSHBACK_IDS } from './supply-network.mjs';
-import { createVintageTracker, realizeMonthVintage, recordCycleVintage, summarizeVintageMetrics } from './vintage-fva.mjs';
+import { realizeMonthVintage, recordCycleVintage, summarizeVintageMetrics } from './vintage-fva.mjs';
 
 export { MARKDOWN_ACTIONS, MONTH_NAMES, FAMILY_BY_ID };
 
@@ -27,63 +30,6 @@ const OPS_LABELS = Object.freeze({
   overtime_3pl: 'Approve Overtime & 3PL Overflow', air_nearshore: 'Activate Air-Chase & Nearshore Flex',
   rebalance_smooth: 'Rebalance Hubs & Pull-Forward Peak', ration_defer: 'Ops Pushback: Ration Wholesale & Defer Promo',
 });
-
-function createActor(scenario, onHandTotal) {
-  const onHandByFamily = {};
-  const pipelineByFamily = {};
-  const lag = Math.max(0.5, scenario.baseLeadTimeDays / 30);
-  const full = Math.ceil(lag);
-  let assignedOnHand = 0;
-  let initialPipeline = 0;
-  FAMILIES.forEach((fam, idx) => {
-    const oh = idx === FAMILIES.length - 1 ? onHandTotal - assignedOnHand : Math.round(onHandTotal * fam.share);
-    onHandByFamily[fam.id] = oh;
-    assignedOnHand += oh;
-    const pipe = new Array(24).fill(0);
-    for (let i = 0; i < full; i += 1) {
-      const w = i < full - 1 ? 1 : (lag - Math.floor(lag) || 1);
-      const q = (ANNUAL_BASE_UNITS / 12) * fam.share * SEASONALITY_WEIGHTS[i % 12] * 0.92 * w;
-      pipe[i] = q;
-      initialPipeline += q;
-    }
-    pipelineByFamily[fam.id] = pipe;
-  });
-  return {
-    cashEur: 2_800_000, onHandByFamily, pipelineByFamily, leadTimeDays: scenario.baseLeadTimeDays,
-    carbonPriceEur: scenario.baseCarbonPriceEur, airEmissionScale: 1.0, warehouseFactor: 1.0,
-    frozenCommitmentUnits: Math.round((ANNUAL_BASE_UNITS / 12) * SEASONALITY_WEIGHTS[0] * 0.92),
-    prevLag1Total: null, prevLag2Total: null, trust: 72,
-    initialInflow: onHandTotal + initialPipeline, cumOrdered: 0, cumTrimmed: 0,
-    cumRevenueEur: 0, cumEbtEur: 0, cumDemand: 0, cumStockouts: 0, cumSold: 0, cumLiquidated: 0,
-    cumMoved: 0, cumCo2Kg: 0, cumChurnTaxEur: 0, peakWorkingCapitalEur: 0, peakHubUtilPct: 0,
-    monthlyLog: [], decisionLog: [], vintage: createVintageTracker(),
-  };
-}
-
-function cloneActor(a) {
-  return {
-    ...a, onHandByFamily: { ...a.onHandByFamily },
-    pipelineByFamily: Object.fromEntries(FAMILY_IDS.map((f) => [f, [...a.pipelineByFamily[f]]])),
-    monthlyLog: [...a.monthlyLog], decisionLog: [...a.decisionLog],
-    vintage: { cycles: a.vintage.cycles.map((c) => ({ ...c })) },
-  };
-}
-
-function normalizeDecision(decision, arena, shock) {
-  return {
-    modelId: MODEL_IDS.includes(decision?.modelId) ? decision.modelId : arena.recommendedModelId,
-    salesWeightPct: clamp(Number(decision?.salesWeightPct ?? 40), 0, 100),
-    familyWeights: decision?.familyWeights && typeof decision.familyWeights === 'object' ? { ...decision.familyWeights } : {},
-    autoDebias: Boolean(decision?.autoDebias),
-    auditedIds: Array.isArray(decision?.auditedIds) ? [...decision.auditedIds] : [],
-    opsResponseId: decision?.opsResponseId && PUSHBACK_IDS.includes(decision.opsResponseId) ? decision.opsResponseId : null,
-    airChasePct: clamp(Number(decision?.airChasePct ?? 6), 0, 40),
-    hubShiftPct: clamp(Number(decision?.hubShiftPct ?? 0), -30, 40),
-    pullForwardPct: clamp(Number(decision?.pullForwardPct ?? 0), 0, 30),
-    markdownAction: MARKDOWN_ACTIONS[decision?.markdownAction] ? decision.markdownAction : 'hold',
-    shockOptionId: shock ? (shock.options.find((o) => o.id === decision?.shockOptionId)?.id || shock.options[0].id) : null,
-  };
-}
 
 function getArenaAndShock(game) {
   const m = Math.min(11, game.monthIndex);
@@ -95,62 +41,49 @@ function getArenaAndShock(game) {
   return { shock, arena };
 }
 
-function pickBotDecision(game, actor, shock) {
-  const shockOpt = shock
-    ? [...shock.options].sort((a, b) =>
-      ((b.effects.cashDeltaEur || 0) - (b.effects.leadTimeDelta || 0) * 18_000) -
-      ((a.effects.cashDeltaEur || 0) - (a.effects.leadTimeDelta || 0) * 18_000))[0]
-    : null;
-  return {
-    modelId: 'ensemble', salesWeightPct: 38, familyWeights: {}, autoDebias: true,
-    auditedIds: ['sales_vp', 'ecom_lead', 'ka_dir'], opsResponseId: 'rebalance_smooth',
-    airChasePct: actor.carbonPriceEur >= 115 ? 2 : actor.leadTimeDays >= 46 ? 8 : 4,
-    hubShiftPct: 18, pullForwardPct: 14,
-    markdownAction: game.monthIndex === 11 && sumFamilyUnits(actor.onHandByFamily) > 42_000 ? 'targeted' : 'hold',
-    shockOptionId: shockOpt?.id || null,
-  };
-}
-
 function evalStagePreview(game, actor, arena, shock, rawDecision, includeDebate) {
   const decision = normalizeDecision(rawDecision, arena, shock);
-  const selectedModel = arena.models.find((m) => m.id === decision.modelId) || arena.models[0];
-  const salesInputs = generateSalesInputs({
-    statByFamily: selectedModel.forecastByFamily, monthIdx: game.monthIndex,
+  const rawModel = arena.models.find((m) => m.id === decision.modelId) || arena.models[0];
+  const rawSalesInputs = generateSalesInputs({
+    statByFamily: rawModel.forecastByFamily, monthIdx: game.monthIndex,
     scenarioId: game.scenario.id, shock, seed: game.seed,
   });
-  const consensus = computeConsensusDemand({
-    statByFamily: selectedModel.forecastByFamily, proposals: salesInputs.proposals,
+  const rawConsensus = computeConsensusDemand({
+    statByFamily: rawModel.forecastByFamily, proposals: rawSalesInputs.proposals,
     salesWeightPct: decision.salesWeightPct, familyWeights: decision.familyWeights,
     autoDebias: decision.autoDebias, auditedIds: decision.auditedIds, currentTrust: actor.trust,
   });
+  const portfolio = evaluatePortfolioPolicy({
+    tailCutPct: decision.tailCutPct, npiGate: decision.npiGate, prepackRatio: decision.prepackRatio,
+    baseDemandByFamily: rawConsensus.consensusByFamily,
+  });
+  const {
+    arena: scaledArena, selectedModel, salesInputs, consensus: baseConsensus, statByFamily, salesByFamily,
+  } = applyPortfolioDemand({
+    rawConsensus, arena, selectedModel: rawModel, salesInputs: rawSalesInputs,
+    portfolio, decision, currentTrust: actor.trust,
+  });
+
   const shockOpt = shock ? shock.options.find((o) => o.id === decision.shockOptionId) || shock.options[0] : null;
   const shockFx = shockOpt?.effects || {};
   const effLead = clamp(actor.leadTimeDays + (shockFx.leadTimeDelta || 0), 25, 75);
   const effCarbon = shockFx.carbonPriceSet ?? shockFx.carbonPriceEur ?? actor.carbonPriceEur;
   const effAirScale = clamp(Number(shockFx.airDistanceScale ?? actor.airEmissionScale ?? 1.0), 0.5, 1.5);
-  const supplyDemandByFamily = scaleFamilyMap(consensus.consensusByFamily, Number(shockFx.demandMult ?? 1.0));
-  let constraints = evaluateSupplyConstraints({
-    consensusByFamily: supplyDemandByFamily, totalConsensusUnits: sumFamilyUnits(supplyDemandByFamily),
-    onHandByFamily: actor.onHandByFamily, pipeline: actor.pipelineByFamily.core,
-    leadTimeDays: effLead, airChasePct: decision.airChasePct, hubShiftPct: decision.hubShiftPct,
-    pullForwardPct: decision.pullForwardPct, carbonPriceEur: effCarbon, airEmissionScale: effAirScale,
-    instantAirUnits: Number(shockFx.instantAirUnits ?? 0),
-    shock: shock ? { ...shock, ...shockFx } : null,
-    frozenCommitmentUnits: actor.frozenCommitmentUnits, prevLag1Total: actor.prevLag1Total,
-    prevLag2Total: actor.prevLag2Total, useVintageChurn: true,
-    vintageConsensusUnits: consensus.totalConsensusUnits, opsResponseId: decision.opsResponseId,
-    skipPushbackOptions: !includeDebate,
+
+  const physArgs = {
+    actor, monthIdx: game.monthIndex, decision, consensusByFamily: baseConsensus.consensusByFamily,
+    vintageConsensusUnits: baseConsensus.totalConsensusUnits, shock, shockFx, effLead, effCarbon, effAirScale, portfolio,
+  };
+  const evaluated = evaluatePlanPhysics({
+    ...physArgs, opsResponseId: decision.opsResponseId, skipPushbackOptions: !includeDebate,
   });
-  if (includeDebate) {
-    constraints = reconcilePushbackOptions({
-      actor, monthIdx: game.monthIndex, decision, shock, shockFx, effLead, effCarbon, effAirScale,
-      supplyDemandByFamily, vintageConsensusUnits: consensus.totalConsensusUnits,
-      consensusByFamily: consensus.consensusByFamily, constraints,
-    });
-  }
-  const projectedMetrics = computeMonthPnl({
-    actor, monthIdx: game.monthIndex, demandByFamily: consensus.consensusByFamily, shockFx, decision, constraints, isDec: game.monthIndex === 11,
+  const constraints = includeDebate ? reconcilePushbackOptions(physArgs, evaluated) : evaluated.constraints;
+  const { multiConstraints, customerAllocation, projectedMetrics } = evaluated;
+  const trustInfo = computeUnifiedTrust({
+    currentTrust: actor.trust, rawConsensus: baseConsensus, constraints, portfolio, customerAllocation,
   });
+  const consensus = { ...baseConsensus, ...trustInfo, nextTrust: trustInfo.projectedTrust };
+
   const bridge = computeZeroPlugBridge({ budgetBaseline: game.budgetBaseline[game.monthIndex], planMetrics: projectedMetrics });
   const debate = includeDebate
     ? runExecutiveDebate({
@@ -165,10 +98,13 @@ function evalStagePreview(game, actor, arena, shock, rawDecision, includeDebate)
       },
     })
     : null;
-  return { decision, selectedModel, salesInputs, consensus, constraints, projectedMetrics, bridge, debate, shockOpt, shockFx };
+  return {
+    arena: scaledArena, decision, portfolio, selectedModel, salesInputs, consensus, statByFamily, salesByFamily,
+    constraints, multiConstraints, customerAllocation, projectedMetrics, bridge, debate, shockOpt, shockFx,
+  };
 }
 
-/** Initialize a fresh 12-Month 5-Stage IBP Control Tower session */
+/** Initialize a fresh 12-Month 6-Stage Enterprise IBP Control Tower session */
 export function createIbpGame({ scenarioId = 'balanced_year', seed = null } = {}) {
   const scenario = getScenario(scenarioId);
   const resolvedSeed = Number.isFinite(Number(seed)) && seed !== null ? Math.round(Number(seed)) : scenario.defaultSeed;
@@ -193,19 +129,22 @@ export function getDefaultMonthDecision(game) {
     modelId: arena.recommendedModelId, salesWeightPct: 40, familyWeights: {}, autoDebias: false,
     auditedIds: [], opsResponseId: null, airChasePct: 6, hubShiftPct: 0,
     pullForwardPct: 0, markdownAction: 'hold', shockOptionId: shock?.options[0]?.id ?? null,
+    tailCutPct: 0, npiGate: 'full_launch', prepackRatio: 'balanced_packs',
+    customerPolicy: 'fair_share', customerPriorities: { ...DEFAULT_CUSTOMER_PRIORITIES },
   };
 }
 
-/** Live side-effect-free preview powering ALL 5 IBP stages & Executive Simple Mode */
+/** Live side-effect-free preview powering ALL 6 IBP stages & Executive Simple Mode */
 export function previewMonthPlan(game, decision = {}) {
   const m = Math.min(11, game.monthIndex);
   const { shock, arena } = getArenaAndShock(game);
   const p = evalStagePreview(game, game.human, arena, shock, decision, true);
   const b = evalStagePreview(game, game.bot, arena, shock, pickBotDecision(game, game.bot, shock), false);
   return {
-    monthIdx: m, monthLabel: MONTH_NAMES[m], scenario: game.scenario, shock, arena,
-    selectedModel: p.selectedModel, salesInputs: p.salesInputs, consensus: p.consensus,
-    constraints: p.constraints, bridge: p.bridge, debate: p.debate, projectedMetrics: p.projectedMetrics,
+    monthIdx: m, monthLabel: MONTH_NAMES[m], scenario: game.scenario, shock, arena: p.arena,
+    portfolio: p.portfolio, selectedModel: p.selectedModel, salesInputs: p.salesInputs, consensus: p.consensus,
+    constraints: p.constraints, multiConstraints: p.multiConstraints, customerAllocation: p.customerAllocation,
+    bridge: p.bridge, debate: p.debate, projectedMetrics: p.projectedMetrics,
     botPreview: {
       decision: b.decision, ebtEur: b.projectedMetrics.ebtEur, serviceLevelPct: b.projectedMetrics.serviceLevelPct,
       co2Tonnes: b.projectedMetrics.co2Tonnes, peakHubUtilPct: b.constraints.peakHubUtilPct,
@@ -218,10 +157,25 @@ export function previewMonthPlan(game, decision = {}) {
 function advanceActor(game, actorIn, arena, shock, rawDecision) {
   const m = game.monthIndex;
   const actor = cloneActor(actorIn);
-  const { decision, selectedModel, salesInputs, consensus, constraints, projectedMetrics, shockOpt, shockFx } =
-    evalStagePreview(game, actor, arena, shock, rawDecision, false);
-  const actualByFam = game.actualByFamily[m];
-  const realized = computeMonthPnl({ actor, monthIdx: m, demandByFamily: actualByFam, shockFx, decision, constraints, isDec: m === 11 });
+  const {
+    decision, portfolio, selectedModel, consensus, statByFamily, salesByFamily,
+    constraints, multiConstraints, projectedMetrics, shockOpt, shockFx,
+  } = evalStagePreview(game, actor, arena, shock, rawDecision, false);
+  const actualByFam = resolveRealizedDemand({
+    rawActualByFam: game.actualByFamily[m],
+    rawStatByFam: selectedModel.rawForecastByFamily ?? selectedModel.forecastByFamily,
+    portfolio,
+  });
+  const winReal = computeSupplyWindow({ actor, monthIdx: m, demandByFamily: actualByFam, shockFx, decision, constraints });
+  const effCapReal = Math.max(4_000, winReal.baseThroughputCap - (multiConstraints.extraCapShortfallUnits || 0));
+  const realizedCustomerAlloc = allocateCustomerSupply({
+    totalDemandUnits: winReal.demandTotal, constrainedSupplyUnits: Math.min(winReal.physicalAvailable, effCapReal),
+    policy: decision.customerPolicy, customPriorities: decision.customerPriorities, portfolioMeta: portfolio,
+  });
+  const realized = computeMonthPnl({
+    actor, monthIdx: m, demandByFamily: actualByFam, shockFx, decision, constraints,
+    isDec: m === 11, portfolio, multiConstraints, customerAllocation: realizedCustomerAlloc,
+  });
 
   const baseLt = game.scenario.baseLeadTimeDays;
   if (shockFx.leadTimeDelta) {
@@ -253,20 +207,21 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     ohUsed += famOh;
   });
 
-  const salesByFam = Object.fromEntries(FAMILY_IDS.map((f) => [f, salesInputs.proposals.find((p) => p.familyId === f)?.salesUnits ?? selectedModel.forecastByFamily[f]]));
   const vEntry = recordCycleVintage(actor.vintage, {
-    monthIdx: m, statByFamily: selectedModel.forecastByFamily, salesByFamily: salesByFam,
+    monthIdx: m, statByFamily, salesByFamily,
     consensusByFamily: consensus.consensusByFamily, prevLag1Total: actor.prevLag1Total, prevLag2Total: actor.prevLag2Total,
   });
   const realizedVintage = realizeMonthVintage(actor.vintage, { monthIdx: m, actualByFamily: actualByFam });
 
-  const rawOpsTrust = constraints.selectedOpsTrustDelta ?? 0;
-  const opsUnderStress = constraints.hasPushback || constraints.basePeakHubUtilPct >= 88;
-  const opsTrustDelta = rawOpsTrust < 0 || opsUnderStress ? rawOpsTrust : 0;
+  const commitTrust = computeUnifiedTrust({
+    currentTrust: actorIn.trust, rawConsensus: consensus, constraints, portfolio, customerAllocation: realizedCustomerAlloc,
+  });
+  const { opsTrustDelta, portfolioTrustDelta, customerTrustDelta } = commitTrust;
+
   actor.prevLag2Total = actor.prevLag1Total;
   actor.prevLag1Total = consensus.totalConsensusUnits;
   actor.frozenCommitmentUnits = Math.round(constraints.plannedOrderUnits * 0.90);
-  actor.trust = round(clamp(consensus.nextTrust + opsTrustDelta, 0, 100), 1);
+  actor.trust = commitTrust.projectedTrust;
   actor.cashEur += realized.ebtEur;
   actor.cumOrdered += constraints.oceanUnits + constraints.airUnits + constraints.nearshoreUnits + realized.exactInstantAir;
   actor.cumRevenueEur += realized.revenueEur;
@@ -278,16 +233,19 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
   actor.cumMoved += constraints.oceanUnits + constraints.airUnits + constraints.nearshoreUnits + realized.exactInstantAir;
   actor.cumCo2Kg += realized.co2Tonnes * 1000;
   actor.cumChurnTaxEur += vEntry.lateChurnTaxEur;
+  actor.cumSlaChargebacksEur = (actor.cumSlaChargebacksEur || 0) + realized.slaChargebackEur;
+  actor.cumCustomerAdvantageEur = (actor.cumCustomerAdvantageEur || 0) + realized.policyAdvantageEur;
   if (realized.workingCapitalEur > actor.peakWorkingCapitalEur) actor.peakWorkingCapitalEur = realized.workingCapitalEur;
   if (constraints.peakHubUtilPct > actor.peakHubUtilPct) actor.peakHubUtilPct = constraints.peakHubUtilPct;
 
   const actualTotal = sumFamilyUnits(actualByFam);
   const decEntry = buildDecisionPostMortem({
-    monthIdx: m, decision, consensus, constraints, projectedMetrics, realized, actualByFam,
+    monthIdx: m, decision, consensus, constraints, multiConstraints, projectedMetrics, realized, actualByFam,
   });
+  const topBottleneck = multiConstraints.topBottleneck?.shortLabel || null;
   const monthEntry = {
     monthIdx: m, month: MONTH_NAMES[m], decId: decEntry.id, status: decEntry.status,
-    statTotal: selectedModel.totalUnits, consensusTotal: consensus.totalConsensusUnits, actualTotal,
+    statTotal: sumFamilyUnits(statByFamily), consensusTotal: consensus.totalConsensusUnits, actualTotal,
     ebtEur: realized.ebtEur, revenueEur: realized.revenueEur, workingCapitalEur: realized.workingCapitalEur,
     serviceLevelPct: realized.serviceLevelPct, co2Tonnes: realized.co2Tonnes, peakHubUtilPct: constraints.peakHubUtilPct,
     airChasePct: decision.airChasePct, airOrder: constraints.totalAirUnits, churnTaxEur: vEntry.lateChurnTaxEur,
@@ -295,12 +253,15 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     weightedAbsBiasPct: consensus.weightedAbsBiasPct, maxAbsFamilyBiasPct: consensus.maxAbsFamilyBiasPct,
     familyBiasById: consensus.familyBiasById, biasSeverity: consensus.biasSeverity,
     opsResponseId: decision.opsResponseId, trustDelta: consensus.trustDelta, opsTrustDelta,
-    trust: actor.trust,
+    slaChargebackEur: realized.slaChargebackEur, policyAdvantageEur: realized.policyAdvantageEur,
+    activeSkuCount: portfolio.activeSkuCount, tailCutPct: decision.tailCutPct,
+    npiGate: decision.npiGate, prepackRatio: decision.prepackRatio, customerPolicy: decision.customerPolicy,
+    topBottleneck, bindingCount: multiConstraints.bindingCount, trust: actor.trust,
   };
   actor.monthlyLog.push(monthEntry);
   actor.decisionLog.push(decEntry);
   const meta = {
-    salesTotal: salesInputs.totalSalesUnits, planEbtEur: projectedMetrics.ebtEur,
+    salesTotal: sumFamilyUnits(salesByFamily), planEbtEur: projectedMetrics.ebtEur,
     ebtDeltaVsPlanEur: realized.ebtEur - projectedMetrics.ebtEur,
     stockoutUnits: realized.stockoutUnits, liquidatedUnits: realized.liquidatedUnits,
     trustBefore: actorIn.trust, shockTitle: shock ? shock.title : null,
@@ -308,6 +269,10 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     opsResponseLabel: decision.opsResponseId ? (OPS_LABELS[decision.opsResponseId] ?? null) : null,
     autoDebias: Boolean(decision.autoDebias), salesWeightPct: decision.salesWeightPct,
     monthGrossFvaEur: realizedVintage?.grossFvaEur ?? 0, monthNetFvaEur: realizedVintage?.netFvaEur ?? 0,
+    slaChargebackEur: realized.slaChargebackEur, policyAdvantageEur: realized.policyAdvantageEur,
+    activeSkuCount: portfolio.activeSkuCount, tailCutPct: decision.tailCutPct,
+    npiGate: decision.npiGate, prepackRatio: decision.prepackRatio, customerPolicy: decision.customerPolicy,
+    topBottleneck, bindingCount: multiConstraints.bindingCount,
   };
   return { actor, monthEntry, decEntry, meta };
 }
@@ -368,9 +333,15 @@ export function evaluateIbpGame(game) {
     balancedScore: round(player.balancedScore - bot.balancedScore, 1),
     netFvaPp: round(player.netFvaPp - bot.netFvaPp, 2), netFvaEur: round(player.netFvaEur - bot.netFvaEur, 2),
     orgAlignment: player.orgAlignment - bot.orgAlignment,
+    totalSlaChargebacksEur: player.totalSlaChargebacksEur - bot.totalSlaChargebacksEur,
+    totalCustomerAdvantageEur: player.totalCustomerAdvantageEur - bot.totalCustomerAdvantageEur,
+    avgActiveSkus: player.avgActiveSkus - bot.avgActiveSkus,
   };
   return {
     rank, rankLabel, archetype, archetypeTagline, player, bot, deltas, vintageSummary, decisionLog, realizedPct,
+    totalSlaChargebacksEur: player.totalSlaChargebacksEur,
+    totalCustomerAdvantageEur: player.totalCustomerAdvantageEur,
+    avgActiveSkus: player.avgActiveSkus,
     insights, monthlyLog: game.human.monthlyLog, scenarioName: game.scenario.name, seed: game.seed,
     conservation: { inflow, outflow, residual: Math.abs(inflow - outflow) },
     summary: `Ranked ${rank} (${rankLabel}) as ${archetype}: €${(player.ebtEur / 1_000_000).toFixed(2)}M EBT (${deltas.ebtEur >= 0 ? '+' : '-'}€${Math.round(Math.abs(deltas.ebtEur) / 1000).toLocaleString('en-US')}k vs OR Bot), ${player.serviceLevelPct.toFixed(1)}% fill rate, ${realizedPct.toFixed(0)}% decisions on target.`,

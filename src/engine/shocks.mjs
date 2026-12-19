@@ -53,7 +53,7 @@ export const SHOCK_DECK = Object.freeze({
       {
         id: 'protect_fill',
         label: 'Air-Chase Replenishment',
-        detail: 'Immediately fly in 15,000 units to protect retail SLAs (+137 tCO₂e impact).',
+        detail: 'Immediately fly in 15,000 units to protect retail SLAs (+137 tCO₂e air impact; 103 t with SAF).',
         effects: { demandMult: 1.35, instantAirUnits: 15_000, airRateDelta: 0, promoBoost: 0.22, hubCapMult: 0.96 },
       },
       {
@@ -108,7 +108,7 @@ export const SHOCK_DECK = Object.freeze({
     factoryCapMult: 1.0,
     hubCapMult: 1.0,
     promoBoost: 0,
-    summary: 'Tighter maritime and aviation allowances push the effective carbon price from €85 to €130 per tonne CO₂e.',
+    summary: 'Tighter maritime and aviation allowances push the effective carbon price from €105 to €130 per tonne CO₂e.',
     options: [
       {
         id: 'pay_ets',

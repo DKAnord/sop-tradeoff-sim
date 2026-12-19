@@ -206,18 +206,27 @@ function buildBeats(r) {
   const p = r.player;
   const dec = r.decisionPostMortem || { id: p.decId || 'DEC', note: '' };
   const fvaTxt = `Net FVA ${formatSignedEur(r.monthNetFvaEur ?? 0)}`;
-  const beat1 = `${escapeHtml(r.modelName || 'Statistical Model')} · ${Math.round(r.salesWeightPct ?? 0)}% Sales · Auto-Debias ${r.autoDebias ? 'On' : 'Off'} · ${fvaTxt}.`;
+  const tailCut = Math.round(Number(r.tailCutPct ?? p.tailCutPct ?? 0));
+  const actSkus = Number(r.activeSkuCount ?? p.activeSkuCount ?? 0);
+  const skuNote = tailCut > 0 && actSkus > 0 ? ` · ${formatUnits(actSkus)} SKUs (-${tailCut}%)` : '';
+  const beat1 = `${escapeHtml(r.modelName || 'Statistical Model')} · ${Math.round(r.salesWeightPct ?? 0)}% Sales · Auto-Debias ${r.autoDebias ? 'On' : 'Off'}${escapeHtml(skuNote)} · ${fvaTxt}.`;
 
+  const topNeck = r.topBottleneck || p.topBottleneck || null;
+  const isBinding = Number(r.bindingCount ?? p.bindingCount ?? 0) > 0;
+  const slaPen = Math.round(Number(r.slaChargebackEur ?? p.slaChargebackEur ?? 0));
+  const polAdv = Math.round(Number(r.policyAdvantageEur ?? p.policyAdvantageEur ?? 0));
   let beat2Tag = 'Ops & Flow';
-  let beat2Parts = [];
+  const beat2Parts = [];
   if (r.shockTitle) {
     beat2Tag = 'Shock Response';
     beat2Parts.push(`${r.shockTitle}${r.shockOptionLabel ? ` → ${r.shockOptionLabel}` : ''}`);
   }
   if (r.opsResponseLabel) beat2Parts.push(`Ops: ${r.opsResponseLabel}`);
   else if (!r.shockTitle) beat2Parts.push('Baseline network execution');
-  beat2Parts.push(`Hub peak ${formatPct(p.peakHubUtilPct, 0)}`);
+  beat2Parts.push(isBinding && topNeck ? `Bind: ${topNeck} (Hub ${formatPct(p.peakHubUtilPct, 0)})` : `Hub peak ${formatPct(p.peakHubUtilPct, 0)}`);
   beat2Parts.push(r.stockoutUnits > 0 ? `${formatUnits(r.stockoutUnits)} u stockout` : '0 stockouts');
+  if (slaPen > 0) beat2Parts.push(`SLA -${formatCompactEur(slaPen, 1)}`);
+  else if (polAdv > 0) beat2Parts.push(`CTS +${formatCompactEur(polAdv, 1)}`);
   const beat2 = escapeHtml(beat2Parts.join(' · ') + '.');
 
   const decLine = `${dec.id} · Plan ${formatCompactEur(r.planEbtEur, 2)} → Actual ${formatCompactEur(p.ebtEur, 2)} (${formatSignedEur(r.ebtDeltaVsPlanEur)})`;
@@ -273,6 +282,17 @@ export function renderMonthCloseModal(hostEl, monthResult, { skipRecaps = false,
   const trustDiffCls = trustDiff > 0 ? 'is-pos' : trustDiff < 0 ? 'is-neg' : '';
   const stockTxt = r.stockoutUnits > 0 ? `${formatCompactUnits(r.stockoutUnits)} out` : '0 stockouts';
   const trustSub = `<span class="mc-kpi-delta ${trustDiffCls}">${trustDiff > 0 ? `+${trustDiff}` : trustDiff} trust</span> · ${stockTxt}${r.liquidatedUnits > 0 ? ` · ${formatCompactUnits(r.liquidatedUnits)} liq` : ''}`;
+  const topNeck = (Number(r.bindingCount ?? p.bindingCount ?? 0) > 0) ? (r.topBottleneck || p.topBottleneck || null) : null;
+  const slaPen = Math.round(Number(r.slaChargebackEur ?? p.slaChargebackEur ?? 0));
+  const polAdv = Math.round(Number(r.policyAdvantageEur ?? p.policyAdvantageEur ?? 0));
+  const fillExtra = slaPen > 0
+    ? ` · <span class="mc-kpi-delta is-neg" style="white-space:nowrap">SLA -${formatCompactEur(slaPen, 1)}</span>`
+    : polAdv > 0
+      ? ` · <span class="mc-kpi-delta is-pos" style="white-space:nowrap">CTS +${formatCompactEur(polAdv, 1)}</span>`
+      : topNeck
+        ? ` · <span class="mc-kpi-delta is-warn">${escapeHtml(topNeck)}</span>`
+        : '';
+  const fillSub = `${fillExtra ? 'Hub' : 'Hub peak'} <span class="mc-kpi-delta ${hubCls}">${formatPct(p.peakHubUtilPct, 0)}</span>${fillExtra}`;
   const ctaLabel = r.isFinalMonth ? 'Open Boardroom Review' : `Continue to ${escapeHtml(r.nextMonthLabel || 'Next Month')}`;
 
   hostEl.innerHTML = `<div class="mc-backdrop" data-mc-backdrop="1">
@@ -287,7 +307,7 @@ export function renderMonthCloseModal(hostEl, monthResult, { skipRecaps = false,
       ${buildWinnerRibbon(r)}
       <div class="mc-kpi-grid">
         <div class="mc-kpi" style="--mc-delay:110ms"><span class="mc-kpi-label">Actual EBT</span><span class="mc-kpi-value" id="mc-val-ebt">${fmtKpiEur(p.ebtEur)}</span><span class="mc-kpi-sub">Plan ${formatCompactEur(r.planEbtEur, 2)} <span class="mc-kpi-delta ${ebtDeltaCls}">${formatSignedEur(ebtDelta)}</span></span></div>
-        <div class="mc-kpi" style="--mc-delay:150ms"><span class="mc-kpi-label">Fill Rate &amp; Hub Peak</span><span class="mc-kpi-value" id="mc-val-fill">${formatPct(p.serviceLevelPct, 1)}</span><div class="mc-meter" aria-hidden="true"><div class="mc-meter-fill ${fillCls}" style="--mc-fill:${clamp(p.serviceLevelPct, 0, 100).toFixed(1)}%"></div></div><span class="mc-kpi-sub">Hub peak <span class="mc-kpi-delta ${hubCls}">${formatPct(p.peakHubUtilPct, 0)}</span></span></div>
+        <div class="mc-kpi" style="--mc-delay:150ms"><span class="mc-kpi-label">Fill Rate &amp; Hub Peak</span><span class="mc-kpi-value" id="mc-val-fill">${formatPct(p.serviceLevelPct, 1)}</span><div class="mc-meter" aria-hidden="true"><div class="mc-meter-fill ${fillCls}" style="--mc-fill:${clamp(p.serviceLevelPct, 0, 100).toFixed(1)}%"></div></div><span class="mc-kpi-sub">${fillSub}</span></div>
         <div class="mc-kpi" style="--mc-delay:190ms"><span class="mc-kpi-label">Freight CO₂e &amp; Churn</span><span class="mc-kpi-value" id="mc-val-co2">${formatTons(p.co2Tonnes, 1)}</span><span class="mc-kpi-sub">Late-Churn <span class="mc-kpi-delta ${churnCls}">${formatCompactEur(p.churnTaxEur, 2)}</span></span></div>
         <div class="mc-kpi" style="--mc-delay:230ms"><span class="mc-kpi-label">Trust &amp; Stockouts</span><span class="mc-kpi-value" id="mc-val-trust">${Math.round(trustEnd)} / 100</span><span class="mc-kpi-sub">${trustSub}</span></div>
       </div>

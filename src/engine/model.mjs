@@ -3,6 +3,16 @@
  * Pure zero-dependency ESM module shared identically by browser UI and Node tests.
  */
 
+import {
+  ADVANCED_LEVER_BOUNDS,
+  SANDBOX_CUSTOMER_POLICIES,
+  SANDBOX_CUSTOMER_POLICY_CATALOG,
+  evaluateSandboxAdvanced,
+  normalizeSandboxAdvanced,
+} from './sandbox-advanced.mjs';
+
+export { SANDBOX_CUSTOMER_POLICIES, SANDBOX_CUSTOMER_POLICY_CATALOG };
+
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // Sum is exactly 12.00 so annual baseline demand stays 600,000 units (€24M @ €40/unit)
@@ -40,6 +50,8 @@ export const LEVER_BOUNDS = Object.freeze({
   markdownWeek: { min: 4, max: 10, step: 1, default: 7 },
   demandVolatility: { min: 10, max: 40, step: 1, default: 20 },
   salesBiasPct: { min: -15, max: 25, step: 1, default: 0 },
+  tailCutPct: ADVANCED_LEVER_BOUNDS.tailCutPct,
+  materialCapPct: ADVANCED_LEVER_BOUNDS.materialCapPct,
 });
 
 export const DEFAULT_LEVERS = Object.freeze({
@@ -50,6 +62,9 @@ export const DEFAULT_LEVERS = Object.freeze({
   demandVolatility: 20,
   salesBiasPct: 0,
   autoDebias: false,
+  tailCutPct: 0,
+  customerPolicy: 'fair_share',
+  materialCapPct: 100,
 });
 
 /** Deterministic Mulberry32 PRNG */
@@ -70,7 +85,7 @@ export function clamp(val, min, max, fallback = min) {
   return Math.min(max, Math.max(min, n));
 }
 
-/** Sanitize and bound user levers (incl. optional salesBiasPct & autoDebias) */
+/** Sanitize and bound user levers (incl. optional bias & advanced portfolio/CTS/material levers) */
 export function normalizeLevers(input = {}) {
   return {
     airChasePct: clamp(input.airChasePct, LEVER_BOUNDS.airChasePct.min, LEVER_BOUNDS.airChasePct.max, DEFAULT_LEVERS.airChasePct),
@@ -80,6 +95,7 @@ export function normalizeLevers(input = {}) {
     demandVolatility: clamp(input.demandVolatility, LEVER_BOUNDS.demandVolatility.min, LEVER_BOUNDS.demandVolatility.max, DEFAULT_LEVERS.demandVolatility),
     salesBiasPct: clamp(input.salesBiasPct, LEVER_BOUNDS.salesBiasPct.min, LEVER_BOUNDS.salesBiasPct.max, DEFAULT_LEVERS.salesBiasPct),
     autoDebias: Boolean(input.autoDebias),
+    ...normalizeSandboxAdvanced(input),
   };
 }
 
@@ -94,15 +110,13 @@ export function freightEmissionsPerUnit(oceanDistanceKm = MODEL.oceanBaseKm, air
 
 function sampleNormal(rng) {
   const u1 = Math.max(1e-7, rng());
-  const u2 = rng();
-  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * rng());
 }
 
 /** Deterministic 12-month forecast & realized demand series */
 export function generateDemandSeries(seed = 2026, demandVolatility = 20, demandScale = 1.0) {
   const rng = createRng(seed);
-  const sigma = clamp(demandVolatility, 0, 80, 20) / 100;
-  const std = sigma / 0.7979;
+  const std = (clamp(demandVolatility, 0, 80, 20) / 100) / 0.7979;
   const forecast = [];
   const actual = [];
   for (let m = 0; m < 12; m += 1) {
@@ -118,22 +132,17 @@ export function generateDemandSeries(seed = 2026, demandVolatility = 20, demandS
 export function scheduleOceanOrder(pipeline, currentMonth, qty, leadTimeDays) {
   const lagMonths = Math.max(0.5, leadTimeDays / 30);
   const lo = Math.floor(lagMonths);
-  const hi = lo + 1;
   const frac = lagMonths - lo;
   const immediate = lo === 0 ? qty * (1 - frac) : 0;
-  if (lo > 0) {
-    pipeline[currentMonth + lo] = (pipeline[currentMonth + lo] || 0) + qty * (1 - frac);
-  }
-  pipeline[currentMonth + hi] = (pipeline[currentMonth + hi] || 0) + qty * frac;
+  if (lo > 0) pipeline[currentMonth + lo] = (pipeline[currentMonth + lo] || 0) + qty * (1 - frac);
+  pipeline[currentMonth + lo + 1] = (pipeline[currentMonth + lo + 1] || 0) + qty * frac;
   return immediate;
 }
 
 /** Sum pipeline units not yet arrived strictly after month m */
 export function sumPipelineUnits(pipeline, afterMonth) {
   let total = 0;
-  for (let k = afterMonth + 1; k < pipeline.length; k += 1) {
-    total += pipeline[k] || 0;
-  }
+  for (let k = afterMonth + 1; k < pipeline.length; k += 1) total += pipeline[k] || 0;
   return total;
 }
 
@@ -154,71 +163,59 @@ function seedInitialPipeline(leadTimeDays, airShare, forecast, target) {
   const fullMonths = Math.ceil(lag);
   const oceanShare = 1 - airShare;
   for (let idx = 0; idx < fullMonths; idx += 1) {
-    const f = forecast[idx % 12] * oceanShare;
     const weight = idx < fullMonths - 1 ? 1 : (lag - Math.floor(lag) || 1);
-    target[idx] += f * weight;
+    target[idx] += forecast[idx % 12] * oceanShare * weight;
   }
   return target;
 }
 
 /**
  * Full 12-month deterministic seasonal S&OP simulation.
- * Supports Sales optimism/pessimism bias, Auto-Debias mitigation, and Hub utilization tracking.
- * Guarantees exact unit inventory conservation.
+ * Supports Sales bias, Auto-Debias, Hub utilization, and Advanced Portfolio/Material/Customer CTS levers.
  */
 export function simulateSeason(leverInput = {}, options = {}) {
   const levers = normalizeLevers(leverInput);
+  const demandScale = clamp(options.demandScale, 0.5, 1.8, 1.0);
+  const adv = evaluateSandboxAdvanced(levers, MODEL.stockoutPenaltyEur, MODEL.baselineMonthlyDemand * demandScale);
   const seed = options.seed ?? 2026;
   const carbonPriceEur = clamp(options.carbonPriceEur, 0, 400, MODEL.carbonPriceEur);
-  const oceanDistanceKm = clamp(options.oceanDistanceKm, 8_000, 35_000,
-    MODEL.oceanBaseKm + Math.max(0, levers.leadTimeDays - 35) * 325);
+  const oceanDistanceKm = clamp(options.oceanDistanceKm, 8_000, 35_000, MODEL.oceanBaseKm + Math.max(0, levers.leadTimeDays - 35) * 325);
   const airDistanceKm = clamp(options.airDistanceKm, 3_000, 20_000, MODEL.airBaseKm);
-  const demandScale = clamp(options.demandScale, 0.5, 1.8, 1.0);
   const warehouseFactor = clamp(options.warehouseFactor, 0.5, 3.0, 1.0);
   const hubCapUnits = clamp(options.hubCapUnits, 40_000, 240_000, MODEL.defaultHubCapUnits);
+  const effHubCap = hubCapUnits * adv.hubCapMult;
 
   const effectiveSalesBiasPct = levers.autoDebias ? levers.salesBiasPct * 0.22 : levers.salesBiasPct;
   const biasFactor = 1 + effectiveSalesBiasPct / 100;
-
   const ef = freightEmissionsPerUnit(oceanDistanceKm, airDistanceKm);
-  const series = options.demandSeries || generateDemandSeries(seed, levers.demandVolatility, demandScale);
-  const forecast = series.forecast;
-  const actual = series.actual;
-  const planForecast = effectiveSalesBiasPct === 0
-    ? forecast
-    : forecast.map((f) => Math.max(5_000, f * biasFactor));
+  const rawSeries = options.demandSeries || generateDemandSeries(seed, levers.demandVolatility, demandScale);
+  const forecast = adv.isDefault
+    ? rawSeries.forecast
+    : rawSeries.forecast.map((f) => Math.max(5_000, Math.round(f * adv.demandRetentionMult)));
+  const actual = adv.isDefault
+    ? rawSeries.actual
+    : rawSeries.actual.map((a, idx) => {
+      const f0 = rawSeries.forecast[idx];
+      return Math.max(5_000, Math.round((f0 + (a - f0) * adv.forecastNoiseDampMult) * adv.demandRetentionMult));
+    });
+  const planForecast = effectiveSalesBiasPct === 0 ? forecast : forecast.map((f) => Math.max(5_000, f * biasFactor));
 
   const includeMonthly = options.includeMonthly !== false;
   const airShare = levers.airChasePct / 100;
-  const pipelineBuf = includeMonthly ? new Float64Array(24) : SCRATCH_PIPE;
-  const pipeline = seedInitialPipeline(levers.leadTimeDays, airShare, planForecast, pipelineBuf);
+  const pipeline = seedInitialPipeline(levers.leadTimeDays, airShare, planForecast, includeMonthly ? new Float64Array(24) : SCRATCH_PIPE);
   const initialPipeline = sumPipelineUnits(pipeline, -1);
-
   const safetyFactor = levers.safetyWeeks / MODEL.weeksPerMonth;
-  let onHand = planForecast[0] * Math.min(safetyFactor * 0.52, 0.95);
+  let onHand = planForecast[0] * Math.min(safetyFactor * 0.52 * adv.safetyBufferMult, 0.95);
   const initialOnHand = onHand;
 
   let cash = MODEL.initialCashEur;
-  let totalDemand = 0;
-  let totalFullPriceSales = 0;
-  let totalMarkdownSales = 0;
-  let totalLiquidated = 0;
-  let totalStockouts = 0;
-  let totalOrderedOcean = 0;
-  let totalOrderedAir = 0;
-  let totalRevenue = 0;
-  let totalCogs = 0;
-  let totalFreight = 0;
-  let totalCarbonCost = 0;
-  let totalHolding = 0;
-  let totalStockoutPenalty = 0;
-  let totalLiquidationLoss = 0;
-  let totalFixedOpex = 0;
-  let totalCo2Kg = 0;
-  let peakWorkingCapitalEur = 0;
-  let peakHubUtilPct = 0;
-
+  let totalDemand = 0, totalFullPriceSales = 0, totalMarkdownSales = 0, totalLiquidated = 0;
+  let totalStockouts = 0, totalOrderedOcean = 0, totalOrderedAir = 0, totalRevenue = 0;
+  let totalCogs = 0, totalFreight = 0, totalCarbonCost = 0, totalHolding = 0;
+  let totalStockoutPenalty = 0, totalLiquidationLoss = 0, totalFixedOpex = 0, totalCo2Kg = 0;
+  let peakWorkingCapitalEur = 0, peakHubUtilPct = 0;
   const monthly = includeMonthly ? [] : null;
+  const unitPrice = MODEL.unitPriceEur + adv.portfolioAspDeltaEur + adv.unitMarginDeltaEur;
 
   for (let m = 0; m < 12; m += 1) {
     const startOnHand = onHand;
@@ -227,32 +224,37 @@ export function simulateSeason(leverInput = {}, options = {}) {
 
     const lookIdx = Math.min(11, Math.round(m + levers.leadTimeDays / 30));
     const targetDemand = planForecast[lookIdx];
-    const safetyTarget = targetDemand * safetyFactor * 0.88;
+    const safetyTarget = targetDemand * safetyFactor * 0.88 * adv.safetyBufferMult;
     const futurePipeline = sumPipelineUnits(pipeline, m);
-
     const expectedOnHandAtEta = Math.max(0, startOnHand + arrivalsOcean + futurePipeline - planForecast[m] * Math.max(1, levers.leadTimeDays / 30));
-    const rawGap = Math.max(0, targetDemand + safetyTarget - expectedOnHandAtEta);
+    const rawGap = Math.max(0, targetDemand + safetyTarget - expectedOnHandAtEta) * adv.materialRespMult;
     const baseOrder = Math.max(0, rawGap * 0.58 + planForecast[m] * 0.42);
 
-    const airOrder = Math.max(0, Math.min(baseOrder * airShare * 1.15, planForecast[m] * airShare * 1.35));
-    const oceanOrder = Math.max(0, baseOrder * (1 - airShare * 0.92));
+    let airOrder = Math.max(0, Math.min(baseOrder * airShare * 1.15, planForecast[m] * airShare * 1.35));
+    let oceanOrder = Math.max(0, baseOrder * (1 - airShare * 0.92));
+    if (Number.isFinite(adv.monthlyMaterialCapUnits)) {
+      const mCap = adv.monthlyMaterialCapUnits * (0.4 + 0.6 * SEASONALITY[m]);
+      const sumOrd = airOrder + oceanOrder;
+      if (sumOrd > mCap && sumOrd > 0) {
+        const ratio = mCap / sumOrd;
+        airOrder *= ratio;
+        oceanOrder *= ratio;
+      }
+    }
 
     const fastOceanArrival = scheduleOceanOrder(pipeline, m, oceanOrder, levers.leadTimeDays);
     totalOrderedOcean += oceanOrder;
     totalOrderedAir += airOrder;
 
     const available = startOnHand + arrivalsOcean + fastOceanArrival + airOrder;
-    const hubUtilPct = (available / hubCapUnits) * 100;
+    const hubUtilPct = (available / effHubCap) * 100;
     if (hubUtilPct > peakHubUtilPct) peakHubUtilPct = hubUtilPct;
 
     const demand = actual[m];
     const fullPricePotential = Math.min(available, demand);
     const stockout = Math.max(0, demand - available);
-
     let fullPriceSales = fullPricePotential;
-    let cannibalMarkdown = 0;
-    let clearanceUnits = 0;
-    let liquidated = 0;
+    let cannibalMarkdown = 0, clearanceUnits = 0, liquidated = 0;
     let endOnHand = available - fullPricePotential;
 
     if (m >= 9) {
@@ -263,7 +265,7 @@ export function simulateSeason(leverInput = {}, options = {}) {
         cannibalMarkdown = cannibal;
       }
       if (m === 11) {
-        const normEndTarget = MODEL.baselineMonthlyDemand * 0.28;
+        const normEndTarget = MODEL.baselineMonthlyDemand * 0.28 * adv.demandRetentionMult;
         const surplus = Math.max(0, endOnHand - normEndTarget);
         const clearanceShare = 0.24 + earliness * 0.68;
         clearanceUnits = surplus * clearanceShare;
@@ -274,10 +276,11 @@ export function simulateSeason(leverInput = {}, options = {}) {
 
     const markdownSales = cannibalMarkdown + clearanceUnits;
     const unitsSoldAll = fullPriceSales + markdownSales;
-    const revenue =
-      fullPriceSales * MODEL.unitPriceEur +
-      cannibalMarkdown * MODEL.unitPriceEur * MODEL.markdownPriceFactor +
-      clearanceUnits * MODEL.clearanceRecoveryEur;
+    const shortageMixGain = !adv.isDefault && stockout > 0 && unitsSoldAll > 0
+      ? Math.min(stockout, unitsSoldAll * 0.35) * adv.shortageMixBonusPerUnitEur
+      : 0;
+    const revenue = fullPriceSales * unitPrice + cannibalMarkdown * unitPrice * MODEL.markdownPriceFactor
+      + clearanceUnits * MODEL.clearanceRecoveryEur + shortageMixGain;
     const cogs = unitsSoldAll * MODEL.unitCostEur;
     const freightCost = oceanOrder * MODEL.oceanFreightEur + airOrder * MODEL.airFreightEur;
     const monthCo2Kg = oceanOrder * ef.oceanKg + airOrder * ef.airKg;
@@ -285,104 +288,67 @@ export function simulateSeason(leverInput = {}, options = {}) {
 
     const endPipeline = sumPipelineUnits(pipeline, m);
     const avgOnHand = (startOnHand + endOnHand) * 0.5;
-    const workingCapital = (endOnHand + endPipeline) * MODEL.unitCostEur;
-    const overflowSurcharge = Math.max(0, available - hubCapUnits) * 0.85;
-    const holdingCost =
-      (avgOnHand * MODEL.unitCostEur + endPipeline * MODEL.unitCostEur) * (MODEL.annualWacc / 12) +
-      avgOnHand * MODEL.warehouseFeePerUnitMo * warehouseFactor + overflowSurcharge;
-    const stockoutPenalty = stockout * MODEL.stockoutPenaltyEur;
+    const workingCapital = (endOnHand + endPipeline) * MODEL.unitCostEur * adv.dsoWcMult;
+    const overflowSurcharge = Math.max(0, available - effHubCap) * 0.85;
+    const holdingCost = ((avgOnHand + endPipeline) * MODEL.unitCostEur * adv.dsoWcMult) * (MODEL.annualWacc / 12)
+      + avgOnHand * MODEL.warehouseFeePerUnitMo * warehouseFactor + overflowSurcharge;
+    const stockoutPenalty = stockout * adv.stockoutPenaltyEur;
     const liquidationLoss = liquidated * (MODEL.unitCostEur - MODEL.liquidationSalvageEur);
-    const fixedOpex = MODEL.fixedOpexMonthlyEur;
+    const fixedOpex = MODEL.fixedOpexMonthlyEur - adv.monthlyComplexitySavedEur + adv.monthlyMaterialRetainerEur;
 
     const monthEbt = revenue - cogs - freightCost - carbonCost - holdingCost - stockoutPenalty - liquidationLoss - fixedOpex;
     cash += monthEbt;
-
     onHand = endOnHand;
-    totalDemand += demand;
-    totalFullPriceSales += fullPriceSales;
-    totalMarkdownSales += markdownSales;
-    totalLiquidated += liquidated;
-    totalStockouts += stockout;
-    totalRevenue += revenue;
-    totalCogs += cogs;
-    totalFreight += freightCost;
-    totalCarbonCost += carbonCost;
-    totalHolding += holdingCost;
-    totalStockoutPenalty += stockoutPenalty;
-    totalLiquidationLoss += liquidationLoss;
-    totalFixedOpex += fixedOpex;
-    totalCo2Kg += monthCo2Kg;
+
+    totalDemand += demand; totalFullPriceSales += fullPriceSales; totalMarkdownSales += markdownSales;
+    totalLiquidated += liquidated; totalStockouts += stockout; totalRevenue += revenue; totalCogs += cogs;
+    totalFreight += freightCost; totalCarbonCost += carbonCost; totalHolding += holdingCost;
+    totalStockoutPenalty += stockoutPenalty; totalLiquidationLoss += liquidationLoss;
+    totalFixedOpex += fixedOpex; totalCo2Kg += monthCo2Kg;
     if (workingCapital > peakWorkingCapitalEur) peakWorkingCapitalEur = workingCapital;
 
     if (monthly) {
       monthly.push({
-        month: MONTHS[m],
-        index: m,
-        forecast: Math.round(forecast[m]),
-        planForecast: Math.round(planForecast[m]),
-        demand: Math.round(demand),
-        sales: Math.round(unitsSoldAll),
-        fullPriceSales: Math.round(fullPriceSales),
-        markdownSales: Math.round(markdownSales),
-        liquidated: Math.round(liquidated),
-        stockout: Math.round(stockout),
-        oceanOrder: Math.round(oceanOrder),
-        airOrder: Math.round(airOrder),
-        arrivalsOcean: Math.round(arrivalsOcean),
-        endOnHand: Math.round(endOnHand),
-        endPipeline: Math.round(endPipeline),
-        hubUtilPct: Number(hubUtilPct.toFixed(1)),
-        workingCapitalEur: Math.round(workingCapital),
-        ebtEur: Math.round(monthEbt),
-        cashEur: Math.round(cash),
-        co2Tonnes: Number((monthCo2Kg / 1000).toFixed(2)),
+        month: MONTHS[m], index: m, forecast: Math.round(forecast[m]), planForecast: Math.round(planForecast[m]),
+        demand: Math.round(demand), sales: Math.round(unitsSoldAll), fullPriceSales: Math.round(fullPriceSales),
+        markdownSales: Math.round(markdownSales), liquidated: Math.round(liquidated), stockout: Math.round(stockout),
+        oceanOrder: Math.round(oceanOrder), airOrder: Math.round(airOrder), arrivalsOcean: Math.round(arrivalsOcean),
+        endOnHand: Math.round(endOnHand), endPipeline: Math.round(endPipeline),
+        hubUtilPct: Number(hubUtilPct.toFixed(1)), workingCapitalEur: Math.round(workingCapital),
+        ebtEur: Math.round(monthEbt), cashEur: Math.round(cash), co2Tonnes: Number((monthCo2Kg / 1000).toFixed(2)),
       });
     }
   }
 
   const endPipeline = sumPipelineUnits(pipeline, 11);
-  const ebtEur =
-    totalRevenue - totalCogs - totalFreight - totalCarbonCost -
-    totalHolding - totalStockoutPenalty - totalLiquidationLoss - totalFixedOpex;
+  const ebtEur = totalRevenue - totalCogs - totalFreight - totalCarbonCost
+    - totalHolding - totalStockoutPenalty - totalLiquidationLoss - totalFixedOpex;
   const ebtMarginPct = totalRevenue > 0 ? (ebtEur / totalRevenue) * 100 : 0;
   const serviceLevelPct = totalDemand > 0 ? Math.min(100, ((totalDemand - totalStockouts) / totalDemand) * 100) : 100;
   const co2Tonnes = totalCo2Kg / 1000;
   const co2PerUnitKg = totalCo2Kg / Math.max(1, totalOrderedOcean + totalOrderedAir);
   const balancedScore = computeBalancedScore({ ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur, co2PerUnitKg });
-
   const inflow = initialOnHand + initialPipeline + totalOrderedOcean + totalOrderedAir;
   const outflow = totalFullPriceSales + totalMarkdownSales + totalLiquidated + onHand + endPipeline;
 
   return {
-    levers,
-    seed,
-    carbonPriceEur,
-    oceanDistanceKm,
-    airDistanceKm,
-    hubCapUnits,
+    levers, seed, carbonPriceEur, oceanDistanceKm, airDistanceKm, hubCapUnits: Math.round(effHubCap),
     kpis: {
-      revenueEur: Math.round(totalRevenue),
-      cogsEur: Math.round(totalCogs),
-      freightEur: Math.round(totalFreight),
-      carbonCostEur: Math.round(totalCarbonCost),
-      holdingEur: Math.round(totalHolding),
-      stockoutPenaltyEur: Math.round(totalStockoutPenalty),
-      liquidationLossEur: Math.round(totalLiquidationLoss),
-      fixedOpexEur: Math.round(totalFixedOpex),
-      ebtEur: Math.round(ebtEur),
-      ebtMarginPct: Number(ebtMarginPct.toFixed(2)),
-      peakWorkingCapitalEur: Math.round(peakWorkingCapitalEur),
-      serviceLevelPct: Number(serviceLevelPct.toFixed(2)),
-      co2Tonnes: Number(co2Tonnes.toFixed(1)),
-      co2PerUnitKg: Number(co2PerUnitKg.toFixed(2)),
-      balancedScore: Number(balancedScore.toFixed(1)),
+      revenueEur: Math.round(totalRevenue), cogsEur: Math.round(totalCogs), freightEur: Math.round(totalFreight),
+      carbonCostEur: Math.round(totalCarbonCost), holdingEur: Math.round(totalHolding),
+      stockoutPenaltyEur: Math.round(totalStockoutPenalty), liquidationLossEur: Math.round(totalLiquidationLoss),
+      fixedOpexEur: Math.round(totalFixedOpex), ebtEur: Math.round(ebtEur),
+      ebtMarginPct: Number(ebtMarginPct.toFixed(2)), peakWorkingCapitalEur: Math.round(peakWorkingCapitalEur),
+      serviceLevelPct: Number(serviceLevelPct.toFixed(2)), co2Tonnes: Number(co2Tonnes.toFixed(1)),
+      co2PerUnitKg: Number(co2PerUnitKg.toFixed(2)), balancedScore: Number(balancedScore.toFixed(1)),
       peakHubUtilPct: Number(peakHubUtilPct.toFixed(1)),
       effectiveSalesBiasPct: Number(effectiveSalesBiasPct.toFixed(1)),
-      totalDemandUnits: Math.round(totalDemand),
-      totalStockoutUnits: Math.round(totalStockouts),
-      totalLiquidatedUnits: Math.round(totalLiquidated),
+      totalDemandUnits: Math.round(totalDemand), totalStockoutUnits: Math.round(totalStockouts),
+      totalLiquidatedUnits: Math.round(totalLiquidated), activeSkuCount: adv.activeSkuCount,
     },
     monthly,
     conservation: { inflow, outflow, residual: Math.abs(inflow - outflow) },
   };
 }
+
+export const simulateYear = simulateSeason;

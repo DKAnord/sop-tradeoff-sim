@@ -304,6 +304,7 @@ export function computeConsensusDemand({
     debiasedByFamily,
     totalConsensusUnits,
     totalDebiasedUnits,
+    trimmedUnits: Math.round(totalClippedUnits),
     effectiveSalesSharePct,
     trustDelta,
     nextTrust,

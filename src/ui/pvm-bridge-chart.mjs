@@ -3,8 +3,13 @@
  * Verifies exact accounting reconciliation with Residual: €0.00 badge.
  */
 
-import { iconSvg } from './icons.mjs';
-import { escapeHtml, formatCompactEur, formatResidualEur, formatSignedEur } from './format.mjs';
+import {
+  escapeHtml,
+  formatCompactEur,
+  formatEur,
+  formatSignedEur,
+  formatSignedExactEur,
+} from './format.mjs';
 
 function linearScale(dMin, dMax, rMin, rMax) {
   const span = Math.max(1e-6, dMax - dMin);
@@ -59,8 +64,10 @@ function bindTooltip(container) {
     tip.hidden = false;
     const wRect = wrap.getBoundingClientRect();
     const eRect = el.getBoundingClientRect();
-    const tipW = Math.min(230, tip.offsetWidth || 180);
-    const left = Math.min(Math.max(6, wRect.width - tipW - 6), Math.max(6, eRect.left - wRect.left + eRect.width / 2 - tipW / 2));
+    const tipW = Math.min(236, tip.offsetWidth || 185);
+    const maxL = Math.max(6, wrap.scrollLeft + wRect.width - tipW - 6);
+    const rawL = wrap.scrollLeft + (eRect.left - wRect.left) + eRect.width / 2 - tipW / 2;
+    const left = Math.min(maxL, Math.max(wrap.scrollLeft + 6, rawL));
     const top = Math.max(6, eRect.top - wRect.top - tip.offsetHeight - 8);
     tip.style.left = `${left}px`;
     tip.style.top = `${top}px`;
@@ -84,8 +91,6 @@ export function renderPvmBridgeChart(container, bridge) {
     return;
   }
 
-  const residual = Number(bridge.residualEur) || 0;
-  const isZeroPlug = Math.abs(residual) < 0.01;
   const gap = Number(bridge.gapToBudgetEur ?? (bridge.planEbtEur - bridge.budgetEbtEur)) || 0;
   const gapCls = gap >= -500 ? 'badge-good' : 'badge-risk';
 
@@ -114,9 +119,9 @@ export function renderPvmBridgeChart(container, bridge) {
   const padMax = rawMax + rawSpan * 0.15;
   const { ticks: yTicks, min: yMin, max: yMax } = niceTicks(padMin, padMax, 5);
 
-  const W = bars.length > 11 ? 900 : 860;
-  const H = 318;
-  const pad = { top: 24, right: 20, bottom: 64, left: 68 };
+  const W = bars.length > 11 ? 940 : 900;
+  const H = 338;
+  const pad = { top: 26, right: 20, bottom: 78, left: 72 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
   const sy = linearScale(yMin, yMax, pad.top + plotH, pad.top);
@@ -125,7 +130,7 @@ export function renderPvmBridgeChart(container, bridge) {
   for (const val of yTicks) {
     const y = sy(val);
     gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>`;
-    gridSvg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="11" class="tabular">${formatTickEur(val)}</text>`;
+    gridSvg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="12.2" class="tabular">${formatTickEur(val)}</text>`;
   }
 
   const zeroY = sy(0);
@@ -155,22 +160,23 @@ export function renderPvmBridgeChart(container, bridge) {
             ? 'var(--primary)'
             : 'var(--crimson)';
     const valText = (b.kind === 'start' || b.kind === 'end') ? formatCompactEur(b.val, 2) : formatSignedEur(b.val);
+    const exactText = (b.kind === 'start' || b.kind === 'end') ? formatEur(Math.round(b.val), 0) : formatSignedExactEur(b.val);
     const valColor = isZeroDelta ? 'var(--ink-muted)' : b.kind === 'negative' ? 'var(--crimson-ink)' : b.kind === 'positive' ? 'var(--primary-ink)' : 'var(--ink)';
     const labelAbove = b.kind === 'negative' ? false : b.val >= 0;
-    const labelY = labelAbove ? Math.max(13, yTop - 6) : Math.min(pad.top + plotH + 9, yBot + 13);
+    const labelY = labelAbove ? Math.max(15, yTop - 6) : Math.min(pad.top + plotH + 11, yBot + 15);
 
     const tip = escapeHtml(
       `<strong>${b.step.label}</strong><br/>` +
-      `${b.kind === 'start' || b.kind === 'end' ? 'Level' : 'Bridge Delta'}: <b>${valText}</b><br/>` +
-      `Running EBT: ${formatCompactEur(b.endLevel, 2)}`
+      `${b.kind === 'start' || b.kind === 'end' ? 'Exact Level' : 'Exact Delta'}: <b>${exactText}</b><br/>` +
+      `Running EBT: ${formatEur(Math.round(b.endLevel), 0)}`
     );
 
-    barsSvg += `<rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="${fill}" opacity="0.92" data-tip="${tip}" aria-label="${escapeHtml(b.step.label)}: ${escapeHtml(valText)}" tabindex="0" class="pareto-dot"/>`;
-    barsSvg += `<text x="${cx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" fill="${valColor}" font-size="10.2" font-weight="700" class="tabular">${escapeHtml(valText)}</text>`;
+    barsSvg += `<rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="${fill}" opacity="0.92" data-tip="${tip}" aria-label="${escapeHtml(b.step.label)}: ${escapeHtml(exactText)}" tabindex="0" class="pareto-dot"/>`;
+    barsSvg += `<text x="${cx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" fill="${valColor}" font-size="12.2" font-weight="700" class="tabular">${escapeHtml(valText)}</text>`;
 
     const lines = splitLabel(b.step.label, bars.length > 10 ? 8 : bars.length > 8 ? 10 : 12);
     lines.forEach((ln, li) => {
-      barsSvg += `<text x="${cx.toFixed(1)}" y="${(pad.top + plotH + 22 + li * 13.5).toFixed(1)}" text-anchor="middle" fill="var(--ink-muted)" font-size="10">${escapeHtml(ln)}</text>`;
+      barsSvg += `<text x="${cx.toFixed(1)}" y="${(pad.top + plotH + 25 + li * 17.5).toFixed(1)}" text-anchor="middle" fill="var(--ink-muted)" font-size="12.2">${escapeHtml(ln)}</text>`;
     });
 
     if (idx < bars.length - 1) {
@@ -183,16 +189,10 @@ export function renderPvmBridgeChart(container, bridge) {
   container.innerHTML = `
     <div class="pvm-shell">
       <div class="pvm-header">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="badge ${gapCls}">Gap to Budget: ${formatSignedEur(gap)}</span>
-          <span class="card-subtitle tabular">Budget ${formatCompactEur(bridge.budgetEbtEur, 2)} → Plan ${formatCompactEur(bridge.planEbtEur, 2)}</span>
-        </div>
-        <span class="pvm-residual-badge ${isZeroPlug ? '' : 'is-error'}" id="pvm-residual-badge">
-          ${iconSvg(isZeroPlug ? 'shield' : 'alert', 14)}
-          Residual: ${formatResidualEur(residual)}
-        </span>
+        <span class="badge ${gapCls}">Gap to Budget: ${formatSignedExactEur(gap)}</span>
+        <span class="card-subtitle tabular">Bars rounded to €k · Hover or focus any bar for exact €</span>
       </div>
-      <div class="chart-wrap">
+      <div class="chart-wrap svg-scroll-x svg-scroll-x--wide">
         <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Zero-plug PVM financial bridge waterfall chart">
           ${gridSvg}
           ${zeroLine}

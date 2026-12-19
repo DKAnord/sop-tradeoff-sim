@@ -13,21 +13,27 @@ export function escapeHtml(str) {
 }
 
 export function formatEur(val, decimals = 0) {
+  const d = Math.max(0, Math.min(4, Number(decimals) || 0));
   const n = Number(val) || 0;
-  const sign = n < 0 ? '-' : '';
-  return `${sign}€${Math.abs(n).toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
+  const factor = Math.pow(10, d);
+  const rounded = Math.round(n * factor) / factor;
+  const sign = rounded < 0 ? '-' : '';
+  return `${sign}€${Math.abs(rounded).toLocaleString('en-US', {
+    minimumFractionDigits: d,
+    maximumFractionDigits: d,
   })}`;
 }
 
 export function formatCompactEur(val, decimals = 2) {
   const n = Number(val) || 0;
   const abs = Math.abs(n);
-  const sign = n < 0 ? '-' : '';
-  if (abs >= 1_000_000) return `${sign}€${(abs / 1_000_000).toFixed(decimals)}M`;
-  if (abs >= 1_000) return `${sign}€${Math.round(abs / 1_000).toLocaleString('en-US')}k`;
-  return `${sign}€${Math.round(abs)}`;
+  if (abs >= 1_000_000) return fmtEurM(n, decimals);
+  if (abs >= 1_000) {
+    const k = Math.round(n / 1_000);
+    return k === 0 ? '€0k' : `${k < 0 ? '-' : ''}€${Math.abs(k).toLocaleString('en-US')}k`;
+  }
+  const r = Math.round(n);
+  return r === 0 ? '€0' : `${r < 0 ? '-' : ''}€${Math.abs(r)}`;
 }
 
 export function formatSignedEur(val) {
@@ -69,15 +75,17 @@ export function formatPct(val, decimals = 1) {
 }
 
 export function formatSignedPct(val, decimals = 1) {
+  const d = Math.max(0, Math.min(3, Number(decimals) || 0));
   const n = Number(val) || 0;
-  if (Math.abs(n) < 0.05) return `0.${'0'.repeat(decimals)}%`;
-  return `${n > 0 ? '+' : ''}${n.toFixed(decimals)}%`;
+  if (Math.abs(n) < 0.5 * Math.pow(10, -d)) return d > 0 ? `0.${'0'.repeat(d)}%` : '0%';
+  return `${n > 0 ? '+' : ''}${n.toFixed(d)}%`;
 }
 
 export function formatSignedPp(val, decimals = 1) {
+  const d = Math.max(0, Math.min(3, Number(decimals) || 0));
   const n = Number(val) || 0;
-  if (Math.abs(n) < 0.05) return `0.${'0'.repeat(decimals)} pp`;
-  return `${n > 0 ? '+' : ''}${n.toFixed(decimals)} pp`;
+  if (Math.abs(n) < 0.5 * Math.pow(10, -d)) return d > 0 ? `0.${'0'.repeat(d)} pp` : '0 pp';
+  return `${n > 0 ? '+' : ''}${n.toFixed(d)} pp`;
 }
 
 export function formatTons(val, decimals = 0) {
@@ -102,9 +110,11 @@ export function formatSignedTons(val, decimals = 0) {
 }
 
 export function fmtEurM(val, decimals = 2) {
-  const n = Number(val) || 0;
-  const sign = n < 0 ? '-' : '';
-  return `${sign}€${(Math.abs(n) / 1_000_000).toFixed(decimals)}M`;
+  const d = Math.max(0, Math.min(4, Number(decimals) || 0));
+  const m = (Number(val) || 0) / 1_000_000;
+  const rounded = Number(m.toFixed(d));
+  if (rounded === 0) return `€${(0).toFixed(d)}M`;
+  return `${rounded < 0 ? '-' : ''}€${Math.abs(rounded).toFixed(d)}M`;
 }
 
 export function fmtEurK(val) {

@@ -76,7 +76,7 @@ html[data-theme="dark"] {
   --ink-muted: #96A3B5;
   --border: #2A3342;
   --border-strong: #3C485C;
-  --ring-track: #344156;
+  --ring-track: #687890;
 
   --primary: #2DD4BF;
   --primary-hover: #5EEAD4;
@@ -145,6 +145,9 @@ body {
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+.nowrap {
+  white-space: nowrap;
 }
 
 button, input, select, textarea {

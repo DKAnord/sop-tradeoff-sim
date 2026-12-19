@@ -1,6 +1,6 @@
 /**
  * ChainCraft — End-of-Year Evaluation, Ranks, Archetypes, Coaching & IBP P&L Helpers
- * Supports both legacy Sandbox/Game summaries and the 5-Stage IBP Control Tower.
+ * Supports legacy Sandbox/Game summaries and the 6-Stage Enterprise IBP Control Tower.
  */
 
 import { ANNUAL_BASE_UNITS, CHANNELS, FAMILIES, FAMILY_IDS, GLEC_FACTORS, SEASONALITY_WEIGHTS } from './catalog.mjs';
@@ -12,6 +12,7 @@ export const FIXED_OPEX_EUR = 740_000;
 export const ANNUAL_WACC = 0.18;
 export const HOLDING_FEE_PER_UNIT_MO = 0.18;
 export const STOCKOUT_PENALTY_EUR = 6.5;
+const BASE_NPI_LIQ_MULT = 1.08;
 
 export const MARKDOWN_ACTIONS = Object.freeze({
   hold: Object.freeze({ id: 'hold', label: 'Hold Full Price', priceFactor: 1.0, demandLift: 1.0 }),
@@ -59,31 +60,51 @@ export function buildBudgetBaseline(scenario) {
     return {
       monthIdx: m, unitsSold: total, avgAspEur: revenueEur / Math.max(1, total), revenueEur, cogsEur,
       freightEur, carbonCostEur, holdingEur, stockoutPenaltyEur: 0, liquidationLossEur: 0,
-      lateChurnTaxEur: 0, opsResponseCostEur: 0, shockFeeEur: 0, churnAndOpsEur: 0, fixedOpexEur: FIXED_OPEX_EUR, ebtEur,
+      lateChurnTaxEur: 0, opsResponseCostEur: 0, shockFeeEur: 0, churnAndOpsEur: 0,
+      portfolioCtsNetCostEur: 0, fixedOpexEur: FIXED_OPEX_EUR, ebtEur,
     };
   });
+}
+
+/** Shared physical availability & demand window for Stage 4/5/6 parity */
+export function computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx = {}, decision = {}, constraints }) {
+  const md = MARKDOWN_ACTIONS[decision?.markdownAction] || MARKDOWN_ACTIONS.hold;
+  const demandMult = Number(shockFx?.demandMult ?? 1.0) * md.demandLift;
+  const arrivalsThisMonth = FAMILY_IDS.reduce((s, f) => s + (actor.pipelineByFamily[f][monthIdx] || 0), 0);
+  const onHandStart = sumFamilyUnits(actor.onHandByFamily);
+  const instantAir = Number(shockFx?.instantAirUnits ?? 0);
+  const leadMonths = Math.max(0.5, clamp(actor.leadTimeDays + (shockFx?.leadTimeDelta || 0), 25, 75) / 30);
+  const sameMonthOcean = leadMonths < 1 ? constraints.oceanUnits * (1 - leadMonths) : 0;
+  const physicalAvailable = onHandStart + arrivalsThisMonth + sameMonthOcean
+    + constraints.airUnits + constraints.nearshoreUnits + instantAir;
+  const baseThroughputCap = Math.max(0, constraints.constrainedSupplyUnits + onHandStart * 0.88);
+  const demandTotal = Math.max(4_000, Math.round(sumFamilyUnits(demandByFamily) * demandMult));
+  const pipeNow = sumActorPipeline(actor, monthIdx) + constraints.oceanUnits - sameMonthOcean;
+  return {
+    md, demandMult, arrivalsThisMonth, onHandStart, instantAir, leadMonths,
+    sameMonthOcean, physicalAvailable, baseThroughputCap, demandTotal, pipeNow,
+  };
 }
 
 /**
  * Single-month P&L & physical inventory math (guarantees throughput cap NEVER erases stock).
  */
-export function computeMonthPnl({ actor, monthIdx, demandByFamily, shockFx, decision, constraints, isDec }) {
-  const md = MARKDOWN_ACTIONS[decision.markdownAction] || MARKDOWN_ACTIONS.hold;
-  const demandMult = Number(shockFx.demandMult ?? 1.0) * md.demandLift;
+export function computeMonthPnl({
+  actor, monthIdx, demandByFamily, shockFx = {}, decision = {}, constraints, isDec,
+  portfolio = null, multiConstraints = null, customerAllocation = null,
+}) {
+  const win = computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx, decision, constraints });
   const priceBonus = Number(shockFx.priceBonusEur ?? 0);
-  const arrivalsThisMonth = FAMILY_IDS.reduce((s, f) => s + (actor.pipelineByFamily[f][monthIdx] || 0), 0);
-  const onHandStart = sumFamilyUnits(actor.onHandByFamily);
-  const instantAir = Number(shockFx.instantAirUnits ?? 0);
-  const leadMonths = Math.max(0.5, clamp(actor.leadTimeDays + (shockFx.leadTimeDelta || 0), 25, 75) / 30);
-  const sameMonthOcean = leadMonths < 1 ? constraints.oceanUnits * (1 - leadMonths) : 0;
-
-  const physicalAvailable = onHandStart + arrivalsThisMonth + sameMonthOcean + constraints.airUnits + constraints.nearshoreUnits + instantAir;
-  const throughputCap = Math.max(0, constraints.constrainedSupplyUnits + onHandStart * 0.88);
-  const demandTotal = Math.max(4_000, Math.round(sumFamilyUnits(demandByFamily) * demandMult));
+  const aspMixDelta = Number(portfolio?.aspMixDeltaEur || 0);
+  const effLiqMult = portfolio
+    ? clamp(Number(portfolio.liquidationRiskMult ?? BASE_NPI_LIQ_MULT) / BASE_NPI_LIQ_MULT, 0.45, 1.45)
+    : 1.0;
+  const extraShortfall = Math.max(0, Number(multiConstraints?.extraCapShortfallUnits || 0));
+  const throughputCap = Math.max(4_000, win.baseThroughputCap - extraShortfall);
   const rawDemSum = Math.max(1, sumFamilyUnits(demandByFamily));
-  const salesTotal = Math.min(physicalAvailable, throughputCap, demandTotal);
-  const stockoutTotal = Math.max(0, demandTotal - salesTotal);
-  let endOnHand = Math.max(0, physicalAvailable - salesTotal);
+  const salesTotal = Math.min(win.physicalAvailable, throughputCap, win.demandTotal);
+  const stockoutTotal = Math.max(0, win.demandTotal - salesTotal);
+  let endOnHand = Math.max(0, win.physicalAvailable - salesTotal);
   let liquidated = 0;
   if (isDec && endOnHand > 22_000) {
     liquidated = endOnHand - 22_000;
@@ -95,9 +116,9 @@ export function computeMonthPnl({ actor, monthIdx, demandByFamily, shockFx, deci
   let liquidationLossEur = 0;
   for (const fam of FAMILIES) {
     const share = (demandByFamily[fam.id] || 0) / rawDemSum;
-    revenueEur += salesTotal * share * (fam.aspEur + priceBonus) * CHANNEL_MARGIN_MULT * md.priceFactor;
+    revenueEur += salesTotal * share * (fam.aspEur + priceBonus + aspMixDelta) * CHANNEL_MARGIN_MULT * win.md.priceFactor;
     cogsEur += salesTotal * share * fam.cogsEur;
-    liquidationLossEur += liquidated * share * (fam.cogsEur * fam.markdownLoss + 2.5);
+    liquidationLossEur += liquidated * share * (fam.cogsEur * fam.markdownLoss + 2.5) * effLiqMult;
   }
   revenueEur = Math.round(revenueEur);
   cogsEur = Math.round(cogsEur);
@@ -106,31 +127,50 @@ export function computeMonthPnl({ actor, monthIdx, demandByFamily, shockFx, deci
   const effCarbon = Number(shockFx.carbonPriceSet ?? shockFx.carbonPriceEur ?? actor.carbonPriceEur);
   const airScale = clamp(Number(shockFx.airDistanceScale ?? constraints.airEmissionScale ?? actor.airEmissionScale ?? 1.0), 0.5, 1.5);
   const orderTotal = constraints.oceanUnits + constraints.airUnits + constraints.nearshoreUnits;
-  const freightEur = Math.round(constraints.oceanUnits * 0.85 + (constraints.airUnits + instantAir) * 5.5 + constraints.nearshoreUnits * 2.6);
-  const missingInstantAir = Math.max(0, instantAir - Number(constraints.instantAirUnits || 0));
+  const freightEur = Math.round(constraints.oceanUnits * 0.85 + (constraints.airUnits + win.instantAir) * 5.5 + constraints.nearshoreUnits * 2.6);
+  const missingInstantAir = Math.max(0, win.instantAir - Number(constraints.instantAirUnits || 0));
   const co2Tonnes = round(constraints.co2Tonnes + (missingInstantAir * GLEC_FACTORS.airKgPerUnit * airScale) / 1000, 2);
   const carbonCostEur = Math.round(co2Tonnes * effCarbon);
-  const pipeNow = sumActorPipeline(actor, monthIdx) + constraints.oceanUnits - sameMonthOcean;
-  const workingCapitalEur = Math.round((endOnHand + Math.max(0, pipeNow) * 0.82) * 17.8);
+  const invWorkingCapitalEur = Math.round((endOnHand + Math.max(0, win.pipeNow) * 0.82) * 17.8);
+  const shortageDsoWcDelta = Math.round(customerAllocation?.totals?.dsoWorkingCapDeltaEur || 0);
+  const waveDsoWcDelta = Math.round(customerAllocation?.waveDsoWcDeltaEur || 0);
+  const dsoWcDeltaEur = shortageDsoWcDelta || waveDsoWcDelta;
+  const workingCapitalEur = Math.max(0, invWorkingCapitalEur + dsoWcDeltaEur);
   const whFactor = Number(shockFx.warehouseFactorSet ?? actor.warehouseFactor);
-  const holdingEur = Math.round(workingCapitalEur * (ANNUAL_WACC / 12) + ((onHandStart + endOnHand) * 0.5) * HOLDING_FEE_PER_UNIT_MO * whFactor);
+  // Shortage receivables WACC is already accounted in pocketMarginTotalEur / portfolioCtsNetCostEur.
+  const holdingWcBaseEur = shortageDsoWcDelta !== 0 ? invWorkingCapitalEur : workingCapitalEur;
+  const holdingEur = Math.round(holdingWcBaseEur * (ANNUAL_WACC / 12) + ((win.onHandStart + endOnHand) * 0.5) * HOLDING_FEE_PER_UNIT_MO * whFactor);
   const stockoutPenaltyEur = Math.round(stockoutTotal * STOCKOUT_PENALTY_EUR);
   const lateChurnTaxEur = Math.round(constraints.frozenChurnTaxEur || 0);
   const opsResponseCostEur = Math.round(constraints.opsResponseCostEur || 0);
   const shockFeeEur = shockFx.cashDeltaEur ? -Math.round(shockFx.cashDeltaEur) : 0;
   const churnAndOpsEur = lateChurnTaxEur + opsResponseCostEur + shockFeeEur;
-  const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur - stockoutPenaltyEur - liquidationLossEur - churnAndOpsEur - FIXED_OPEX_EUR;
-  const serviceLevelPct = round(Math.min(100, ((demandTotal - stockoutTotal) / Math.max(1, demandTotal)) * 100), 1);
-  const co2PerUnitKg = round((co2Tonnes * 1000) / Math.max(1, orderTotal + instantAir), 2);
+
+  const complexitySavedEur = Math.round(portfolio?.complexityCostSavedEur || 0);
+  const handlingCostDeltaEur = Math.round(salesTotal * Number(portfolio?.handlingDeltaPerUnitEur || 0));
+  const pickOvertimeCostEur = Math.round(multiConstraints?.pickOvertimeCostEur || 0);
+  const caTotals = customerAllocation?.totals;
+  const slaChargebackEur = Math.round(caTotals?.slaChargebackEur || 0);
+  const policyAdvantageEur = Math.round(caTotals?.policyAdvantageEur || 0);
+  const fairShareSlaEur = Math.round(caTotals?.fairShareSlaChargebackEur || 0);
+  const customerNetBenefitEur = caTotals ? (policyAdvantageEur - fairShareSlaEur) : 0;
+  const portfolioCtsNetCostEur = handlingCostDeltaEur + pickOvertimeCostEur - complexitySavedEur - customerNetBenefitEur;
+
+  const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur
+    - stockoutPenaltyEur - liquidationLossEur - churnAndOpsEur - portfolioCtsNetCostEur - FIXED_OPEX_EUR;
+  const serviceLevelPct = round(Math.min(100, ((win.demandTotal - stockoutTotal) / Math.max(1, win.demandTotal)) * 100), 1);
+  const co2PerUnitKg = round((co2Tonnes * 1000) / Math.max(1, orderTotal + win.instantAir), 2);
   const ebtMarginPct = revenueEur > 0 ? (ebtEur / revenueEur) * 100 : 0;
 
   return {
     unitsSold: Math.round(salesTotal), exactSold: salesTotal, exactLiquidated: liquidated, exactEndOnHand: endOnHand,
-    exactSameMonthOcean: sameMonthOcean, exactInstantAir: instantAir,
-    demandUnits: demandTotal, stockoutUnits: Math.round(stockoutTotal), liquidatedUnits: Math.round(liquidated),
+    exactSameMonthOcean: win.sameMonthOcean, exactInstantAir: win.instantAir,
+    demandUnits: win.demandTotal, stockoutUnits: Math.round(stockoutTotal), liquidatedUnits: Math.round(liquidated),
     endOnHand: Math.round(endOnHand), workingCapitalEur, revenueEur, cogsEur, freightEur, carbonCostEur,
     holdingEur, stockoutPenaltyEur, liquidationLossEur, lateChurnTaxEur, opsResponseCostEur, shockFeeEur,
-    churnAndOpsEur, fixedOpexEur: FIXED_OPEX_EUR,
+    churnAndOpsEur, complexitySavedEur, handlingCostDeltaEur, pickOvertimeCostEur,
+    slaChargebackEur, policyAdvantageEur, portfolioCtsNetCostEur,
+    activeSkuCount: portfolio?.activeSkuCount ?? 1200, fixedOpexEur: FIXED_OPEX_EUR,
     ebtEur, ebtMarginPct: round(ebtMarginPct, 2), serviceLevelPct, co2Tonnes, co2PerUnitKg,
     balancedScore: calcIbpBalancedScore({
       ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur: workingCapitalEur, co2PerUnitKg,
@@ -152,6 +192,9 @@ export function summarizeIbpActor(actor) {
     peakHubUtilPct: actor.peakHubUtilPct, trust: actor.trust,
   });
   const onTargetShare = actor.decisionLog.filter((d) => d.status === 'ON_TARGET').length / Math.max(1, actor.decisionLog.length);
+  const avgActiveSkus = actor.monthlyLog.length > 0
+    ? Math.round(actor.monthlyLog.reduce((s, r) => s + (r.activeSkuCount ?? 1200), 0) / actor.monthlyLog.length)
+    : 1200;
   return {
     cashEur: Math.round(actor.cashEur), ebtEur: Math.round(actor.cumEbtEur), ebtMarginPct: round(ebtMarginPct, 2),
     peakWorkingCapitalEur: Math.round(actor.peakWorkingCapitalEur), serviceLevelPct: round(serviceLevelPct, 2),
@@ -161,6 +204,9 @@ export function summarizeIbpActor(actor) {
     peakHubUtilPct: round(actor.peakHubUtilPct, 1), trust: round(actor.trust, 1),
     orgAlignment: round(clamp(actor.trust * 0.8 + onTargetShare * 20, 0, 100), 0),
     totalLiquidated: Math.round(actor.cumLiquidated), totalStockouts: Math.round(actor.cumStockouts),
+    totalSlaChargebacksEur: Math.round(actor.cumSlaChargebacksEur || 0),
+    totalCustomerAdvantageEur: Math.round(actor.cumCustomerAdvantageEur || 0),
+    avgActiveSkus,
   };
 }
 
@@ -271,6 +317,16 @@ export function buildIbpCoaching(player, bot, monthlyLog, decisionLog, vintageSu
       `Year-end liquidated ${player.totalLiquidated.toLocaleString('en-US')} excess units (peak WC €${(player.peakWorkingCapitalEur / 1_000_000).toFixed(2)}M, ${wcSign}€${Math.round(Math.abs(wcDeltaEur) / 1000).toLocaleString('en-US')}k vs OR Bot). Trim biased upside and trigger Oct–Dec markdowns earlier.`,
     );
   }
+  const avgSkus = Math.round(player.avgActiveSkus ?? player.activeSkuCount ?? 1200);
+  const slaTotal = Math.round(player.totalSlaChargebacksEur ?? player.cumSlaChargebacksEur ?? 0);
+  if (avgSkus >= 1200 || slaTotal > 0) {
+    const whyParts = [];
+    if (avgSkus >= 1200) whyParts.push('1,200 unpruned SKUs');
+    if (slaTotal > 0) whyParts.push(`€${Math.max(1, Math.round(slaTotal / 1000)).toLocaleString('en-US')}k Key-Account OTIF SLA chargebacks`);
+    insights.push(
+      `Ran with ${whyParts.join(' and ')}. Switch to Go Deeper: 6-Stage IBP to unlock Stage 1 12–20% SKU pruning and Stage 5 Pocket-Margin LP allocation — the Shadow OR Bot's core structural edge.`,
+    );
+  }
   const peakHub = [...monthlyLog].sort((a, b) => (b.peakHubUtilPct || 0) - (a.peakHubUtilPct || 0))[0];
   if (peakHub && peakHub.peakHubUtilPct >= 98) {
     insights.push(`${peakHub.month} pushed network hubs to ${peakHub.peakHubUtilPct.toFixed(0)}% utilization. Earlier Hub Shift and Pull-Forward smoothing lowers overtime, 3PL overflow, and stockout risk.`);
@@ -288,13 +344,13 @@ export function buildIbpCoaching(player, bot, monthlyLog, decisionLog, vintageSu
   }
   const slipCount = decisionLog.filter((d) => d.status !== 'ON_TARGET').length;
   if (insights.length < 3 && slipCount >= 4) {
-    insights.push(`${slipCount} of 12 MBR decisions drifted from plan. Audit Sales evidence tags in Stage 2 and align Stage 3 Ops Pushback before signing off.`);
+    insights.push(`${slipCount} of 12 MBR decisions drifted from plan. Audit Sales evidence tags in Stage 3 and align Stage 4 Ops Pushback before signing off.`);
   }
   const ebtDiff = player.ebtEur - bot.ebtEur;
   if (insights.length < 3) {
     insights.push(ebtDiff >= 0
       ? `You outperformed the Shadow OR Bot by €${Math.round(ebtDiff / 1000).toLocaleString('en-US')}k EBT while keeping cross-functional alignment at ${player.orgAlignment}/100.`
-      : `The Shadow OR Bot led by €${Math.round(Math.abs(ebtDiff) / 1000).toLocaleString('en-US')}k EBT mainly through ensemble forecasting, Auto-Debias, and earlier hub rebalancing.`);
+      : `The Shadow OR Bot led by €${Math.round(Math.abs(ebtDiff) / 1000).toLocaleString('en-US')}k EBT mainly through SKU pruning, Auto-Debias, and Pocket-Margin LP allocation.`);
   }
   if (insights.length < 3) {
     insights.push(`Net FVA ended at ${netFvaPp >= 0 ? '+' : ''}${netFvaPp.toFixed(1)} pp with ${player.serviceLevelPct.toFixed(1)}% fill rate and ${player.co2Tonnes.toFixed(1)} tCO₂e total freight emissions.`);

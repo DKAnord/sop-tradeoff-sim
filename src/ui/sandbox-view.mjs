@@ -1,9 +1,9 @@
 /**
  * ChainCraft — Sandbox Explorable View
- * Interactive 5-lever + Sales Bias / Auto-Debias S&OP trade-off workbench with live OR Pareto frontier.
+ * Interactive 6-lever + collapsible Advanced (Portfolio, Constraints & Customer Mix) S&OP workbench with live OR Pareto frontier.
  */
 
-import { DEFAULT_LEVERS, LEVER_BOUNDS, MODEL } from '../engine/model.mjs';
+import { DEFAULT_LEVERS, LEVER_BOUNDS, MODEL, SANDBOX_CUSTOMER_POLICY_CATALOG } from '../engine/model.mjs';
 import { solvePareto } from '../engine/optimizer.mjs';
 import { SANDBOX_PRESETS } from '../engine/shocks.mjs';
 import { iconSvg } from './icons.mjs';
@@ -21,6 +21,8 @@ const LEVER_META = [
   { key: 'demandVolatility', label: 'Demand Volatility (MAPE)', unit: '%', help: 'Seeded forecast error amplitude driving stockout and overstock swings.' },
   { key: 'salesBiasPct', label: 'Sales Forecast Bias', unit: '%', signed: true, help: 'Systematic commercial optimism (+) or sandbagging (−) applied to order forecasts.' },
 ];
+
+const ADV_POLICY_IDS = ['fair_share', 'pocket_margin_lp', 'sla_shield', 'd2c_cash_first'];
 
 function deltaBadge(text, isGood, isNeutral = false) {
   const cls = isNeutral ? 'badge-neutral' : isGood ? 'badge-good' : 'badge-warn';
@@ -42,11 +44,18 @@ export function createSandboxView(rootEl) {
     lastResult: null,
   };
 
+  const policyOptsHtml = ADV_POLICY_IDS.map((id) => {
+    const item = SANDBOX_CUSTOMER_POLICY_CATALOG[id] || { id, label: id };
+    return `<option value="${escapeHtml(item.id)}">${escapeHtml(item.label)}</option>`;
+  }).join('');
+  const tailBounds = LEVER_BOUNDS.tailCutPct || { min: 0, max: 35, step: 1 };
+  const matBounds = LEVER_BOUNDS.materialCapPct || { min: 75, max: 115, step: 1 };
+
   rootEl.innerHTML = `
     <div class="section-header">
       <div class="section-title-group">
         <h1 class="page-title">S&amp;OP Trade-Off Explorable</h1>
-        <p class="page-lead">Sweep air freight, safety cover, lead times, Q4 markdown timing, and commercial forecast bias against a live deterministic OR Pareto frontier.</p>
+        <p class="page-lead">Sweep air freight, safety cover, lead times, Q4 markdown timing, commercial bias, and advanced portfolio / customer Cost-to-Serve rules against a live deterministic OR Pareto frontier.</p>
       </div>
       <div class="preset-row" id="sb-presets" role="group" aria-label="Scenario presets"></div>
     </div>
@@ -73,6 +82,27 @@ export function createSandboxView(rootEl) {
             <span>Applies statistical bias correction before replenishment orders lock in.</span>
           </span>
         </label>
+
+        <details class="sandbox-adv-details" id="sb-adv-details">
+          <summary><span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap"><span>Advanced: Portfolio, Constraints &amp; Customer Mix</span><span class="adv-active-pill" id="sb-adv-pill" hidden>Active</span></span></summary>
+          <div class="sandbox-adv-body">
+            <div class="lever-item">
+              <div class="lever-top"><label class="lever-label" for="lever-tailCutPct">Long-Tail SKU Cut</label><span class="lever-val tabular" id="val-tailCutPct">0% (1,200 SKUs)</span></div>
+              <input id="lever-tailCutPct" name="tailCutPct" data-adv-lever="tailCutPct" type="range" min="${tailBounds.min}" max="${tailBounds.max}" step="${tailBounds.step}" value="${state.levers.tailCutPct}" />
+              <p class="lever-help">80/20 Pareto tail pruning: cuts forecast noise &amp; setup hours (12–20% sweet spot).</p>
+            </div>
+            <div class="lever-item">
+              <div class="lever-top"><label class="lever-label" for="lever-customerPolicy">Customer Allocation Rule</label><span class="lever-val tabular" id="val-customerPolicy">Fair Share</span></div>
+              <select id="lever-customerPolicy" name="customerPolicy" data-adv-select="customerPolicy" class="field-select">${policyOptsHtml}</select>
+              <p class="lever-help">Governs shortage rationing across 95% Key Account OTIF SLAs, D2C cash, and Off-Price.</p>
+            </div>
+            <div class="lever-item">
+              <div class="lever-top"><label class="lever-label" for="lever-materialCapPct">Tier-2 Material Quota</label><span class="lever-val tabular" id="val-materialCapPct">100%</span></div>
+              <input id="lever-materialCapPct" name="materialCapPct" data-adv-lever="materialCapPct" type="range" min="${matBounds.min}" max="${matBounds.max}" step="${matBounds.step}" value="${state.levers.materialCapPct}" />
+              <p class="lever-help">Upstream specialty trim &amp; fabric cap (&lt;100% throttles surge; &gt;100% pays retainer).</p>
+            </div>
+          </div>
+        </details>
 
         <div class="card-subtle" style="margin-top:14px">
           <div class="lever-top">
@@ -122,6 +152,8 @@ export function createSandboxView(rootEl) {
   const kpisEl = rootEl.querySelector('#sb-kpis');
   const leversEl = rootEl.querySelector('#sb-levers');
   const autoDebiasEl = rootEl.querySelector('#sb-autodebias');
+  const advDetailsEl = rootEl.querySelector('#sb-adv-details');
+  const advPillEl = rootEl.querySelector('#sb-adv-pill');
   const paretoEl = rootEl.querySelector('#sb-pareto-chart');
   const trajEl = rootEl.querySelector('#sb-trajectory-chart');
   const policiesEl = rootEl.querySelector('#sb-policies');
@@ -135,10 +167,7 @@ export function createSandboxView(rootEl) {
   function renderPresets() {
     presetsEl.innerHTML = SANDBOX_PRESETS.map((p) => {
       const isAct = state.activePresetId === p.id;
-      return `
-      <button type="button" class="pill-btn ${isAct ? 'is-active' : ''}" data-preset="${p.id}" aria-pressed="${isAct}" title="${escapeHtml(p.description)}">
-        ${escapeHtml(p.label)}
-      </button>`;
+      return `<button type="button" class="pill-btn ${isAct ? 'is-active' : ''}" data-preset="${p.id}" aria-pressed="${isAct}" title="${escapeHtml(p.description)}">${escapeHtml(p.label)}</button>`;
     }).join('');
   }
 
@@ -166,6 +195,32 @@ export function createSandboxView(rootEl) {
       if (label) label.textContent = fmtLeverVal(meta, state.levers[meta.key]);
     }
     autoDebiasEl.checked = Boolean(state.levers.autoDebias);
+
+    const tailCut = Math.round(Number(state.levers.tailCutPct ?? 0));
+    const activeSkus = Math.round(1200 * (1 - tailCut / 100));
+    const polId = state.levers.customerPolicy || 'fair_share';
+    const polMeta = SANDBOX_CUSTOMER_POLICY_CATALOG[polId] || SANDBOX_CUSTOMER_POLICY_CATALOG.fair_share;
+    const matCap = Math.round(Number(state.levers.materialCapPct ?? 100));
+
+    const tailInput = rootEl.querySelector('#lever-tailCutPct');
+    const tailVal = rootEl.querySelector('#val-tailCutPct');
+    const polSelect = rootEl.querySelector('#lever-customerPolicy');
+    const polVal = rootEl.querySelector('#val-customerPolicy');
+    const matInput = rootEl.querySelector('#lever-materialCapPct');
+    const matVal = rootEl.querySelector('#val-materialCapPct');
+    if (tailInput) tailInput.value = String(tailCut);
+    if (tailVal) tailVal.textContent = `${tailCut}% (${activeSkus.toLocaleString('en-US')} SKUs)`;
+    if (polSelect) polSelect.value = polId;
+    if (polVal) polVal.textContent = polMeta.shortLabel;
+    if (matInput) matInput.value = String(matCap);
+    if (matVal) matVal.textContent = `${matCap}%`;
+
+    const advTags = [];
+    if (tailCut > 0) advTags.push(`-${tailCut}% SKUs`);
+    if (polId !== 'fair_share') advTags.push(polMeta.shortLabel);
+    if (matCap !== 100) advTags.push(`Mat ${matCap}%`);
+    advPillEl.hidden = advTags.length === 0;
+    advPillEl.textContent = advTags.join(' · ');
   }
 
   function renderPolicyCard(title, pt, highlight = false, subtitle = '') {
@@ -187,41 +242,35 @@ export function createSandboxView(rootEl) {
     const d = res.deltasVsBalanced;
     const effBias = h.effectiveSalesBiasPct ?? state.levers.salesBiasPct;
     const peakHub = h.peakHubUtilPct ?? 0;
+    const tailCut = Math.round(Number(state.levers.tailCutPct ?? 0));
+    const polId = state.levers.customerPolicy || 'fair_share';
+    const polShort = (SANDBOX_CUSTOMER_POLICY_CATALOG[polId] || SANDBOX_CUSTOMER_POLICY_CATALOG.fair_share).shortLabel;
+    const matCap = Math.round(Number(state.levers.materialCapPct ?? 100));
+    const advNote = (tailCut > 0 || polId !== 'fair_share' || matCap !== 100)
+      ? ` · SKUs ${Math.round(1200 * (1 - tailCut / 100)).toLocaleString('en-US')} · ${polShort} · Mat ${matCap}%`
+      : '';
 
     scoreBadge.textContent = `Score ${h.balancedScore.toFixed(1)} / 100`;
     scoreFill.style.width = `${Math.max(4, Math.min(100, h.balancedScore))}%`;
-    solverMeta.textContent = `Swept ${res.evaluatedCount} policies in ${res.elapsedMs.toFixed(1)} ms · Eff. Bias: ${effBias > 0 ? '+' : ''}${effBias.toFixed(1)}% · Peak Hub: ${peakHub.toFixed(0)}%.`;
+    solverMeta.textContent = `Swept ${res.evaluatedCount} policies in ${res.elapsedMs.toFixed(1)} ms · Eff. Bias: ${effBias > 0 ? '+' : ''}${effBias.toFixed(1)}% · Peak Hub: ${peakHub.toFixed(0)}%${advNote}.`;
     carbonValEl.textContent = `€${Math.round(res.human.carbonPriceEur)} / tCO₂e`;
     contextNoteEl.textContent = `Ocean route: ${Math.round(res.human.oceanDistanceKm).toLocaleString('en-US')} km · Air: 9,500 km · Seed ${res.human.seed}`;
     conservationBadge.textContent = `Balance Δ ${res.human.conservation.residual < 1e-4 ? '0.00' : res.human.conservation.residual.toFixed(2)} units`;
 
     kpisEl.innerHTML = `
-      <div class="kpi-card">
-        <div class="kpi-label">Annual EBT <span>${fmtPct(h.ebtMarginPct)} margin</span></div>
-        <div class="kpi-value">${fmtEurM(h.ebtEur, 2)}</div>
-        <div class="kpi-foot">${deltaBadge(`${fmtSignedEurK(d.ebtEur)} vs OR`, d.ebtEur >= -500, Math.abs(d.ebtEur) < 500)}<span>Opt: ${fmtEurM(res.balanced.ebtEur, 2)}</span></div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Peak Working Capital <span class="badge ${peakHub >= 100 ? 'badge-risk' : peakHub >= 90 ? 'badge-warn' : 'badge-good'}">Hub ${peakHub.toFixed(0)}%</span></div>
-        <div class="kpi-value">${fmtEurM(h.peakWorkingCapitalEur, 2)}</div>
-        <div class="kpi-foot">${deltaBadge(`${fmtSignedEurK(d.peakWorkingCapitalEur)} vs OR`, d.peakWorkingCapitalEur <= 500, Math.abs(d.peakWorkingCapitalEur) < 500)}<span>Opt: ${fmtEurM(res.balanced.peakWorkingCapitalEur, 2)}</span></div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Service Level <span>Bias ${effBias > 0 ? '+' : ''}${effBias.toFixed(1)}%</span></div>
-        <div class="kpi-value">${fmtPct(h.serviceLevelPct)}</div>
-        <div class="kpi-foot">${deltaBadge(`${fmtSignedPct(d.serviceLevelPct)} vs OR`, d.serviceLevelPct >= -0.05, Math.abs(d.serviceLevelPct) < 0.05)}<span>Stockouts: ${Math.round(h.totalStockoutUnits / 1000)}k u</span></div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Freight CO₂e <span>${h.co2PerUnitKg.toFixed(2)} kg/u</span></div>
-        <div class="kpi-value">${fmtCo2(h.co2Tonnes)}</div>
-        <div class="kpi-foot">${deltaBadge(`${fmtSignedCo2(d.co2Tonnes)} vs OR`, d.co2Tonnes <= 0.5, Math.abs(d.co2Tonnes) < 0.5)}<span>Tax: ${fmtEurK(h.carbonCostEur)}</span></div>
-      </div>
-    `;
+      <div class="kpi-card"><div class="kpi-label">Annual EBT <span>${fmtPct(h.ebtMarginPct)} margin</span></div><div class="kpi-value">${fmtEurM(h.ebtEur, 2)}</div><div class="kpi-foot">${deltaBadge(`${fmtSignedEurK(d.ebtEur)} vs OR`, d.ebtEur >= -500, Math.abs(d.ebtEur) < 500)}<span>Opt: ${fmtEurM(res.balanced.ebtEur, 2)}</span></div></div>
+      <div class="kpi-card"><div class="kpi-label">Peak Working Capital <span class="badge ${peakHub >= 100 ? 'badge-risk' : peakHub >= 90 ? 'badge-warn' : 'badge-good'}">Hub ${peakHub.toFixed(0)}%</span></div><div class="kpi-value">${fmtEurM(h.peakWorkingCapitalEur, 2)}</div><div class="kpi-foot">${deltaBadge(`${fmtSignedEurK(d.peakWorkingCapitalEur)} vs OR`, d.peakWorkingCapitalEur <= 500, Math.abs(d.peakWorkingCapitalEur) < 500)}<span>Opt: ${fmtEurM(res.balanced.peakWorkingCapitalEur, 2)}</span></div></div>
+      <div class="kpi-card"><div class="kpi-label">Service Level <span>Bias ${effBias > 0 ? '+' : ''}${effBias.toFixed(1)}%</span></div><div class="kpi-value">${fmtPct(h.serviceLevelPct)}</div><div class="kpi-foot">${deltaBadge(`${fmtSignedPct(d.serviceLevelPct)} vs OR`, d.serviceLevelPct >= -0.05, Math.abs(d.serviceLevelPct) < 0.05)}<span>Stockouts: ${Math.round(h.totalStockoutUnits / 1000)}k u</span></div></div>
+      <div class="kpi-card"><div class="kpi-label">Freight CO₂e <span>${h.co2PerUnitKg.toFixed(2)} kg/u</span></div><div class="kpi-value">${fmtCo2(h.co2Tonnes)}</div><div class="kpi-foot">${deltaBadge(`${fmtSignedCo2(d.co2Tonnes)} vs OR`, d.co2Tonnes <= 0.5, Math.abs(d.co2Tonnes) < 0.5)}<span>Tax: ${fmtEurK(h.carbonCostEur)}</span></div></div>`;
 
+    const lcQualified = (res.lowCarbon.serviceLevelPct ?? 0) >= 92;
+    const lcTitle = lcQualified
+      ? 'Low-Carbon (≥92% fill)'
+      : `Min-Carbon Fallback (${fmtPct(res.lowCarbon.serviceLevelPct)} fill)`;
     policiesEl.innerHTML = [
       renderPolicyCard('Balanced Optimal', res.balanced, true, 'Best score'),
       renderPolicyCard('Max-EBT Policy', res.maxEbt, false, 'Profit first'),
-      renderPolicyCard('Low-Carbon (≥92% fill)', res.lowCarbon, false, 'Ocean lean'),
+      renderPolicyCard(lcTitle, res.lowCarbon, false, lcQualified ? 'Ocean lean' : 'Cap-bound fallback'),
     ].join('');
 
     renderParetoChart(paretoEl, res, state.paretoMetric);
@@ -230,6 +279,7 @@ export function createSandboxView(rootEl) {
 
   renderPresets();
   renderLevers();
+  syncLeverValues();
   update();
 
   leversEl.addEventListener('input', (e) => {
@@ -241,6 +291,20 @@ export function createSandboxView(rootEl) {
     renderPresets();
     update();
   });
+
+  const onAdvChange = (e) => {
+    const sliderKey = e.target.getAttribute('data-adv-lever');
+    const selectKey = e.target.getAttribute('data-adv-select');
+    if (sliderKey) state.levers[sliderKey] = Number(e.target.value);
+    else if (selectKey) state.levers[selectKey] = e.target.value;
+    else return;
+    state.activePresetId = null;
+    syncLeverValues();
+    renderPresets();
+    update();
+  };
+  advDetailsEl.addEventListener('input', onAdvChange);
+  advDetailsEl.addEventListener('change', onAdvChange);
 
   autoDebiasEl.addEventListener('change', (e) => {
     state.levers.autoDebias = Boolean(e.target.checked);
@@ -254,8 +318,15 @@ export function createSandboxView(rootEl) {
     if (!btn) return;
     const preset = SANDBOX_PRESETS.find((p) => p.id === btn.dataset.preset);
     if (!preset) return;
+    const { tailCutPct, customerPolicy, materialCapPct } = state.levers;
     state.activePresetId = preset.id;
-    state.levers = { ...DEFAULT_LEVERS, ...preset.levers };
+    state.levers = {
+      ...DEFAULT_LEVERS,
+      tailCutPct,
+      customerPolicy,
+      materialCapPct,
+      ...preset.levers,
+    };
     state.options = {
       carbonPriceEur: preset.options.carbonPriceEur ?? MODEL.carbonPriceEur,
       oceanDistanceKm: preset.options.oceanDistanceKm,

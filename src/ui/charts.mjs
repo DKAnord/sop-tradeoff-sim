@@ -52,8 +52,8 @@ function bindTooltip(container) {
     tip.hidden = false;
     const wRect = wrap.getBoundingClientRect();
     const eRect = el.getBoundingClientRect();
-    const tipW = Math.min(235, tip.offsetWidth || 190);
-    const left = Math.min(Math.max(6, wRect.width - tipW - 6), Math.max(6, eRect.left - wRect.left + eRect.width / 2 - tipW / 2));
+    const tipW = Math.min(235, tip.offsetWidth || 190), sL = wrap.scrollLeft;
+    const left = Math.min(Math.max(6, sL + wRect.width - tipW - 6), Math.max(sL + 6, sL + eRect.left - wRect.left + eRect.width / 2 - tipW / 2));
     const top = Math.max(6, eRect.top - wRect.top - tip.offsetHeight - 10);
     tip.style.left = `${left}px`;
     tip.style.top = `${top}px`;
@@ -126,19 +126,19 @@ export function renderParetoChart(container, result, metric = 'carbon') {
   const maxMarker = overlapsOpt
     ? `<rect x="${(maxX - 11).toFixed(1)}" y="${(maxY - 11).toFixed(1)}" width="22" height="22" rx="4" fill="var(--amber-soft)" fill-opacity="0.55" stroke="var(--amber)" stroke-width="2.2" data-tip="${encodeParetoTip('Max-EBT Policy (matches OR Optimum)', maxEbtPt)}" aria-label="Max-EBT policy ${fmtEurK(maxEbtPt.ebtEur)}" tabindex="0" class="pareto-dot"/>`
     : `<rect x="${(maxX - 6).toFixed(1)}" y="${(maxY - 6).toFixed(1)}" width="12" height="12" rx="2.5" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="2.2" data-tip="${encodeParetoTip('Max-EBT Policy', maxEbtPt)}" aria-label="Max-EBT policy ${fmtEurK(maxEbtPt.ebtEur)}" tabindex="0" class="pareto-dot"/>`;
-  const tagW = 80, tagLeft = hx > pad.left + plotW * 0.68 ? hx - tagW - 12 : hx + 12;
+  const tagW = 86, tagLeft = hx > pad.left + plotW * 0.68 ? hx - tagW - 12 : hx + 12;
   const tagY = Math.max(pad.top + 2, Math.min(pad.top + plotH - 22, hy - 11));
-  const youCallout = `<rect x="${tagLeft.toFixed(1)}" y="${tagY.toFixed(1)}" width="${tagW}" height="21" rx="10.5" fill="var(--primary-soft)" stroke="var(--primary-border)"/>` +
-    `<text x="${(tagLeft + tagW / 2).toFixed(1)}" y="${(tagY + 14.5).toFixed(1)}" text-anchor="middle" fill="var(--primary-ink)" font-size="11.2" font-weight="700">Your Policy</text>`;
+  const youCallout = `<rect x="${tagLeft.toFixed(1)}" y="${tagY.toFixed(1)}" width="${tagW}" height="22" rx="11" fill="var(--primary-soft)" stroke="var(--primary-border)"/>` +
+    `<text x="${(tagLeft + tagW / 2).toFixed(1)}" y="${(tagY + 15).toFixed(1)}" text-anchor="middle" fill="var(--primary-ink)" font-size="12" font-weight="700">Your Policy</text>`;
 
   container.innerHTML = `
-    <div class="chart-wrap">
+    <div class="chart-wrap svg-scroll-x">
       <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Pareto frontier comparing EBT against ${isCarbon ? 'CO2e emissions' : 'working capital'}">
         ${gridSvg}
         <text x="${pad.left + plotW / 2}" y="${H - 8}" text-anchor="middle" fill="var(--ink-secondary)" font-size="12" font-weight="600">${escapeHtml(xLabel)}</text>
         <text x="16" y="${pad.top + plotH / 2}" text-anchor="middle" fill="var(--ink-secondary)" font-size="12" font-weight="600" transform="rotate(-90 16 ${pad.top + plotH / 2})">Annual EBT (€M)</text>
         ${cloudSvg}
-        <polyline fill="none" stroke="var(--cobalt)" stroke-width="2.4" stroke-linejoin="round" points="${linePts}"/>
+        ${frontier.length > 1 ? `<polyline fill="none" stroke="var(--cobalt)" stroke-width="2.4" stroke-linejoin="round" points="${linePts}"/>` : ''}
         ${frontierDots}
         <circle cx="${sx(lowCarbonPt[xKey]).toFixed(1)}" cy="${sy(lowCarbonPt.ebtEur).toFixed(1)}" r="5.5" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="2" data-tip="${encodeParetoTip('Low-Carbon Policy', lowCarbonPt)}" aria-label="Low-Carbon policy ${fmtEurK(lowCarbonPt.ebtEur)}" tabindex="0" class="pareto-dot"/>
         ${maxMarker}
@@ -176,8 +176,8 @@ export function renderTrajectoryChart(container, monthly, titleLabel = 'Your Pla
     const valC = cashMin + ((cashMax - cashMin) * i) / 4;
     const y = syUnits(valU);
     gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>`;
-    gridSvg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="11.5" class="tabular">${Math.round(valU / 1000)}k</text>`;
-    gridSvg += `<text x="${W - pad.right + 8}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="var(--cobalt-ink)" font-size="11.5" class="tabular">${fmtEurM(valC, 1)}</text>`;
+    gridSvg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="12" class="tabular">${Math.round(valU / 1000)}k</text>`;
+    gridSvg += `<text x="${W - pad.right + 8}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="var(--cobalt-ink)" font-size="12" class="tabular">${fmtEurM(valC, 1)}</text>`;
   }
 
   let barsSvg = '';
@@ -192,14 +192,14 @@ export function renderTrajectoryChart(container, monthly, titleLabel = 'Your Pla
       `On-Hand: ${fmtUnits(m.endOnHand)} · Pipe: ${fmtUnits(m.endPipeline)}<br/>Cash: ${fmtEurM(m.cashEur, 2)} · CO₂: ${m.co2Tonnes} t`
     );
     barsSvg += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${stockout ? 'var(--crimson-soft)' : 'var(--bg-muted)'}" stroke="${stockout ? 'var(--crimson)' : 'var(--border-strong)'}" stroke-width="1" data-tip="${tip}" aria-label="${m.month}: Demand ${fmtUnits(m.demand)}" tabindex="0" class="pareto-dot"/>`;
-    barsSvg += `<text x="${cx.toFixed(1)}" y="${pad.top + plotH + 18}" text-anchor="middle" fill="var(--ink-muted)" font-size="11.5">${m.month}</text>`;
+    barsSvg += `<text x="${cx.toFixed(1)}" y="${pad.top + plotH + 18}" text-anchor="middle" fill="var(--ink-muted)" font-size="12">${m.month}</text>`;
     invPts.push(`${cx.toFixed(1)},${syUnits(m.endOnHand).toFixed(1)}`);
     pipePts.push(`${cx.toFixed(1)},${syUnits(m.endPipeline).toFixed(1)}`);
     cashPts.push(`${cx.toFixed(1)},${syCash(m.cashEur).toFixed(1)}`);
   });
 
   container.innerHTML = `
-    <div class="chart-wrap">
+    <div class="chart-wrap svg-scroll-x">
       <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="12-month trajectory for ${escapeHtml(titleLabel)}">
         ${gridSvg}${barsSvg}
         <polyline fill="none" stroke="var(--amber)" stroke-width="2" stroke-dasharray="4 3" points="${pipePts.join(' ')}"/>
@@ -251,7 +251,7 @@ export function renderForecastFanChart(container, { bandByMonth = [], selectedMo
   const yMin = Math.max(0, yMinRaw), yMax = Math.max(yMin + 5000, yMaxRaw);
 
   const W = 560, H = 264;
-  const pad = { top: 24, right: 16, bottom: 34, left: 50 };
+  const pad = { top: 30, right: 18, bottom: 36, left: 54 };
   const plotW = W - pad.left - pad.right, plotH = H - pad.top - pad.bottom;
   const sx = (i) => pad.left + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
   const sy = linearScale(yMin, yMax, pad.top + plotH, pad.top);
@@ -260,7 +260,7 @@ export function renderForecastFanChart(container, { bandByMonth = [], selectedMo
   for (let i = 0; i <= 4; i += 1) {
     const val = yMin + ((yMax - yMin) * i) / 4, y = sy(val);
     gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>` +
-      `<text x="${pad.left - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="11.5" class="tabular">${formatCompactUnits(val)}</text>`;
+      `<text x="${pad.left - 8}" y="${(i === 0 ? y - 2 : y + 4.5).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="13.3" class="tabular">${formatCompactUnits(val)}</text>`;
   }
 
   const p90Pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy(b.p90).toFixed(1)}`);
@@ -274,20 +274,19 @@ export function renderForecastFanChart(container, { bandByMonth = [], selectedMo
 
   let salesSvg = '';
   if (salesMode === 'monthly') {
-    const px = sx(0), py = sy(salesNum);
-    const pillX = px + 14, pillY = Math.max(4, Math.min(pad.top + plotH - 26, py < pad.top + 30 ? py + 12 : py - 30));
+    const px = sx(0), py = sy(salesNum), pillX = px + 6, pillY = 3;
     const diam = `${px.toFixed(1)},${(py - 7).toFixed(1)} ${(px + 7).toFixed(1)},${py.toFixed(1)} ${px.toFixed(1)},${(py + 7).toFixed(1)} ${(px - 7).toFixed(1)},${py.toFixed(1)}`;
-    salesSvg = `<line x1="${px.toFixed(1)}" y1="${pad.top}" x2="${px.toFixed(1)}" y2="${pad.top + plotH}" stroke="var(--amber)" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.7"/>` +
+    salesSvg = `<line x1="${px.toFixed(1)}" y1="25" x2="${px.toFixed(1)}" y2="${pad.top + plotH}" stroke="var(--amber)" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.7"/>` +
       `<polygon points="${diam}" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.6" data-tip="${escapeHtml(`<strong>Current-Month Sales Input</strong><br/>Raw: ${fmtUnits(salesNum)} u`)}" aria-label="Sales input ${fmtUnits(salesNum)} units" tabindex="0" class="pareto-dot"/>` +
-      `<rect x="${pillX.toFixed(1)}" y="${pillY.toFixed(1)}" width="114" height="21" rx="10.5" fill="var(--amber-soft)" stroke="var(--amber-border)"/>` +
-      `<text x="${(pillX + 57).toFixed(1)}" y="${(pillY + 14.5).toFixed(1)}" text-anchor="middle" fill="var(--amber-ink)" font-size="11.2" font-weight="700" class="tabular">Sales: ${formatCompactUnits(salesNum)}</text>`;
+      `<rect x="${pillX.toFixed(1)}" y="${pillY}" width="124" height="22" rx="11" fill="var(--amber-soft)" stroke="var(--amber-border)"/>` +
+      `<text x="${(pillX + 62).toFixed(1)}" y="${pillY + 15.5}" text-anchor="middle" fill="var(--amber-ink)" font-size="13.3" font-weight="700" class="tabular">Sales: ${formatCompactUnits(salesNum)}</text>`;
   } else if (salesMode === 'horizon') {
     const pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy(b.p50 * salesRatio).toFixed(1)}`).join(' ');
     salesSvg = `<polyline fill="none" stroke="var(--amber)" stroke-width="2" stroke-dasharray="6 4" points="${pts}"/>` +
       `<circle cx="${sx(n - 1).toFixed(1)}" cy="${sy(bandByMonth[n - 1].p50 * salesRatio).toFixed(1)}" r="4.5" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.5"/>`;
   }
 
-  const xLabels = bandByMonth.map((b, i) => `<text x="${sx(i).toFixed(1)}" y="${pad.top + plotH + 19}" text-anchor="middle" fill="var(--ink-muted)" font-size="11.2">${escapeHtml(b.label || `M${i + 1}`)}</text>`).join('');
+  const xLabels = bandByMonth.map((b, i) => `<text x="${sx(i).toFixed(1)}" y="${pad.top + plotH + 21}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}" fill="var(--ink-muted)" font-size="13.3">${escapeHtml(b.label || `M${i + 1}`)}</text>`).join('');
   const hoverDots = bandByMonth.map((b, i) => {
     const tip = escapeHtml(
       `<strong>${b.label || `M${i + 1}`} · ${selectedModelName}</strong><br/>` +
@@ -299,7 +298,7 @@ export function renderForecastFanChart(container, { bandByMonth = [], selectedMo
   }).join('');
 
   container.innerHTML = `
-    <div class="chart-wrap">
+    <div class="chart-wrap svg-scroll-x">
       <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Forecast confidence fan chart for ${escapeHtml(selectedModelName)}">
         ${gridSvg}
         <polygon points="${p90Pts.concat(p10Rev).join(' ')}" fill="var(--cobalt)" opacity="0.11"/>
@@ -336,7 +335,7 @@ export function renderVintageFvaChart(container, vintageSummary) {
   const net = Number(vs.netFvaEur ?? gross + tax) || 0;
   const extVals = [0, gross, gross + tax, net];
   const [minV, maxV] = paddedExtent(extVals, 0.22);
-  const W = 340, H = 190, pL = 56, pR = 14, pT = 22, pB = 34;
+  const W = 340, H = 196, pL = 58, pR = 14, pT = 26, pB = 42;
   const sy = linearScale(Math.min(0, minV), Math.max(1000, maxV), H - pB, pT);
   const zeroY = sy(0);
 
@@ -348,10 +347,11 @@ export function renderVintageFvaChart(container, vintageSummary) {
   const slot = (W - pL - pR) / 3, bw = 54;
   const bridgeSvg = items.map((it, i) => {
     const cx = pL + slot * (i + 0.5), yT = sy(it.high), h = Math.max(3, sy(it.low) - yT);
-    const valY = it.val >= 0 ? Math.max(13, yT - 6) : Math.min(H - pB - 4, yT + h + 12);
+    const valY = (it.val < 0 && yT + h + 16 <= H - 22) ? yT + h + 15 : Math.max(15, yT - 6);
+    const valInk = it.val < 0 ? 'var(--crimson-ink)' : it.fill === 'var(--primary)' ? 'var(--primary-ink)' : 'var(--ink)';
     return `<rect x="${(cx - bw / 2).toFixed(1)}" y="${yT.toFixed(1)}" width="${bw}" height="${h.toFixed(1)}" rx="4" fill="${it.fill}" opacity="0.92"/>` +
-      `<text x="${cx.toFixed(1)}" y="${valY.toFixed(1)}" text-anchor="middle" fill="var(--ink)" font-size="10" font-weight="700" class="tabular">${formatSignedEur(it.val)}</text>` +
-      `<text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="var(--ink-muted)" font-size="10.2">${it.label}</text>`;
+      `<text x="${cx.toFixed(1)}" y="${valY.toFixed(1)}" text-anchor="middle" fill="${valInk}" font-size="12" font-weight="700" class="tabular">${formatSignedEur(it.val)}</text>` +
+      `<text x="${cx.toFixed(1)}" y="${H - 9}" text-anchor="middle" fill="var(--ink-muted)" font-size="12">${it.label}</text>`;
   }).join('');
 
   const wapeRows = [
@@ -361,11 +361,11 @@ export function renderVintageFvaChart(container, vintageSummary) {
   ];
   const maxWape = Math.max(20, ...wapeRows.map((r) => r.val)) * 1.18;
   const wapeSvg = wapeRows.map((r, i) => {
-    const y = 30 + i * 48, barMax = 186, w = Math.max(4, (r.val / maxWape) * barMax);
-    return `<text x="6" y="${y + 13}" fill="var(--ink-secondary)" font-size="11" font-weight="600">${r.label}</text>` +
-      `<rect x="102" y="${y}" width="${barMax}" height="18" rx="6" fill="var(--bg-muted)"/>` +
-      `<rect x="102" y="${y}" width="${w.toFixed(1)}" height="18" rx="6" fill="${r.fill}"/>` +
-      `<text x="${(102 + barMax + 8).toFixed(1)}" y="${y + 13}" fill="var(--ink)" font-size="11" font-weight="700" class="tabular">${fmtPct(r.val, 1)}</text>`;
+    const y = 28 + i * 47, barMax = 172, w = Math.max(4, (r.val / maxWape) * barMax);
+    return `<text x="6" y="${y + 13.5}" fill="var(--ink-secondary)" font-size="12" font-weight="600">${r.label}</text>` +
+      `<rect x="108" y="${y}" width="${barMax}" height="18" rx="6" fill="var(--ring-track)"/>` +
+      `<rect x="108" y="${y}" width="${w.toFixed(1)}" height="18" rx="6" fill="${r.fill}"/>` +
+      `<text x="${(108 + barMax + 8).toFixed(1)}" y="${y + 13.5}" fill="var(--ink)" font-size="12" font-weight="700" class="tabular">${fmtPct(r.val, 1)}</text>`;
   }).join('');
 
   container.innerHTML = `
@@ -374,7 +374,7 @@ export function renderVintageFvaChart(container, vintageSummary) {
         <div class="fva-panel-title">Net FVA vs. Late-Churn Tax (€)</div>
         <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gross FVA minus Late-Churn Tax equals Net FVA">
           <line x1="${pL}" y1="${zeroY.toFixed(1)}" x2="${W - pR}" y2="${zeroY.toFixed(1)}" stroke="var(--chart-axis)" stroke-width="1.2"/>
-          <text x="${pL - 6}" y="${(zeroY + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="10" class="tabular">€0</text>
+          <text x="${pL - 6}" y="${(zeroY + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="12" class="tabular">€0</text>
           ${bridgeSvg}
         </svg>
       </div>
@@ -382,7 +382,7 @@ export function renderVintageFvaChart(container, vintageSummary) {
         <div class="fva-panel-title">WAPE Error Comparison (lower is better)</div>
         <svg class="chart-svg" viewBox="0 0 340 176" role="img" aria-label="WAPE error comparison across Stat, Sales and Consensus forecasts">
           ${wapeSvg}
-          <text x="6" y="166" fill="var(--ink-muted)" font-size="10" class="tabular">Consensus FVA vs Stat: ${formatSignedPp(vs.consensusFvaPp)} · Sales FVA: ${formatSignedPp(vs.salesFvaPp)}</text>
+          <text x="6" y="166" fill="var(--ink-muted)" font-size="12" class="tabular">FVA vs Stat: ${formatSignedPp(vs.consensusFvaPp)} · Sales: ${formatSignedPp(vs.salesFvaPp)}</text>
         </svg>
       </div>
     </div>`;

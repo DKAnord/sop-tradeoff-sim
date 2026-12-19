@@ -11,7 +11,7 @@
 .topbar-inner {
   max-width: var(--container-max);
   margin: 0 auto;
-  padding: 10px 20px;
+  padding: 8px 20px;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -87,16 +87,17 @@
 .app-main {
   max-width: var(--container-max);
   margin: 0 auto;
-  padding: 10px 20px 36px;
+  padding: 8px 20px 32px;
   width: 100%;
 }
 
 .mode-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
+#exec-shock-wrap:empty { display: none; }
 
 .section-header {
   display: flex;
@@ -148,6 +149,9 @@
   gap: 18px;
   min-width: 0;
 }
+@media (min-width: 1080px) {
+  .sandbox-grid > .charts-column { position: sticky; top: 76px; align-self: start; }
+}
 
 .policy-row {
   display: grid;
@@ -175,25 +179,27 @@
 .exec-cockpit-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.32fr) minmax(300px, 0.88fr);
-  gap: 14px;
+  gap: 12px;
   align-items: start;
 }
 
 .exec-controls-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
+.exec-controls-grid > .card { padding: 11px 14px; }
 
 .exec-rail {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
-.exec-rail .card { padding: 11px 14px; }
-.exec-rail .card-head { margin-bottom: 6px; }
+.exec-rail .card { padding: 9px 13px; }
+.exec-rail .card-head { margin-bottom: 5px; }
 .exec-rail .control-actions { margin-top: 8px; padding-top: 8px; }
+.exec-rail #exec-commit { margin-top: 8px !important; min-height: 44px; }
 
 .game-setup-grid {
   display: grid;
@@ -211,7 +217,7 @@
 .game-stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -257,7 +263,7 @@
 /* Boardroom Review */
 .review-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 460px);
+  grid-template-columns: minmax(0, 1.08fr) minmax(380px, 560px);
   gap: 18px;
   align-items: start;
 }
@@ -331,7 +337,7 @@
   .proposal-grid, .package-grid { grid-template-columns: 1fr; }
 }
 
-@media (max-width: 780px) {
+@media (max-width: 740px) {
   .topbar { position: static; }
   .app-main { padding: 12px 12px 30px; }
   .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -340,10 +346,10 @@
 
 @media (max-width: 639px) {
   .topbar-inner { padding: 6px 10px; gap: 5px; }
-  .topbar .icon-btn { min-height: 36px; padding: 0 10px; }
+  .topbar .icon-btn { min-height: 44px; min-width: 44px; padding: 0 10px; }
   .topbar-nav-group { flex-wrap: wrap; gap: 4px; }
   .mode-switch, .depth-switch { flex: 1 1 100%; width: 100%; padding: 2px; }
-  .mode-switch .mode-btn, .depth-switch .depth-btn { min-height: 34px; padding: 3px 8px; font-size: 0.8rem; }
+  .mode-switch .mode-btn, .depth-switch .depth-btn { min-height: 44px; min-width: 44px; padding: 6px 8px; font-size: 0.8rem; }
 }
 
 @media (max-width: 440px) {

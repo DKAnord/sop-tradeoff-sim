@@ -44,6 +44,8 @@ function boot() {
   let currentMode = 'game';
   let currentDepth = 'simple';
   let isGameFinished = false;
+  let sandbox = null;
+  let cockpit = null;
 
   function syncDepthVisibility() {
     depthSwitch.hidden = currentMode !== 'game' || isGameFinished;
@@ -58,15 +60,6 @@ function boot() {
     depthDeep.setAttribute('aria-pressed', String(isDeep));
   }
 
-  const sandbox = createSandboxView(sandboxPanel);
-  const cockpit = createIbpCockpit(gamePanel, {
-    onDepthChange: syncDepthButtons,
-    onFinishedChange: (finished) => {
-      isGameFinished = Boolean(finished);
-      syncDepthVisibility();
-    },
-  });
-
   function applyTheme(next) {
     const mode = next === 'dark' ? 'dark' : 'light';
     html.setAttribute('data-theme', mode);
@@ -74,7 +67,7 @@ function boot() {
     themeLabel.textContent = mode === 'dark' ? 'Light' : 'Dark';
     themeBtn.setAttribute('aria-pressed', String(mode === 'dark'));
     saveTheme(mode);
-    cockpit.syncTheme(mode);
+    cockpit?.syncTheme(mode);
   }
 
   function setMode(mode, { scroll = true } = {}) {
@@ -87,7 +80,10 @@ function boot() {
     tabGame.setAttribute('aria-selected', String(isGame));
     tabSandbox.setAttribute('aria-selected', String(!isGame));
     syncDepthVisibility();
-    if (!isGame) sandbox.refresh();
+    if (!isGame) {
+      if (!sandbox) sandbox = createSandboxView(sandboxPanel);
+      else sandbox.refresh();
+    }
     if (scroll) window.scrollTo(0, 0);
   }
 
@@ -95,13 +91,11 @@ function boot() {
     if (isGameFinished) return;
     const next = depth === 'deep' ? 'deep' : 'simple';
     syncDepthButtons(next);
-    cockpit.setDepth(next);
+    cockpit?.setDepth(next);
     window.scrollTo(0, 0);
   }
 
   applyTheme(loadTheme());
-  syncDepthButtons('simple');
-  setMode('game', { scroll: false });
 
   themeBtn.addEventListener('click', () => {
     const cur = html.getAttribute('data-theme');
@@ -125,6 +119,16 @@ function boot() {
       applyTheme(cur === 'dark' ? 'light' : 'dark');
     }
   });
+
+  cockpit = createIbpCockpit(gamePanel, {
+    onDepthChange: syncDepthButtons,
+    onFinishedChange: (finished) => {
+      isGameFinished = Boolean(finished);
+      syncDepthVisibility();
+    },
+  });
+  syncDepthButtons(cockpit.getDepth());
+  setMode('game', { scroll: false });
 }
 
 if (document.readyState === 'loading') {

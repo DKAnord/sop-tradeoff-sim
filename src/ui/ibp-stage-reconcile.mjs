@@ -1,10 +1,11 @@
 /**
- * ChainCraft — Deep IBP Workbench Stages 4 & 5 (Reconciliation & MBR Sign-Off)
- * Stage 4: Zero-Plug PVM Financial Bridge, 4 C-Suite Debate Personas & 3 Pre-S&OP Packages
- * Stage 5: MBR Sign-Off, Vintage Sailing FVA, DEC-XX Closed-Loop Log & Advance Month
+ * ChainCraft — Deep IBP Workbench Stage 6 (Zero-Plug PVM Bridge, C-Suite Debate & MBR Sign-Off)
+ * Unified Executive Reconciliation: Zero-Plug PVM Waterfall, 4-Persona C-Suite Debate,
+ * 3 Pareto-Ranked Pre-S&OP Packages, 2×2 MBR Sign-Off KPIs, Vintage FVA & Closed-Loop DEC Log.
  */
 
 import { MONTH_NAMES } from '../engine/catalog.mjs';
+import { MODEL_CATALOG } from '../engine/forecast-models.mjs';
 import { summarizeVintageMetrics } from '../engine/vintage-fva.mjs';
 import { iconSvg } from './icons.mjs';
 import {
@@ -33,31 +34,89 @@ const STATUS_BADGE = {
   COST_DRIFT: 'badge-cobalt',
 };
 
-function renderStage4Reconcile(container, ctx) {
-  const { preview, adoptedPackageId, onAdoptPackage, onPrevStage, onNextStage } = ctx;
-  const { debate, bridge } = preview;
+function humanizeModelId(modelId) {
+  return MODEL_CATALOG?.[modelId]?.shortName || MODEL_CATALOG?.[modelId]?.name || 'Ensemble';
+}
 
-  container.innerHTML = `
+function resolveTopBottleneckInfo(mc) {
+  const rows = mc?.constraints || [];
+  const topObj = (typeof mc?.topBottleneck === 'object' && mc.topBottleneck)
+    ? mc.topBottleneck
+    : rows.find((r) => r.id === mc?.topBottleneck || r.shortLabel === mc?.topBottleneck)
+      || [...rows].sort((a, b) => (b.utilPct || 0) - (a.utilPct || 0))[0]
+      || null;
+  if (!topObj) return { cls: 'badge-good', text: 'All 5 Slack' };
+  if (topObj.status === 'red' || topObj.isBinding || topObj.utilPct >= 100) {
+    return { cls: 'badge-risk', text: `${topObj.shortLabel || topObj.label} (${formatPct(topObj.utilPct, 0)})` };
+  }
+  if (topObj.status === 'amber' || topObj.utilPct >= 90) {
+    return { cls: 'badge-warn', text: `${topObj.shortLabel || topObj.label} (${formatPct(topObj.utilPct, 0)})` };
+  }
+  return { cls: 'badge-good', text: 'All 5 Slack' };
+}
+
+/**
+ * Render Stage 6: Zero-Plug PVM Bridge, C-Suite Debate & MBR Sign-Off.
+ */
+export function renderReconcileStage(host, ctx) {
+  const {
+    game, preview, adoptedPackageId,
+    onAdoptPackage, onPrevStage, onCommitMonth,
+  } = ctx;
+  const { debate, bridge, projectedMetrics: pm, constraints: c } = preview;
+  const pf = preview.portfolio || {};
+  const mc = preview.multiConstraints || {};
+  const ca = preview.customerAllocation || {};
+  const caTotals = ca.totals || {};
+  const mName = MONTH_NAMES[game.monthIndex] || preview.monthLabel || 'Month';
+  const decCode = `DEC-${String(game.monthIndex + 1).padStart(2, '0')}`;
+
+  const activeSkus = pf.activeSkuCount ?? 1200;
+  const tailCut = Math.round(pf.tailCutPct ?? ctx.decision?.tailCutPct ?? 0);
+  const topBtl = resolveTopBottleneckInfo(mc);
+  const slaPenEur = Math.round(
+    caTotals.slaChargebackEur ?? caTotals.slaPenaltyEur ?? caTotals.totalSlaPenaltyEur
+      ?? (ca.tiers || []).reduce((sum, t) => sum + (t.slaPenaltyEur || 0), 0),
+  );
+  const policyAdvEur = caTotals.policyAdvantageEur ?? ca.policyAdvantageEur ?? 0;
+  const netPocketPerUnit = (pm.unitsSold || c.constrainedSupplyUnits) > 0 && Number.isFinite(caTotals.netPocketContributionEur)
+    ? caTotals.netPocketContributionEur / Math.max(1, caTotals.allocatedUnits || c.constrainedSupplyUnits || 1)
+    : null;
+  const lateChurnEur = c.lateChurnTaxEur ?? c.frozenChurnTaxEur ?? 0;
+  const projTrust = preview.consensus.projectedTrust ?? preview.consensus.nextTrust ?? 72;
+  const projTrustDelta = Number(preview.consensus.projectedTrustDelta ?? preview.consensus.trustDelta ?? 0);
+  const projTrustDeltaTxt = `${projTrustDelta >= 0 ? '+' : ''}${Math.abs(projTrustDelta - Math.round(projTrustDelta)) < 0.05 ? Math.round(projTrustDelta) : projTrustDelta.toFixed(1)}`;
+
+  const vintageSummary = summarizeVintageMetrics(game.human.vintage);
+  const decLog = game.human.decisionLog || [];
+  const hasPriorMonths = game.monthIndex >= 1 || decLog.length > 0;
+  const commitLabel = `Sign Off & Commit ${mName}`;
+
+  host.innerHTML = `
     <div class="game-stack">
       <div class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">${iconSvg('scale', 17)} Stage 4 · Zero-Plug PVM Financial Bridge</h2>
-            <p class="card-subtitle">Gap-to-budget EBT reconciliation across price, volume, mix, freight, holding, carbon, and late-churn fees.</p>
+            <h2 class="card-title">${iconSvg('scale', 17)} Stage 6 · Zero-Plug PVM Bridge, C-Suite Debate &amp; MBR Sign-Off</h2>
+            <p class="card-subtitle">Exact EBT waterfall reconciliation against <strong>${escapeHtml(mName)}</strong> budget across price, volume, mix, portfolio &amp; CTS/SLA, freight, holding, carbon, and late-churn fees.</p>
           </div>
-          <span class="badge badge-neutral">Plan EBT: ${formatCompactEur(bridge.planEbtEur, 2)} · Budget: ${formatCompactEur(bridge.budgetEbtEur, 2)}</span>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            <span class="badge badge-neutral">Plan: ${formatCompactEur(bridge.planEbtEur, 2)} · Budget: ${formatCompactEur(bridge.budgetEbtEur, 2)}</span>
+            <span class="badge ${Math.abs(bridge.residualEur) < 0.005 ? 'badge-good' : 'badge-risk'}">Residual: ${formatResidualEur(bridge.residualEur)}</span>
+          </div>
         </div>
-        <div id="s4-pvm-bridge"></div>
+        <div id="s6-pvm-bridge"></div>
       </div>
 
       <div class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">${iconSvg('users', 17)} Executive C-Suite Debate</h2>
-            <p class="card-subtitle">Live cross-functional stance scoring against your active monthly plan.</p>
+            <h2 class="card-title">${iconSvg('users', 17)} Executive C-Suite Debate &amp; Pre-S&amp;OP Decision Packages</h2>
+            <p class="card-subtitle">Cross-functional alignment across CFO, CSCO, CCO, and CSO — or adopt a Pareto-ranked policy bundle in one click.</p>
           </div>
         </div>
-        <div class="persona-grid">
+
+        <div class="persona-grid" style="margin-bottom:14px">
           ${debate.personas.map((p) => {
             const st = STANCE_BADGE[p.stance] || STANCE_BADGE.caution;
             return `
@@ -72,15 +131,7 @@ function renderStage4Reconcile(container, ctx) {
               </div>`;
           }).join('')}
         </div>
-      </div>
 
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">${iconSvg('layers', 17)} Pareto-Ranked Pre-S&amp;OP Decision Packages</h2>
-            <p class="card-subtitle">Adopt a coordinated policy bundle in one click to rebalance consensus, supply, and financials.</p>
-          </div>
-        </div>
         <div class="package-grid">
           ${debate.packages.map((pkg) => {
             const isRec = pkg.id === debate.recommendedPackageId;
@@ -112,81 +163,54 @@ function renderStage4Reconcile(container, ctx) {
         </div>
       </div>
 
-      <div class="card-subtle" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
-        <button type="button" class="btn" id="s4-prev">← Stage 3: Supply &amp; Ops</button>
-        <button type="button" class="btn btn-primary" id="s4-next">Stage 5: MBR Sign-Off ${iconSvg('chevronRight', 16)}</button>
-      </div>
-    </div>
-  `;
-
-  renderPvmBridgeChart(container.querySelector('#s4-pvm-bridge'), bridge);
-
-  container.querySelectorAll('[data-adopt-pkg]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const pkg = debate.packages.find((p) => p.id === btn.dataset.adoptPkg);
-      if (pkg) onAdoptPackage(pkg);
-    });
-  });
-  container.querySelector('#s4-prev').addEventListener('click', onPrevStage);
-  container.querySelector('#s4-next').addEventListener('click', onNextStage);
-}
-
-function renderStage5Signoff(container, ctx) {
-  const { game, preview, onPrevStage, onCommitMonth } = ctx;
-  const pm = preview.projectedMetrics;
-  const c = preview.constraints;
-  const cons = preview.consensus;
-  const vintageSummary = summarizeVintageMetrics(game.human.vintage);
-  const decLog = game.human.decisionLog || [];
-  const nextLabel = game.monthIndex === 11
-    ? 'Sign Off & Open Boardroom Review'
-    : `Sign Off & Advance to ${MONTH_NAMES[game.monthIndex + 1]}`;
-
-  container.innerHTML = `
-    <div class="game-stack">
       <div class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">${iconSvg('check', 17)} Stage 5 · Management Business Review (MBR) Sign-Off</h2>
-            <p class="card-subtitle">Final executive plan snapshot for <strong>${escapeHtml(preview.monthLabel)}</strong> before locking frozen commitments against actual demand.</p>
+            <h2 class="card-title">${iconSvg('check', 17)} Management Business Review (MBR) Sign-Off Snapshot</h2>
+            <p class="card-subtitle">Final executive commitment check for <strong>${escapeHtml(mName)}</strong> before locking frozen supply orders against market demand.</p>
           </div>
-          <span class="badge badge-cobalt">DEC-${String(game.monthIndex + 1).padStart(2, '0')} Pending</span>
+          <span class="badge badge-cobalt">${escapeHtml(decCode)} Pending</span>
         </div>
 
         <div class="review-kpis">
           <div class="kpi-card">
-            <div class="kpi-label">Projected EBT <span>vs budget</span></div>
+            <div class="kpi-label">Plan EBT <span>vs budget</span></div>
             <div class="kpi-value">${formatCompactEur(pm.ebtEur, 2)}</div>
-            <div class="kpi-foot"><span class="badge ${preview.bridge.gapToBudgetEur >= 0 ? 'badge-good' : 'badge-warn'}">${formatSignedEur(preview.bridge.gapToBudgetEur)}</span><span>Residual ${formatResidualEur(preview.bridge.residualEur)}</span></div>
+            <div class="kpi-foot"><span class="badge ${bridge.gapToBudgetEur >= 0 ? 'badge-good' : 'badge-warn'}">${formatSignedEur(bridge.gapToBudgetEur)}</span><span>Score ${pm.balancedScore.toFixed(1)}</span></div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Consensus Volume <span>${escapeHtml(preview.selectedModel.shortName)}</span></div>
-            <div class="kpi-value">${formatUnits(cons.totalConsensusUnits)}</div>
-            <div class="kpi-foot"><span>Trust ${Math.round(cons.nextTrust)}/100</span><span>Auto-debias ${preview.decisionSummary.autoDebias ? 'ON' : 'OFF'}</span></div>
+            <div class="kpi-label">Active SKUs &amp; Top Bottleneck <span>${tailCut}% cut</span></div>
+            <div class="kpi-value">${formatUnits(activeSkus)} SKUs</div>
+            <div class="kpi-foot"><span class="badge ${topBtl.cls}">${escapeHtml(topBtl.text)}</span><span>Hub ${formatPct(c.peakHubUtilPct, 0)}</span></div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Fill Rate &amp; Hub Peak <span>Ops check</span></div>
-            <div class="kpi-value">${formatPct(pm.serviceLevelPct, 1)}</div>
-            <div class="kpi-foot"><span class="badge ${c.peakHubUtilPct >= 100 ? 'badge-risk' : c.peakHubUtilPct >= 90 ? 'badge-warn' : 'badge-good'}">Hub ${formatPct(c.peakHubUtilPct, 0)}</span><span>Churn ${formatEur(c.lateChurnTaxEur ?? c.frozenChurnTaxEur)}</span></div>
+            <div class="kpi-label">Customer SLA &amp; Pocket Margin <span>OTIF</span></div>
+            <div class="kpi-value">${formatPct(pm.serviceLevelPct, 1)} Fill</div>
+            <div class="kpi-foot">
+              <span class="badge ${slaPenEur > 0 ? 'badge-risk' : 'badge-good'}">SLA <span style="white-space:nowrap">${slaPenEur > 0 ? `-€${formatUnits(slaPenEur)}` : '€0'}</span></span>
+              <span>${netPocketPerUnit !== null ? `Pocket €${netPocketPerUnit.toFixed(2)}/u` : `CTS Adv ${formatSignedEur(policyAdvEur)}`}</span>
+            </div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Freight Emissions <span>GLEC</span></div>
-            <div class="kpi-value">${formatTons(pm.co2Tonnes, 1)}</div>
-            <div class="kpi-foot"><span>Air ${preview.decisionSummary.airChasePct}%</span><span>Score ${pm.balancedScore.toFixed(1)}</span></div>
+            <div class="kpi-label">Canonical Late-Churn Tax <span>GLEC ${formatTons(pm.co2Tonnes, 1)}</span></div>
+            <div class="kpi-value">${formatEur(lateChurnEur)}</div>
+            <div class="kpi-foot"><span>${formatUnits(c.frozenChurnUnits)} u frozen revision</span><span>Trust ${Math.round(projTrust)}/100 (${projTrustDeltaTxt})</span></div>
           </div>
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">${iconSvg('trending', 17)} Vintage Sailing FVA vs. Late-Churn</h2>
-            <p class="card-subtitle">Tracks realized consensus value-add net of Lag-1/Lag-2 frozen-window revision penalties.</p>
-          </div>
-          <span class="badge badge-neutral">Gross ${formatSignedEur(vintageSummary.grossFvaEur)} · Net ${formatSignedEur(vintageSummary.netFvaEur)}</span>
-        </div>
-        <div id="s5-vintage-chart"></div>
-      </div>
+      ${hasPriorMonths
+        ? `<div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">${iconSvg('trending', 17)} Vintage Sailing FVA vs. Late-Churn</h2>
+                <p class="card-subtitle">Realized consensus value-add net of Lag-1/Lag-2 frozen-window revision penalties across committed cycles.</p>
+              </div>
+              <span class="badge badge-neutral">Gross ${formatSignedEur(vintageSummary.grossFvaEur)} · Net ${formatSignedEur(vintageSummary.netFvaEur)}</span>
+            </div>
+            <div id="s6-vintage-chart"></div>
+          </div>`
+        : ''}
 
       <div class="card">
         <div class="card-head">
@@ -194,18 +218,18 @@ function renderStage5Signoff(container, ctx) {
           <span class="card-subtitle">${decLog.length} committed</span>
         </div>
         ${decLog.length === 0
-          ? '<p class="card-subtitle">No prior decisions committed yet. Sign off January to begin closed-loop post-mortem tracking.</p>'
+          ? `<p class="card-subtitle">No prior months committed yet. Sign off ${escapeHtml(mName)} (${escapeHtml(decCode)}) to start closed-loop post-mortem &amp; Vintage FVA tracking.</p>`
           : `<div class="table-scroll">
               <table class="data-table">
                 <thead>
-                  <tr><th>ID</th><th>Month</th><th>Model</th><th>Plan EBT</th><th>Realized EBT</th><th>Delta</th><th>Status</th><th style="text-align:left">Note</th></tr>
+                  <tr><th>ID</th><th>Month</th><th>Model</th><th>Plan EBT</th><th>Realized</th><th>Delta</th><th>Status</th><th style="text-align:left">Note</th></tr>
                 </thead>
                 <tbody>
                   ${[...decLog].reverse().map((d) => `
                     <tr>
                       <td><strong>${escapeHtml(d.id)}</strong></td>
                       <td>${escapeHtml(d.month)}</td>
-                      <td>${escapeHtml(d.modelId)}</td>
+                      <td>${escapeHtml(humanizeModelId(d.modelId))}</td>
                       <td>${formatCompactEur(d.projectedEbtEur, 2)}</td>
                       <td>${formatCompactEur(d.realizedEbtEur, 2)}</td>
                       <td>${formatSignedEur(d.deltaEbtEur)}</td>
@@ -218,21 +242,23 @@ function renderStage5Signoff(container, ctx) {
       </div>
 
       <div class="card-subtle" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
-        <button type="button" class="btn" id="s5-prev">← Stage 4: PVM &amp; Debate</button>
-        <button type="button" class="btn btn-primary btn-lg" id="s5-commit">${escapeHtml(nextLabel)} ${iconSvg('arrowRight', 17)}</button>
+        <button type="button" class="btn" id="s6-prev">← Stage 5: Customer &amp; CTS</button>
+        <button type="button" class="btn btn-primary btn-lg" id="s6-commit">${escapeHtml(commitLabel)} ${iconSvg('arrowRight', 17)}</button>
       </div>
     </div>
   `;
 
-  renderVintageFvaChart(container.querySelector('#s5-vintage-chart'), vintageSummary);
-  container.querySelector('#s5-prev').addEventListener('click', onPrevStage);
-  container.querySelector('#s5-commit').addEventListener('click', onCommitMonth);
-}
+  renderPvmBridgeChart(host.querySelector('#s6-pvm-bridge'), bridge);
+  if (hasPriorMonths) {
+    renderVintageFvaChart(host.querySelector('#s6-vintage-chart'), vintageSummary);
+  }
 
-/**
- * Render Stage 4 (Zero-Plug PVM Bridge & Executive Debate) or Stage 5 (MBR Sign-Off).
- */
-export function renderReconcileStage(container, ctx) {
-  if (ctx.stage === 5) renderStage5Signoff(container, ctx);
-  else renderStage4Reconcile(container, ctx);
+  host.querySelectorAll('[data-adopt-pkg]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pkg = debate.packages.find((p) => p.id === btn.dataset.adoptPkg);
+      if (pkg) onAdoptPackage(pkg);
+    });
+  });
+  host.querySelector('#s6-prev').addEventListener('click', onPrevStage);
+  host.querySelector('#s6-commit').addEventListener('click', onCommitMonth);
 }

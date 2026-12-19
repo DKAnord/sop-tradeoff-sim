@@ -26,10 +26,12 @@ function normalizePnl(src = {}) {
   const opsResponseCostEur = hasSplit ? cleanMoney(src.opsResponseCostEur) : 0;
   const shockFeeEur = hasSplit ? cleanMoney(src.shockFeeEur) : 0;
   const churnAndOpsEur = hasSplit ? lateChurnTaxEur + opsResponseCostEur + shockFeeEur : cleanMoney(src.churnAndOpsEur);
+  const hasPortfolioCts = 'portfolioCtsNetCostEur' in src;
+  const portfolioCtsNetCostEur = hasPortfolioCts ? cleanMoney(src.portfolioCtsNetCostEur) : 0;
   const fixedOpexEur = cleanMoney(src.fixedOpexEur);
   const ebtEur =
     revenueEur - cogsEur - freightEur - carbonCostEur -
-    holdingEur - stockoutPenaltyEur - liquidationLossEur - churnAndOpsEur - fixedOpexEur;
+    holdingEur - stockoutPenaltyEur - liquidationLossEur - churnAndOpsEur - portfolioCtsNetCostEur - fixedOpexEur;
   const avgAspEur = unitsSold > 0 ? revenueEur / unitsSold : 40;
   return {
     unitsSold,
@@ -46,6 +48,8 @@ function normalizePnl(src = {}) {
     opsResponseCostEur,
     shockFeeEur,
     churnAndOpsEur,
+    hasPortfolioCts,
+    portfolioCtsNetCostEur,
     fixedOpexEur,
     ebtEur,
   };
@@ -81,6 +85,11 @@ export function computeZeroPlugBridge({ budgetBaseline = {}, planMetrics = {} } 
     if (shockDelta !== 0) drivers.push({ id: 'shock_fee', label: 'Shock Action Fee', deltaEur: shockDelta });
   } else {
     drivers.push({ id: 'ops_churn', label: 'Ops & Churn Tax', deltaEur: -(p.churnAndOpsEur - b.churnAndOpsEur) });
+  }
+
+  const portfolioCtsDelta = -(p.portfolioCtsNetCostEur - b.portfolioCtsNetCostEur);
+  if (portfolioCtsDelta !== 0 || p.hasPortfolioCts) {
+    drivers.push({ id: 'portfolio_cts', label: 'Portfolio & CTS', deltaEur: portfolioCtsDelta });
   }
 
   const fixedDelta = -(p.fixedOpexEur - b.fixedOpexEur);
@@ -155,13 +164,20 @@ export function runExecutiveDebate({
   const peakHub = Number(constraints.peakHubUtilPct ?? 88);
   const factoryUtil = Number(constraints.factoryUtilPct ?? 86);
   const churnTax = cleanMoney(constraints.frozenChurnTaxEur ?? 0);
+  const slaPen = cleanMoney(planMetrics.slaChargebackEur ?? 0);
   const biasPct = Number(consensusMeta.biasWarningPct ?? 0);
-  const trust = Number(consensusMeta.nextTrust ?? 70);
+  const trust = Number(consensusMeta.projectedTrust ?? consensusMeta.nextTrust ?? 70);
+  const greenCap = 82;
+  const greenWarn = 74;
 
   const cfoScore = Math.round(clamp(74 + gapEur / 12_000 - churnTax / 14_000 - Math.max(0, biasPct - 4) * 2.2, 22, 98));
   const cscoScore = Math.round(clamp(92 - Math.max(0, peakHub - 88) * 2.4 - Math.max(0, factoryUtil - 92) * 1.8 - churnTax / 18_000, 18, 98));
-  const ccoScore = Math.round(clamp(68 + (fillPct - 90) * 3.1 + (trust - 65) * 0.55 - (constraints.selectedOpsResponseId === 'ration_defer' ? 14 : 0), 20, 98));
-  const csoScore = Math.round(clamp(92 - Math.max(0, co2PerUnit - 0.50) * 58 - Math.max(0, co2 - 65) * 0.25, 18, 98));
+  const ccoScore = Math.round(clamp(68 + (fillPct - 90) * 3.1 + (trust - 65) * 0.55 - slaPen / 8_000 - (constraints.selectedOpsResponseId === 'ration_defer' ? 14 : 0), 20, 98));
+  const csoScore = co2 >= greenCap
+    ? Math.round(clamp(50 - (co2 - greenCap) * 0.75 - Math.max(0, co2PerUnit - 1.1) * 8, 18, 51))
+    : co2 > greenWarn
+      ? Math.round(clamp(70 - ((co2 - greenWarn) / (greenCap - greenWarn)) * 17 - Math.max(0, co2PerUnit - 1.0) * 2, 52, 71))
+      : Math.round(clamp(96 - (co2 / greenWarn) * 18 - Math.max(0, co2PerUnit - 0.60) * 4, 72, 98));
   const csoStance = stanceFromScore(csoScore);
 
   const personas = [
@@ -206,10 +222,10 @@ export function runExecutiveDebate({
       score: csoScore,
       headline: csoStance === 'approve' ? 'Low-Carbon Ocean Mix' : csoStance === 'caution' ? 'Elevated Freight CO₂e' : 'Air Emissions Spike',
       concern: csoStance === 'block'
-        ? `${co2.toFixed(1)} tCO₂e (${co2PerUnit.toFixed(2)} kg/u) exceeds green corridor budget — cut air chase.`
+        ? `${co2.toFixed(1)} tCO₂e (${co2PerUnit.toFixed(2)} kg/u) exceeds ${greenCap} t green corridor budget — cut air chase.`
         : csoStance === 'caution'
-          ? `${co2.toFixed(1)} tCO₂e (${co2PerUnit.toFixed(2)} kg/u) tightens green corridor budget — trim air chase.`
-          : `Freight intensity holds at ${co2PerUnit.toFixed(2)} kg CO₂e/u (${co2.toFixed(1)} tCO₂e this cycle).`,
+          ? `${co2.toFixed(1)} tCO₂e (${co2PerUnit.toFixed(2)} kg/u) tightens ${greenCap} t green corridor budget — trim air chase.`
+          : `Freight intensity holds at ${co2PerUnit.toFixed(2)} kg CO₂e/u (${co2.toFixed(1)} tCO₂e within ${greenCap} t corridor).`,
     },
   ];
 
@@ -217,14 +233,18 @@ export function runExecutiveDebate({
     {
       id: 'margin_protect',
       name: 'Margin Protector',
-      tagline: 'De-bias aggressively, rebalance hubs, minimize air freight & churn tax.',
+      tagline: 'Prune 16% tail SKUs, de-bias aggressively, route Pocket-Margin LP & minimize air.',
       badge: 'Profit & CO₂ Lead',
-      decisionPatch: { salesWeightPct: 25, familyWeights: {}, autoDebias: true, opsResponseId: 'rebalance_smooth', airChasePct: 3, hubShiftPct: 20, pullForwardPct: 16, markdownAction: 'hold' },
+      decisionPatch: {
+        salesWeightPct: 25, familyWeights: {}, autoDebias: true, opsResponseId: 'rebalance_smooth',
+        airChasePct: 3, hubShiftPct: 20, pullForwardPct: 16, markdownAction: 'hold',
+        tailCutPct: 16, customerPolicy: 'pocket_margin_lp',
+      },
     },
     {
       id: 'balanced_consensus',
       name: 'Balanced Consensus',
-      tagline: 'Audit commercial signals, balance DC headroom, moderate air bridge.',
+      tagline: 'Prune 12% tail SKUs, audit commercial signals, balance DC headroom & LP allocation.',
       badge: 'Pareto Recommended',
       decisionPatch: {
         salesWeightPct: 45,
@@ -235,14 +255,20 @@ export function runExecutiveDebate({
         hubShiftPct: 14,
         pullForwardPct: 12,
         markdownAction: 'hold',
+        tailCutPct: 12,
+        customerPolicy: 'pocket_margin_lp',
       },
     },
     {
       id: 'service_shield',
       name: 'Service Shield',
-      tagline: 'Protect flagship availability with overtime/3PL and proactive air cover.',
+      tagline: 'Defend 100% Key Account SLAs with overtime/3PL, light SKU prune & proactive air cover.',
       badge: 'Max SLA',
-      decisionPatch: { salesWeightPct: 62, familyWeights: {}, autoDebias: true, opsResponseId: 'overtime_3pl', airChasePct: 14, hubShiftPct: 12, pullForwardPct: 12, markdownAction: 'targeted' },
+      decisionPatch: {
+        salesWeightPct: 62, familyWeights: {}, autoDebias: true, opsResponseId: 'overtime_3pl',
+        airChasePct: 14, hubShiftPct: 12, pullForwardPct: 12, markdownAction: 'targeted',
+        tailCutPct: 8, customerPolicy: 'sla_shield',
+      },
     },
   ];
 

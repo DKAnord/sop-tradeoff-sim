@@ -1,7 +1,7 @@
 /**
- * ChainCraft — Deep IBP Workbench Stage 3 (Supply Network Graph & Ops Pushback)
- * Interactive 4-tier Supply Graph, utilization meters, Late-Churn tax readout,
- * Hub Shift / Pull-Forward / Air-Chase levers, and 4 Operations Pushback cards.
+ * ChainCraft — Deep IBP Workbench Stage 4 (Supply Network, Multi-Constraints & Ops Pushback)
+ * Interactive 4-tier Supply Graph, 5-Constraint Binding & Shadow-Price Tower,
+ * Capacity & Frozen-Window levers, and 4 Operations Pushback cards.
  */
 
 import { iconSvg } from './icons.mjs';
@@ -14,6 +14,7 @@ import {
   formatSignedTons,
   formatUnits,
 } from './format.mjs';
+import { renderConstraintShadowChart } from './portfolio-charts.mjs';
 import { renderSupplyGraph } from './supply-graph.mjs';
 
 function meterFillClass(pct) {
@@ -36,15 +37,34 @@ export function buildOpsImpactChips(opt, { includeTrust = false } = {}) {
   return chips.map((txt) => `<span class="ops-impact-chip">${escapeHtml(txt)}</span>`).join('');
 }
 
+function buildTowerBadge(topObj) {
+  if (!topObj) return '<span class="badge badge-good">All 5 Constraints Slack</span>';
+  if (topObj.status === 'red' || topObj.isBinding || topObj.utilPct >= 100) {
+    return `<span class="badge badge-risk"><span class="status-dot is-pulse" aria-hidden="true"></span>Top Bottleneck: ${escapeHtml(topObj.shortLabel || topObj.label)} (${formatPct(topObj.utilPct, 1)})</span>`;
+  }
+  if (topObj.status === 'amber' || topObj.utilPct >= 90 || topObj.shadowPriceEur > 0) {
+    return `<span class="badge badge-warn">Tightest: ${escapeHtml(topObj.shortLabel || topObj.label)} (${formatPct(topObj.utilPct, 1)})</span>`;
+  }
+  return '<span class="badge badge-good">All 5 Constraints Slack (€0.00/u)</span>';
+}
+
 /**
- * Render Stage 3: Supply Graph & Operations Pushback.
+ * Render Stage 4: Supply Network, Multi-Constraints & Ops Pushback.
  */
-export function renderOpsStage(container, ctx) {
+export function renderOpsStage(host, ctx) {
   const {
     preview, decision, selectedNodeId,
     onNodeSelect, onDecisionChange, onPrevStage, onNextStage,
   } = ctx;
   const c = preview.constraints;
+  const mc = preview.multiConstraints || { constraints: [], bindingCount: 0, topBottleneck: null };
+  const mcRows = mc.constraints || [];
+  const topObj = (typeof mc.topBottleneck === 'object' && mc.topBottleneck)
+    ? mc.topBottleneck
+    : mcRows.find((r) => r.id === mc.topBottleneck || r.shortLabel === mc.topBottleneck)
+      || [...mcRows].sort((a, b) => (b.utilPct || 0) - (a.utilPct || 0))[0]
+      || null;
+
   const nodes = c.graph?.nodes || [];
   const redCount = c.bottleneckCount ?? nodes.filter((n) => n.status === 'red').length;
   const amberCount = c.tightCount ?? nodes.filter((n) => n.status === 'amber').length;
@@ -62,18 +82,71 @@ export function renderOpsStage(container, ctx) {
   const pullSyncedNote = effOps && Math.abs(dispPullFwd - Math.round(decision.pullForwardPct)) >= 1 ? ` (Ops active; slider ${Math.round(decision.pullForwardPct)}%)` : '';
   const safNote = (c.airEmissionScale ?? 1) < 0.99 ? ` · SAF ${Math.round((c.airEmissionScale - 1) * 100)}% air CO₂e` : '';
   const lateChurnEur = c.lateChurnTaxEur ?? c.frozenChurnTaxEur;
+  const millUtil = c.factoryEffUtilPct ?? c.factoryUtilPct;
+  const extraShortfall = Math.round(mc.extraCapShortfallUnits || 0);
+  const pickOtEur = Math.round(mc.pickOvertimeCostEur || 0);
 
-  container.innerHTML = `
+  host.innerHTML = `
     <div class="game-stack">
       <div class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">${iconSvg('network', 17)} Stage 3 · Interactive 4-Tier Supply Network Graph</h2>
+            <h2 class="card-title">${iconSvg('network', 17)} Stage 4 · Supply Network, Multi-Constraints &amp; Ops Pushback</h2>
             <p class="card-subtitle">Click any supplier, freight lane, regional DC, or channel node to inspect utilization, inbound/outbound flows, and causal bottleneck impact.</p>
           </div>
           ${sevBadge}
         </div>
-        <div id="s3-supply-graph"></div>
+        <div id="s4-supply-graph"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">${iconSvg('scale', 17)} 5-Constraint Binding &amp; Shadow-Price Tower</h2>
+            <p class="card-subtitle">Simultaneous physical &amp; financial constraints with Theory-of-Constraints marginal shadow values (€/u choked at capacity).</p>
+          </div>
+          ${buildTowerBadge(topObj)}
+        </div>
+
+        <div class="constraint-tower-grid">
+          <div id="s4-shadow-chart"></div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Constraint</th>
+                  <th>Util %</th>
+                  <th>Shadow Value €/u</th>
+                  <th style="text-align:left">Cheapest Relief Lever</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${mcRows.map((r) => {
+                  const isTop = Boolean(topObj && r.id === topObj.id && (r.status === 'red' || r.status === 'amber' || r.isBinding || r.shadowPriceEur > 0));
+                  const utilCls = r.status === 'red' ? 'badge-risk' : r.status === 'amber' ? 'badge-warn' : 'badge-good';
+                  const hasShadow = (r.shadowPriceEur || 0) > 0;
+                  const shadowCls = !hasShadow ? 'is-slack' : (r.isBinding || r.status === 'red') ? 'is-binding' : '';
+                  return `
+                    <tr>
+                      <td>
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                          <strong>${escapeHtml(r.shortLabel || r.label)}</strong>
+                          ${isTop ? `<span class="badge ${r.status === 'red' || r.isBinding ? 'badge-risk' : 'badge-warn'}">${r.status === 'red' || r.isBinding ? 'Top Bottleneck' : 'Tight'}</span>` : ''}
+                        </div>
+                        <div style="font-size:0.8rem;color:var(--ink-muted)">${formatUnits(r.load)} / ${formatUnits(r.cap)} ${escapeHtml(r.unit || '')}</div>
+                      </td>
+                      <td><span class="badge ${utilCls}">${formatPct(r.utilPct, 1)}</span></td>
+                      <td><span class="shadow-badge ${shadowCls}">${hasShadow ? `${formatEur(r.shadowPriceEur, 2)}/u` : '€0.00 (Slack)'}</span></td>
+                      <td class="relief-hint">${escapeHtml(r.reliefHint || r.driverNote || 'Within buffer')}</td>
+                    </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        ${(extraShortfall > 0 || pickOtEur > 0)
+          ? `<div class="ops-churn-callout" style="margin-top:12px">${iconSvg('alert', 16)}<span><strong>Multi-Constraint Crunch:</strong> ${extraShortfall > 0 ? `${formatUnits(extraShortfall)} u upstream/wave capacity trim` : '0 u cap trim'}${pickOtEur > 0 ? ` · <strong>${formatEur(pickOtEur)}</strong> DC pick-pack wave overtime` : ''}.</span></div>`
+          : ''}
       </div>
 
       <div class="ibp-split">
@@ -85,8 +158,8 @@ export function renderOpsStage(container, ctx) {
 
           <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px">
             <div class="meter-row">
-              <div class="meter-head"><span>Asia Tier-1 Mill</span><span class="tabular">${formatPct(c.factoryUtilPct, 0)}${c.overtimeUnits > 0 ? ` (+${formatUnits(c.overtimeUnits)} OT)` : ''}</span></div>
-              <div class="meter-track"><div class="meter-fill ${meterFillClass(c.factoryUtilPct >= 105 ? 105 : c.factoryUtilPct >= 94 ? 92 : 70)}" style="width:${Math.min(100, Math.max(3, c.factoryUtilPct))}%"></div></div>
+              <div class="meter-head"><span>Asia Tier-1 Mill</span><span class="tabular">${formatPct(millUtil, 0)}${c.overtimeUnits > 0 ? ` (+${formatUnits(c.overtimeUnits)} OT)` : ''}</span></div>
+              <div class="meter-track"><div class="meter-fill ${meterFillClass(millUtil)}" style="width:${Math.min(100, Math.max(3, millUtil))}%"></div></div>
             </div>
             <div class="meter-row">
               <div class="meter-head"><span>North Hub DC</span><span class="tabular">${formatPct(c.northHubUtilPct, 0)}</span></div>
@@ -106,28 +179,28 @@ export function renderOpsStage(container, ctx) {
           <div class="lever-list">
             <div class="lever-item">
               <div class="lever-top">
-                <label class="lever-label" for="s3-hub-shift">Hub Rebalance Shift (North → Central)</label>
-                <span class="lever-val tabular" id="s3-hub-shift-val">${dispHubShift > 0 ? '+' : ''}${dispHubShift}%${hubSyncedNote}</span>
+                <label class="lever-label" for="s4-hub-shift">Hub Rebalance Shift (North → Central)</label>
+                <span class="lever-val tabular" id="s4-hub-shift-val">${dispHubShift > 0 ? '+' : ''}${dispHubShift}%${hubSyncedNote}</span>
               </div>
-              <input id="s3-hub-shift" type="range" min="-30" max="40" step="2" value="${dispHubShift}" />
+              <input id="s4-hub-shift" type="range" min="-30" max="40" step="2" value="${dispHubShift}" />
               <p class="lever-help">Shift seasonal inflow away from North Hub to relieve pallet bottlenecks.</p>
             </div>
 
             <div class="lever-item">
               <div class="lever-top">
-                <label class="lever-label" for="s3-pull-fwd">Peak Pull-Forward</label>
-                <span class="lever-val tabular" id="s3-pull-fwd-val">${dispPullFwd}%${pullSyncedNote}</span>
+                <label class="lever-label" for="s4-pull-fwd">Peak Pull-Forward</label>
+                <span class="lever-val tabular" id="s4-pull-fwd-val">${dispPullFwd}%${pullSyncedNote}</span>
               </div>
-              <input id="s3-pull-fwd" type="range" min="0" max="30" step="2" value="${dispPullFwd}" />
+              <input id="s4-pull-fwd" type="range" min="0" max="30" step="2" value="${dispPullFwd}" />
               <p class="lever-help">Advance production into earlier slots to flatten factory &amp; dock spikes.</p>
             </div>
 
             <div class="lever-item">
               <div class="lever-top">
-                <label class="lever-label" for="s3-air">Air-Chase Expedite Share</label>
-                <span class="lever-val tabular" id="s3-air-val">${Math.round(decision.airChasePct)}%</span>
+                <label class="lever-label" for="s4-air">Air-Chase Expedite Share</label>
+                <span class="lever-val tabular" id="s4-air-val">${Math.round(decision.airChasePct)}%</span>
               </div>
-              <input id="s3-air" type="range" min="0" max="40" step="1" value="${Math.round(decision.airChasePct)}" />
+              <input id="s4-air" type="range" min="0" max="40" step="1" value="${Math.round(decision.airChasePct)}" />
               <p class="lever-help">Immediate supply protection at steep freight &amp; GLEC CO₂e cost (${c.co2Tonnes.toFixed(1)} t total${instantAirUnits > 0 ? `, incl. ${formatUnits(instantAirUnits)} shock air u` : ''}${safNote}).</p>
             </div>
           </div>
@@ -137,7 +210,7 @@ export function renderOpsStage(container, ctx) {
           <div class="card-head">
             <div>
               <h2 class="card-title">${iconSvg('shield', 17)} Operations Pushback Responses</h2>
-              <p class="card-subtitle">Choose how Ops resolves capacity constraints before Pre-S&amp;OP sign-off.</p>
+              <p class="card-subtitle">Choose how Ops resolves capacity constraints before customer tier allocation.</p>
             </div>
             <span class="badge badge-neutral">Before mitigation: ${formatPct(preMitPeak, 0)}</span>
           </div>
@@ -165,32 +238,37 @@ export function renderOpsStage(container, ctx) {
       </div>
 
       <div class="card-subtle" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
-        <button type="button" class="btn" id="s3-prev">← Stage 2: Demand Consensus</button>
-        <button type="button" class="btn btn-primary" id="s3-next">Stage 4: Zero-Plug PVM &amp; Debate ${iconSvg('chevronRight', 16)}</button>
+        <button type="button" class="btn" id="s4-prev">← Stage 3: Sales Consensus</button>
+        <button type="button" class="btn btn-primary" id="s4-next">Stage 5: Customer &amp; CTS ${iconSvg('chevronRight', 16)}</button>
       </div>
     </div>
   `;
 
-  renderSupplyGraph(container.querySelector('#s3-supply-graph'), c.graph, {
+  renderSupplyGraph(host.querySelector('#s4-supply-graph'), c.graph, {
     compact: false,
     selectedNodeId,
     onNodeSelect,
   });
+  renderConstraintShadowChart(host.querySelector('#s4-shadow-chart'), mc);
 
   const bindRange = (selId, valId, key, formatFn) => {
-    const input = container.querySelector(selId);
-    const lbl = container.querySelector(valId);
-    input.addEventListener('input', (e) => { lbl.textContent = formatFn(Number(e.target.value)); });
+    const input = host.querySelector(selId);
+    const lbl = host.querySelector(valId);
+    input.addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      lbl.textContent = formatFn(v);
+      ctx.onDraftDecision?.({ [key]: v });
+    });
     input.addEventListener('change', (e) => { onDecisionChange({ [key]: Number(e.target.value) }); });
   };
 
-  bindRange('#s3-hub-shift', '#s3-hub-shift-val', 'hubShiftPct', (v) => `${v > 0 ? '+' : ''}${Math.round(v)}%`);
-  bindRange('#s3-pull-fwd', '#s3-pull-fwd-val', 'pullForwardPct', (v) => `${Math.round(v)}%`);
-  bindRange('#s3-air', '#s3-air-val', 'airChasePct', (v) => `${Math.round(v)}%`);
+  bindRange('#s4-hub-shift', '#s4-hub-shift-val', 'hubShiftPct', (v) => `${v > 0 ? '+' : ''}${Math.round(v)}%`);
+  bindRange('#s4-pull-fwd', '#s4-pull-fwd-val', 'pullForwardPct', (v) => `${Math.round(v)}%`);
+  bindRange('#s4-air', '#s4-air-val', 'airChasePct', (v) => `${Math.round(v)}%`);
 
-  container.querySelectorAll('[data-ops-opt]').forEach((btn) => {
+  host.querySelectorAll('[data-ops-opt]').forEach((btn) => {
     btn.addEventListener('click', () => onDecisionChange({ opsResponseId: btn.dataset.opsOpt }));
   });
-  container.querySelector('#s3-prev').addEventListener('click', onPrevStage);
-  container.querySelector('#s3-next').addEventListener('click', onNextStage);
+  host.querySelector('#s4-prev').addEventListener('click', onPrevStage);
+  host.querySelector('#s4-next').addEventListener('click', onNextStage);
 }

@@ -38,12 +38,13 @@ function calcCo2Tonnes(ocean, air, nearshore, leadTimeDays, airEmissionScale = 1
 
 function buildCoreFlow({
   demand, onHand, airChasePct, hubShiftPct, pullForwardPct, factoryCapMult, hubCapMult,
+  factoryCapReliefMult = 1.0, palletCapReliefMult = 1.0,
   nearshoreShare, extraAirUnits, overtimeFlex, overflow3pl, rationShare, equalizeHubs = false, instantAirUnits = 0,
 }) {
-  const regCap = Math.max(20_000, Math.round(FACTORY_REGULAR_CAP * factoryCapMult));
-  const otCap = Math.max(regCap + 5_000, Math.round(FACTORY_OVERTIME_CAP * factoryCapMult));
-  const northCap = Math.max(18_000, Math.round(DEFAULT_HUBS[0].capUnits * hubCapMult));
-  const centralCap = Math.max(16_000, Math.round(DEFAULT_HUBS[1].capUnits * hubCapMult));
+  const regCap = Math.max(20_000, Math.round(FACTORY_REGULAR_CAP * factoryCapMult * factoryCapReliefMult));
+  const otCap = Math.max(regCap + 5_000, Math.round(FACTORY_OVERTIME_CAP * factoryCapMult * factoryCapReliefMult));
+  const northCap = Math.max(18_000, Math.round(DEFAULT_HUBS[0].capUnits * hubCapMult * palletCapReliefMult));
+  const centralCap = Math.max(16_000, Math.round(DEFAULT_HUBS[1].capUnits * hubCapMult * palletCapReliefMult));
 
   const effectiveDemand = Math.max(4_000, demand * (1 - rationShare));
   const smoothFactor = 1 - (clamp(pullForwardPct, 0, 30) / 100) * 0.45;
@@ -93,7 +94,7 @@ function buildCoreFlow({
   };
 }
 
-function buildGraph(flow, { airChasePct, leadTimeDays, hasShock }) {
+function buildGraph(flow, { airChasePct, leadTimeDays, hasShock, airEmissionScale = 1.0 }) {
   const northSt = flow.overflow3pl && flow.northHubUtilPct >= 100 ? 'amber' : statusFromUtil(flow.northHubUtilPct, 90, 100);
   const centralSt = flow.overflow3pl && flow.centralHubUtilPct >= 100 ? 'amber' : statusFromUtil(flow.centralHubUtilPct, 90, 100);
   const factorySt = flow.factoryCapShortfall > 0 ? 'red' : flow.factoryLoad > flow.regCap ? 'amber' : statusFromUtil(flow.factoryUtilPct, 94, 105);
@@ -140,8 +141,12 @@ function buildGraph(flow, { airChasePct, leadTimeDays, hasShock }) {
       metric: airMetric,
       utilPct: round(clamp((flow.totalAirUnits / 20_000) * 100, 0, 140), 1), status: airSt,
       causalNote: airSt === 'red'
-        ? 'Heavy air expedite spikes freight cost and emits >20× ocean CO₂e per unit.'
-        : 'Expedited bridge lane protecting acute stockouts at steep margin/carbon trade-off.',
+        ? (airEmissionScale < 0.9
+          ? 'Heavy air expedite spikes freight cost (~15× ocean CO₂e/u even with active SAF certificates).'
+          : 'Heavy air expedite spikes freight cost and emits >20× ocean CO₂e per unit.')
+        : (airEmissionScale < 0.9
+          ? 'Expedited SAF-backed bridge lane (-25% air CO₂e, ~15× ocean) protecting acute stockouts.'
+          : 'Expedited bridge lane protecting acute stockouts at steep margin/carbon trade-off.'),
     },
     {
       id: 'north_hub', tier: 3, label: 'North Hub DC', metricKind: 'util',
@@ -204,7 +209,11 @@ function buildGraph(flow, { airChasePct, leadTimeDays, hasShock }) {
 }
 
 function buildPushbackOptions(baseFlow, args, baseCo2) {
-  const { demand, onHand, airChasePct, hubShiftPct, pullForwardPct, factoryCapMult, hubCapMult, leadTimeDays, carbonPriceEur, airEmissionScale, instantAirUnits } = args;
+  const {
+    demand, onHand, airChasePct, hubShiftPct, pullForwardPct, factoryCapMult, hubCapMult,
+    factoryCapReliefMult = 1.0, palletCapReliefMult = 1.0,
+    leadTimeDays, carbonPriceEur, airEmissionScale, instantAirUnits,
+  } = args;
   const baseFill = Math.min(100, (baseFlow.constrainedSupplyUnits / Math.max(1, demand)) * 100);
   const specs = [
     {
@@ -245,7 +254,8 @@ function buildPushbackOptions(baseFlow, args, baseCo2) {
     const f = buildCoreFlow({
       demand, onHand, airChasePct,
       hubShiftPct: hubShiftPct + sp.hubShiftDelta, pullForwardPct: pullForwardPct + sp.pullForwardDelta,
-      factoryCapMult, hubCapMult, nearshoreShare: sp.nearshoreShare, extraAirUnits: sp.extraAirUnits,
+      factoryCapMult, hubCapMult, factoryCapReliefMult, palletCapReliefMult,
+      nearshoreShare: sp.nearshoreShare, extraAirUnits: sp.extraAirUnits,
       overtimeFlex: sp.overtimeFlex, overflow3pl: sp.overflow3pl, rationShare: sp.rationShare,
       equalizeHubs: Boolean(sp.equalizeHubs), instantAirUnits,
     });
@@ -271,11 +281,14 @@ export function evaluateSupplyConstraints({
   carbonPriceEur = 85, airEmissionScale = 1.0, instantAirUnits = 0,
   shock = null, frozenCommitmentUnits = 0, prevLag1Total = null, prevLag2Total = null,
   useVintageChurn = false, vintageConsensusUnits = null, opsResponseId = null, skipPushbackOptions = false,
+  portfolioMeta = null,
 } = {}) {
   const demand = Math.max(4_000, sumFamilyMap(consensusByFamily, totalConsensusUnits));
   const onHand = Math.max(0, sumFamilyMap(onHandByFamily, demand * 0.65));
   const factoryCapMult = clamp(Number(shock?.factoryCapMult ?? 1.0), 0.6, 1.3);
   const hubCapMult = clamp(Number(shock?.hubCapMult ?? 1.0), 0.6, 1.3);
+  const factoryCapReliefMult = clamp(Number(portfolioMeta?.factoryCapReliefMult ?? 1.0), 0.85, 1.20);
+  const palletCapReliefMult = clamp(Number(portfolioMeta?.palletCapReliefMult ?? 1.0), 0.85, 1.25);
   const effCarbon = clamp(Number(carbonPriceEur ?? 85), 0, 400);
   const effLead = clamp(Number(leadTimeDays ?? 34), 20, 80);
   const effAirPct = clamp(Number(airChasePct ?? 6), 0, 40);
@@ -286,16 +299,16 @@ export function evaluateSupplyConstraints({
 
   const baseFlow = buildCoreFlow({
     demand, onHand, airChasePct: effAirPct, hubShiftPct: effShift, pullForwardPct: effPull,
-    factoryCapMult, hubCapMult, nearshoreShare: 0.08, extraAirUnits: 0, overtimeFlex: false, overflow3pl: false, rationShare: 0, instantAirUnits: effInstantAir,
+    factoryCapMult, hubCapMult, factoryCapReliefMult, palletCapReliefMult,
+    nearshoreShare: 0.08, extraAirUnits: 0, overtimeFlex: false, overflow3pl: false, rationShare: 0, instantAirUnits: effInstantAir,
   });
   const baseCo2 = calcCo2Tonnes(baseFlow.oceanUnits, baseFlow.airUnits, baseFlow.nearshoreUnits, effLead, effAirScale, effInstantAir);
-  const pushbackOptions = skipPushbackOptions
-    ? []
-    : buildPushbackOptions(
-      baseFlow,
-      { demand, onHand, airChasePct: effAirPct, hubShiftPct: effShift, pullForwardPct: effPull, factoryCapMult, hubCapMult, leadTimeDays: effLead, carbonPriceEur: effCarbon, airEmissionScale: effAirScale, instantAirUnits: effInstantAir },
-      baseCo2,
-    );
+  const pbArgs = {
+    demand, onHand, airChasePct: effAirPct, hubShiftPct: effShift, pullForwardPct: effPull,
+    factoryCapMult, hubCapMult, factoryCapReliefMult, palletCapReliefMult,
+    leadTimeDays: effLead, carbonPriceEur: effCarbon, airEmissionScale: effAirScale, instantAirUnits: effInstantAir,
+  };
+  const pushbackOptions = skipPushbackOptions ? [] : buildPushbackOptions(baseFlow, pbArgs, baseCo2);
 
   const pushbackReasons = [];
   if (baseFlow.northHubUtilPct >= 100) pushbackReasons.push(`North Hub DC at ${baseFlow.northHubUtilPct.toFixed(0)}% (+${Math.max(0, baseFlow.northLoad - baseFlow.northCap).toLocaleString('en-US')} overflow units).`);
@@ -306,24 +319,21 @@ export function evaluateSupplyConstraints({
   if (effLead >= 48) pushbackReasons.push(`Ocean transit extended to ${Math.round(effLead)}d (congestion/detour bottleneck).`);
   if (shock && (factoryCapMult < 0.98 || hubCapMult < 0.98)) pushbackReasons.push(`${shock.title || 'Active shock'} tightens effective capacity.`);
 
-  const selList = pushbackOptions.length ? pushbackOptions : buildPushbackOptions(
-    baseFlow,
-    { demand, onHand, airChasePct: effAirPct, hubShiftPct: effShift, pullForwardPct: effPull, factoryCapMult, hubCapMult, leadTimeDays: effLead, carbonPriceEur: effCarbon, airEmissionScale: effAirScale, instantAirUnits: effInstantAir },
-    baseCo2,
-  );
+  const selList = pushbackOptions.length ? pushbackOptions : buildPushbackOptions(baseFlow, pbArgs, baseCo2);
   const sel = opsResponseId ? selList.find((o) => o.id === opsResponseId) : null;
   const effFlow = sel
     ? buildCoreFlow({
       demand, onHand, airChasePct: effAirPct,
       hubShiftPct: effShift + (sel.effects.hubShiftDelta || 0), pullForwardPct: effPull + (sel.effects.pullForwardDelta || 0),
-      factoryCapMult, hubCapMult, nearshoreShare: 0.08 + (sel.effects.nearshoreDelta || 0),
+      factoryCapMult, hubCapMult, factoryCapReliefMult, palletCapReliefMult,
+      nearshoreShare: 0.08 + (sel.effects.nearshoreDelta || 0),
       extraAirUnits: sel.effects.airUnitsDelta || 0, overtimeFlex: Boolean(sel.effects.overtimeFlex),
       overflow3pl: Boolean(sel.effects.overflow3pl), rationShare: sel.effects.rationShare || 0,
       equalizeHubs: Boolean(sel.effects.equalizeHubs), instantAirUnits: effInstantAir,
     })
     : baseFlow;
 
-  const graph = buildGraph(effFlow, { airChasePct: effAirPct, leadTimeDays: effLead, hasShock: Boolean(shock) });
+  const graph = buildGraph(effFlow, { airChasePct: effAirPct, leadTimeDays: effLead, hasShock: Boolean(shock), airEmissionScale: effAirScale });
   const bottleneckCount = graph.nodes.filter((n) => n.status === 'red').length;
   const tightCount = graph.nodes.filter((n) => n.status === 'amber').length;
   const pushbackSeverity = bottleneckCount > 0 || baseFlow.peakHubUtilPct >= 100 || baseFlow.factoryUtilPct >= 105 ? 'red'
@@ -343,14 +353,22 @@ export function evaluateSupplyConstraints({
 
   return {
     graph, bottleneckCount, tightCount,
-    factoryUtilPct: effFlow.factoryUtilPct, northHubUtilPct: effFlow.northHubUtilPct,
-    centralHubUtilPct: effFlow.centralHubUtilPct, peakHubUtilPct: effFlow.peakHubUtilPct,
-    basePeakHubUtilPct: baseFlow.peakHubUtilPct, mitigatedPeakHubUtilPct: effFlow.peakHubUtilPct,
-    rawPeakHubUtilPct: baseFlow.peakHubUtilPct, overtimeUnits: effFlow.overtimeUnits,
-    overflowUnits: effFlow.overflowUnits, absorbed3plUnits: effFlow.absorbed3plUnits,
-    oceanUnits: effFlow.oceanUnits, airUnits: effFlow.airUnits, instantAirUnits: effInstantAir,
+    factoryUtilPct: effFlow.factoryUtilPct, factoryEffUtilPct: effFlow.factoryEffUtilPct,
+    northHubUtilPct: effFlow.northHubUtilPct, centralHubUtilPct: effFlow.centralHubUtilPct,
+    peakHubUtilPct: effFlow.peakHubUtilPct, basePeakHubUtilPct: baseFlow.peakHubUtilPct,
+    mitigatedPeakHubUtilPct: effFlow.peakHubUtilPct, rawPeakHubUtilPct: baseFlow.peakHubUtilPct,
+    overtimeUnits: effFlow.overtimeUnits, overflowUnits: effFlow.overflowUnits,
+    absorbed3plUnits: effFlow.absorbed3plUnits, oceanUnits: effFlow.oceanUnits,
+    airUnits: effFlow.airUnits, instantAirUnits: effInstantAir,
     totalAirUnits: effFlow.totalAirUnits, nearshoreUnits: effFlow.nearshoreUnits,
-    airEmissionScale: effAirScale, plannedOrderUnits: effFlow.rawOrder,
+    airEmissionScale: effAirScale, plannedOrderUnits: effFlow.rawOrder, rawOrder: effFlow.rawOrder,
+    demand: effFlow.demand, effectiveDemand: effFlow.effectiveDemand,
+    factoryLoad: effFlow.factoryLoad, regCap: effFlow.regCap, otCap: effFlow.otCap,
+    effFactoryCap: effFlow.effFactoryCap, factoryCapShortfall: effFlow.factoryCapShortfall,
+    northCap: effFlow.northCap, centralCap: effFlow.centralCap,
+    northLoad: effFlow.northLoad, centralLoad: effFlow.centralLoad,
+    overtimeFlex: effFlow.overtimeFlex, overflow3pl: effFlow.overflow3pl,
+    appliedFactoryCapReliefMult: factoryCapReliefMult, appliedPalletCapReliefMult: palletCapReliefMult,
     frozenChurnUnits, frozenChurnTaxEur, lateChurnTaxEur: frozenChurnTaxEur,
     scheduleChurnUnits, scheduleChurnEur,
     opsResponseCostEur: sel ? sel.effects.directCostEur : 0,

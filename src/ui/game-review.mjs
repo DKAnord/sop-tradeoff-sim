@@ -2,6 +2,7 @@
  * ChainCraft — Boardroom End-of-Year Review & 1200×675 Score Card Studio
  */
 
+import { MODEL_CATALOG } from '../engine/forecast-models.mjs';
 import { iconSvg } from './icons.mjs';
 import {
   escapeHtml,
@@ -32,8 +33,13 @@ const FAM_STATUS = {
 
 function gradeClass(rank) {
   if (rank === 'S+' || rank === 'S' || rank === 'A') return '';
-  if (rank === 'B' || rank === 'C') return 'is-warn';
+  if (rank === 'B') return 'is-cobalt';
+  if (rank === 'C') return 'is-warn';
   return 'is-risk';
+}
+
+function humanizeModelId(modelId) {
+  return MODEL_CATALOG?.[modelId]?.shortName || MODEL_CATALOG?.[modelId]?.name || String(modelId || 'Ensemble');
 }
 
 /**
@@ -46,6 +52,17 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
   const d = r.deltas;
   const vs = r.vintageSummary;
   const cons = r.conservation;
+  const pSla = Math.round(Number(p.totalSlaChargebacksEur ?? p.slaChargebacksEur ?? 0));
+  const bSla = Math.round(Number(b.totalSlaChargebacksEur ?? b.slaChargebacksEur ?? 0));
+  const dSla = Math.round(Number(d.totalSlaChargebacksEur ?? (pSla - bSla)));
+  const pCtsAdv = Math.round(Number(p.totalCustomerAdvantageEur ?? p.customerAdvantageEur ?? 0));
+  const bCtsAdv = Math.round(Number(b.totalCustomerAdvantageEur ?? b.customerAdvantageEur ?? 0));
+  const dCtsAdv = Math.round(Number(d.totalCustomerAdvantageEur ?? (pCtsAdv - bCtsAdv)));
+  const pSkus = Math.round(Number(p.avgActiveSkus ?? p.activeSkuCount ?? 1200));
+  const bSkus = Math.round(Number(b.avgActiveSkus ?? b.activeSkuCount ?? 1200));
+  const dSkus = pSkus - bSkus;
+  const fmtSlaVal = (sla) => (sla === 0 ? '€0' : formatCompactEur(sla, 2));
+  const fmtSkuDelta = (diff) => (diff === 0 ? '0 SKUs' : `${diff > 0 ? '+' : ''}${diff.toLocaleString('en-US')} SKUs`);
 
   container.innerHTML = `
     <div class="section-header">
@@ -59,21 +76,21 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
       </div>
     </div>
 
-    <div class="review-grid">
-      <div class="game-stack">
-        <div class="card" style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
-          <div class="grade-orb ${gradeClass(r.rank)}" id="rev-grade" aria-label="Rank ${escapeHtml(r.rank)}">${escapeHtml(r.rank)}</div>
-          <div style="flex:1 1 220px;min-width:0">
-            <h2 class="page-title" style="font-size:1.32rem" id="rev-archetype">${escapeHtml(r.archetype)}</h2>
-            <p class="page-lead" style="margin-top:4px">${escapeHtml(r.archetypeTagline)}</p>
-          </div>
-          <div style="text-align:right">
-            <div style="font-size:0.8rem;color:var(--ink-muted);font-weight:700;letter-spacing:0.04em">BALANCED SCORE</div>
-            <div class="kpi-value">${p.balancedScore.toFixed(1)} <span style="font-size:0.86rem;color:var(--ink-muted);font-weight:600">/ ${b.balancedScore.toFixed(1)} OR</span></div>
-            <div class="card-subtitle">${escapeHtml(r.rankLabel)} · Balance Δ ${cons.residual < 1e-4 ? '0.00' : cons.residual.toFixed(2)} u</div>
-          </div>
+    <div class="game-stack">
+      <div class="card" style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
+        <div class="grade-orb ${gradeClass(r.rank)}" id="rev-grade" aria-label="Rank ${escapeHtml(r.rank)}">${escapeHtml(r.rank)}</div>
+        <div style="flex:1 1 220px;min-width:0">
+          <h2 class="page-title" style="font-size:1.32rem" id="rev-archetype">${escapeHtml(r.archetype)}</h2>
+          <p class="page-lead" style="margin-top:4px">${escapeHtml(r.archetypeTagline)}</p>
         </div>
+        <div style="text-align:right">
+          <div style="font-size:0.8rem;color:var(--ink-muted);font-weight:700;letter-spacing:0.04em">BALANCED SCORE</div>
+          <div class="kpi-value">${p.balancedScore.toFixed(1)} <span style="font-size:0.86rem;color:var(--ink-muted);font-weight:600">/ ${b.balancedScore.toFixed(1)} OR</span></div>
+          <div class="card-subtitle">${escapeHtml(r.rankLabel)} · Balance Δ ${cons.residual < 1e-4 ? '0.00' : cons.residual.toFixed(2)} u</div>
+        </div>
+      </div>
 
+      <div class="review-grid">
         <div class="card">
           <div class="card-head">
             <h2 class="card-title">${iconSvg('trophy', 17)} You vs. Shadow OR Optimizer Bot</h2>
@@ -86,9 +103,12 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
               </thead>
               <tbody>
                 <tr><td>Annual EBT</td><td><strong>${formatCompactEur(p.ebtEur, 2)}</strong></td><td>${formatCompactEur(b.ebtEur, 2)}</td><td>${formatSignedEur(d.ebtEur)}</td></tr>
-                <tr><td>EBT Margin</td><td>${formatPct(p.ebtMarginPct, 1)}</td><td>${formatPct(b.ebtMarginPct, 1)}</td><td>${formatSignedPct(d.ebtMarginPct, 1)}</td></tr>
+                <tr><td>EBT Margin</td><td>${formatPct(p.ebtMarginPct, 1)}</td><td>${formatPct(b.ebtMarginPct, 1)}</td><td>${formatSignedPp(d.ebtMarginPct, 1)}</td></tr>
                 <tr><td>Peak Working Capital</td><td>${formatCompactEur(p.peakWorkingCapitalEur, 2)}</td><td>${formatCompactEur(b.peakWorkingCapitalEur, 2)}</td><td>${formatSignedEur(d.peakWorkingCapitalEur)}</td></tr>
-                <tr><td>Service Level (Fill)</td><td>${formatPct(p.serviceLevelPct, 1)}</td><td>${formatPct(b.serviceLevelPct, 1)}</td><td>${formatSignedPct(d.serviceLevelPct, 1)}</td></tr>
+                <tr><td>Service Level (Fill)</td><td>${formatPct(p.serviceLevelPct, 1)}</td><td>${formatPct(b.serviceLevelPct, 1)}</td><td>${formatSignedPp(d.serviceLevelPct, 1)}</td></tr>
+                <tr><td>Customer OTIF Chargebacks</td><td>${fmtSlaVal(pSla)}</td><td>${fmtSlaVal(bSla)}</td><td>${formatSignedEur(dSla)}</td></tr>
+                <tr><td>Net CTS Advantage (vs. Fair Share)</td><td>${formatSignedEur(pCtsAdv)}</td><td>${formatSignedEur(bCtsAdv)}</td><td>${formatSignedEur(dCtsAdv)}</td></tr>
+                <tr><td>Active Portfolio SKUs (Avg)</td><td>${pSkus.toLocaleString('en-US')} / 1,200</td><td>${bSkus.toLocaleString('en-US')} / 1,200</td><td>${fmtSkuDelta(dSkus)}</td></tr>
                 <tr><td>Freight CO₂e</td><td>${formatTons(p.co2Tonnes, 0)}</td><td>${formatTons(b.co2Tonnes, 0)}</td><td>${formatSignedTons(d.co2Tonnes)}</td></tr>
                 <tr><td>Net Vintage FVA</td><td>${formatSignedEur(p.netFvaEur)} (${formatSignedPp(p.netFvaPp)})</td><td>${formatSignedEur(b.netFvaEur)} (${formatSignedPp(b.netFvaPp)})</td><td>${formatSignedEur(d.netFvaEur)}</td></tr>
                 <tr><td>Org Alignment (Trust)</td><td>${Math.round(p.orgAlignment)} / 100</td><td>${Math.round(b.orgAlignment)} / 100</td><td>${d.orgAlignment >= 0 ? '+' : ''}${Math.round(d.orgAlignment)}</td></tr>
@@ -107,18 +127,23 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
         </div>
       </div>
 
-      <aside class="card" style="display:flex;flex-direction:column;gap:12px">
-        <div class="card-head" style="margin-bottom:0">
-          <h2 class="card-title">LinkedIn Score Card Studio</h2>
-          <div class="preset-row" role="group" aria-label="Score card theme">
-            <button type="button" class="pill-btn ${cardTheme === 'light' ? 'is-active' : ''}" data-card-theme="light" aria-pressed="${cardTheme === 'light'}">Light</button>
-            <button type="button" class="pill-btn ${cardTheme === 'dark' ? 'is-active' : ''}" data-card-theme="dark" aria-pressed="${cardTheme === 'dark'}">Dark</button>
+      <section class="card" style="display:flex;flex-direction:column;gap:12px" aria-label="LinkedIn Score Card Studio">
+        <div class="card-head" style="margin-bottom:0;flex-wrap:wrap;gap:10px">
+          <div>
+            <h2 class="card-title">LinkedIn Score Card Studio</h2>
+            <p class="card-subtitle">Rendered locally at native 1200×675 PNG resolution — zero uploads, zero external fonts. Click card to toggle 1:1 zoom.</p>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="preset-row" role="group" aria-label="Score card theme">
+              <button type="button" class="pill-btn ${cardTheme === 'light' ? 'is-active' : ''}" data-card-theme="light" aria-pressed="${cardTheme === 'light'}">Light</button>
+              <button type="button" class="pill-btn ${cardTheme === 'dark' ? 'is-active' : ''}" data-card-theme="dark" aria-pressed="${cardTheme === 'dark'}">Dark</button>
+            </div>
+            <button type="button" class="btn btn-sm" id="rev-zoom-card" aria-pressed="false">Zoom 1:1</button>
+            <button type="button" class="btn btn-primary" id="rev-download">${iconSvg('download', 16)} Download LinkedIn Card PNG</button>
           </div>
         </div>
-        <canvas id="scorecard-canvas" class="scorecard-canvas" width="1200" height="675" aria-label="1200 by 675 LinkedIn score card preview"></canvas>
-        <p class="card-subtitle">Rendered locally at native 1200×675 PNG resolution — zero uploads, zero external fonts.</p>
-        <button type="button" class="btn btn-primary" id="rev-download">${iconSvg('download', 16)} Download LinkedIn Card PNG</button>
-      </aside>
+        <canvas id="scorecard-canvas" class="scorecard-canvas" width="1200" height="675" style="max-width:860px;margin:0 auto;cursor:zoom-in" aria-label="1200 by 675 LinkedIn score card preview"></canvas>
+      </section>
     </div>
 
     <div class="card">
@@ -167,7 +192,7 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
               <tr>
                 <td><strong>${escapeHtml(row.id)}</strong></td>
                 <td>${escapeHtml(row.month)}</td>
-                <td>${escapeHtml(row.modelId)}</td>
+                <td title="${escapeHtml(MODEL_CATALOG?.[row.modelId]?.name || row.modelId)}">${escapeHtml(humanizeModelId(row.modelId))}</td>
                 <td>${Math.round(row.salesWeightPct)}%</td>
                 <td>${row.autoDebias ? 'On' : 'Off'}</td>
                 <td>${formatCompactEur(row.projectedEbtEur, 2)}</td>
@@ -186,7 +211,21 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
   renderVintageFvaChart(container.querySelector('#rev-vintage-chart'), vs);
 
   const canvas = container.querySelector('#scorecard-canvas');
+  const zoomBtn = container.querySelector('#rev-zoom-card');
   renderScoreCardCanvas(canvas, r, { theme: cardTheme });
+
+  let isZoomed = false;
+  const toggleZoom = () => {
+    isZoomed = !isZoomed;
+    canvas.style.maxWidth = isZoomed ? '1200px' : '860px';
+    canvas.style.cursor = isZoomed ? 'zoom-out' : 'zoom-in';
+    if (zoomBtn) {
+      zoomBtn.textContent = isZoomed ? 'Fit Preview' : 'Zoom 1:1';
+      zoomBtn.setAttribute('aria-pressed', String(isZoomed));
+    }
+  };
+  canvas.addEventListener('click', toggleZoom);
+  zoomBtn?.addEventListener('click', toggleZoom);
 
   container.querySelector('#rev-download').addEventListener('click', () => {
     downloadScoreCardPng(canvas, r.scenarioName);

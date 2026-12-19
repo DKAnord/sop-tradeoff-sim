@@ -351,9 +351,9 @@ input[type="checkbox"] {
 }
 
 @media (max-width: 1024px) {
-  .mode-btn, .depth-btn, .pill-btn, .btn-sm, .field-input, .field-select, .toggle-row { min-height: 44px; }
+  .mode-btn, .depth-btn, .icon-btn, .pill-btn, .btn-sm, .field-input, .field-select, .toggle-row { min-height: 44px; min-width: 44px; }
   input[type="range"] { height: 44px; }
 }
-@media (max-width: 780px) {
+@media (max-width: 740px) {
   .card { scroll-margin-top: 16px; padding: 14px; }
 }

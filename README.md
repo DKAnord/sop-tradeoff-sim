@@ -8,61 +8,68 @@ An interactive, zero-dependency, browser-first **Integrated Business Planning (I
 
 ---
 
-## Progressive Disclosure: Simple on Top, Deep Underneath
+## Dual Play Style: 1-Screen Executive Simple Mode + 6-Stage Enterprise IBP Workbench
 
-ChainCraft boots directly into the **12-Month IBP Game** in **Executive (Simple)** mode so any visitor can steer a €24M European consumer goods business inside 10 seconds — while keeping a full **5-Stage Deep IBP Workbench** one click away.
+ChainCraft boots directly into the **12-Month IBP Game** in **1-Screen Executive (Simple) Mode** so any player can steer a €24M European consumer goods business inside 10 seconds — while keeping a full **6-Stage Enterprise IBP Workbench** one click away.
 
-1. **Executive (Simple) Cockpit (Default):**
-   - Pick a scenario and seed, monitor the 12-month progress strip and live supply chain shocks.
-   - Make **4 core executive calls**: Stat ↔ Sales Consensus slider, Ops Pushback 1-click Response selector, Air-Chase Expedite %, and Pricing / Markdown stance.
-   - Scan the compact 4-tier Supply Network mini-graph and live **You vs. OR Bot** scoreboard, then click **Commit Month →** or **Go Deeper: Open 5-Stage IBP Cycle ▾**.
-   - **Month-End Actuals Reveal:** Committing each month triggers an animated closing recap — *"Who was right: Stat vs. Sales?"* demand bar race, rolled-up EBT / Fill Rate / CO₂e / Trust KPIs, a **You vs. OR Bot** YTD EBT sparkline, narrative beats, a reopen chip for the previous month, and a persistent fast-play skip toggle.
-2. **Deep IBP Workbench (5-Stage Stepper):**
-   - **Stage 1 — Statistical Model Fit Arena:** Compare 5 real mathematical forecasting models (*Seasonal Naive*, *Holt-Winters ETS*, *Damped Trend*, *Driver-Regressed ML*, *Inverse-WAPE Ensemble*) with live WAPE, Bias, FVA, and P10–P50–P90 fan chart.
-   - **Stage 2 — Sales Input vs. Stat Baseline Consensus:** Audit commercial stakeholder proposals (`VP Retail & Wholesale`, `Head of D2C E-Com`, `Key Account Lead`) to uncover evidence strength (`strong` / `mixed` / `weak`), apply **Auto-Debias**, or override consensus weight per product family.
-   - **Stage 3 — Supply Graph & Operations Pushback:** Inspect the interactive 4-tier Supply Chain Graph (*Suppliers → Freight Lanes → Regional Hubs → Channels*), click any node for causal utilization impact, tune Hub Shift % & Pull-Forward %, track frozen-window Late-Churn tax, and choose from 4 Operations Pushback strategies.
-   - **Stage 4 — Zero-Plug PVM Bridge & Executive Debate:** Reconcile gap-to-budget in an exact Price–Volume–Mix waterfall (`Residual: €0.00`), weigh stances across 4 C-Suite personas (`CFO`, `CSCO`, `CCO`, `CSO`), and adopt one of 3 Pareto-ranked Pre-S&OP decision packages in one click.
-   - **Stage 5 — MBR Sign-Off, Vintage Sailing & Decision Log:** Review cumulative Vintage Forecast Value Add (FVA) vs. Late-Churn tax, inspect the `DEC-01..12` closed-loop log, and sign off the month.
+1. **1-Screen Executive (Simple) Cockpit (Default):**
+   - Fits above the `1440×900` desktop fold with zero clutter: pick a scenario and seed, monitor the 12-month progress strip, and respond to live supply chain shocks.
+   - Make **4 core executive calls**: Stat ↔ Sales Consensus slider, Air-Chase Expedite %, Ops Pushback 1-click Response selector, and Pricing / Markdown stance.
+   - Scan the compact 4-tier Supply Network mini-graph and live **You vs. OR Bot** scoreboard, then click **Commit Month →** or **Go Deeper: 6-Stage IBP ▾** (with an active-rules indicator pill whenever advanced portfolio or customer policies are engaged).
+   - **Month-End Actuals Reveal:** Committing each month triggers an animated closing recap — *"Who was right: Stat vs. Sales?"* demand bar race, rolled-up EBT / Fill Rate / CO₂e / Trust KPIs, binding bottleneck & SLA/CTS callouts, a **You vs. OR Bot** YTD EBT sparkline, narrative beats, a reopen chip for the previous month, and a persistent fast-play skip toggle.
+2. **Full 6-Stage Enterprise IBP Workbench (`Go Deeper: 6-Stage IBP`):**
+   - **Stage 1 — Portfolio & SKU Rationalization:** Prune the `1,200`-SKU 80/20 assortment tail (`0–35%` cut) along an interactive Pareto & complexity curve (balancing lost tail demand, substitution halo transfer, WAPE noise reduction, and changeover/slot relief), set the **NPI Hero Capsule Gate** (*Full Launch*, *Phased Top-Doors Drop*, *Defer NPI & Protect Core*), and choose **Master-Carton Pre-Pack Standardization** (*Flexible Eaches*, *Balanced Packs*, *Strict Pre-Pack*).
+   - **Stage 2 — Statistical Model Fit Arena:** Compare 5 mathematical forecasting models (*Seasonal Naive*, *Holt-Winters ETS*, *Damped Trend*, *Driver-Regressed ML*, *Inverse-WAPE Ensemble*) with live WAPE, Bias, Gross FVA, SKU-pruning WAPE bonus, and P10–P50–P90 fan chart.
+   - **Stage 3 — Sales Consensus & Bias Audit:** Audit commercial stakeholder proposals (`VP Retail & Wholesale`, `Head of D2C E-Com`, `Key Account Lead`) to uncover evidence strength (`strong` / `mixed` / `weak`), detect opposing family bias masking, apply **Auto-Debias**, or override consensus weight per product family.
+   - **Stage 4 — Supply Network, 5-Constraint Shadow-Price Tower & Ops Pushback:** Inspect the interactive 4-tier Supply Chain Graph (*Suppliers → Freight Lanes → Regional Hubs → Channels*) alongside the **5-Constraint Binding & Shadow-Price Tower** (*Tier-2 Specialty Material Quota*, *Factory Line Hours*, *Regional DC Pallet Slots*, *DC Pick-Pack Wave Labor*, and *Working Capital & Green Corridor Covenant*), tune Hub Shift % & Pull-Forward %, and choose from 4 Operations Pushback strategies.
+   - **Stage 5 — Customer Selection & Cost-to-Serve (CTS) Allocation:** Compare **Gross-to-Pocket Margin** (net of Pick-Pack labor, Returns, Last-Mile freight, and DSO working-capital carry) and **OTIF SLA floors** across 4 customer tiers (*D2C Flagship E-Com*, *Strategic Key Accounts — 95% OTIF SLA*, *Specialty & Boutiques — 90% SLA*, *Off-Price & Distributors*). Choose between *Pro-Rata Fair Share*, *Pocket-Margin & SLA LP*, *Wholesale SLA Shield*, *D2C Cash First*, or custom `0–100` account priority sliders.
+   - **Stage 6 — Zero-Plug PVM Bridge, C-Suite Debate & MBR Sign-Off:** Reconcile gap-to-budget in an exact Price–Volume–Mix waterfall (`Residual: €0.00`), weigh stances across 4 C-Suite personas (`CFO`, `CSCO`, `CCO`, `CSO`), adopt one of 3 Pareto-ranked Pre-S&OP decision packages in one click, review cumulative Vintage Sailing FVA vs. canonical Late-Churn tax and the `DEC-01..12` closed-loop log, and sign off the month.
 3. **Boardroom End-of-Year Review & Score Card Studio:**
-   - Full **You vs. OR Optimizer Bot** scorecard (`S+` to `D` rank, executive archetype, EBT, Working Capital, Fill Rate, CO₂e, Net FVA, Org Alignment), Vintage FVA family accountability, closed-loop decision post-mortem, Top 3 Coaching Insights, and a local `1200×675` Canvas PNG export.
-4. **Sandbox Explorable:**
-   - Sweep 5 operational levers plus **Sales Bias %** and **Auto-Debias** across 4 shock presets, watching hundreds of policies map onto live **EBT vs. CO₂e** and **EBT vs. Working Capital** Pareto frontiers with a 12-month trajectory chart.
+   - Full **You vs. Shadow OR Optimizer Bot** scorecard (`S+` to `D` rank, executive archetype, Annual EBT, Working Capital, Fill Rate, Customer OTIF Chargebacks, Active Portfolio SKUs, Freight CO₂e, Net Vintage FVA, Org Alignment), Vintage FVA family accountability, closed-loop decision post-mortem, Top 3 Coaching Insights, and a local `1200×675` Canvas PNG export.
+4. **Sandbox Explorable (with Collapsible Advanced Accordion):**
+   - Sweep core operational levers plus **Sales Bias %** and **Auto-Debias** across 4 shock presets, and expand **Advanced: Portfolio, Constraints & Customer Mix** (*Long-Tail SKU Cut*, *Customer Allocation Rule*, *Tier-2 Material Quota*) to watch policies map live onto **EBT vs. CO₂e** and **EBT vs. Working Capital** Pareto frontiers with a 12-month trajectory chart.
 
 ---
 
-## 5-Stage IBP Cycle Architecture
+## 6-Stage Enterprise IBP Cycle Architecture
 
 ```mermaid
 flowchart LR
-  S1["Stage 1: Statistical Arena<br/>5 Real Models & Fan Chart"] --> S2["Stage 2: Demand Consensus<br/>Audit Evidence & Debias"]
-  S2 --> S3["Stage 3: Supply Graph & Ops<br/>Hubs, Lanes & Pushback"]
-  S3 --> S4["Stage 4: Zero-Plug PVM Bridge<br/>4 C-Suite & Pre-S&OP Options"]
-  S4 --> S5["Stage 5: MBR Sign-Off<br/>Vintage FVA & DEC Log"]
-  S5 -->|"Closed-Loop Feedback<br/>Trust, Bias & Late-Churn"| S1
+  S1["Stage 1: Portfolio & SKU<br/>80/20 Tail Cut, NPI & Pre-Pack"] --> S2["Stage 2: Statistical Arena<br/>5 Models & P10-P90 Fan"]
+  S2 --> S3["Stage 3: Sales Consensus<br/>Evidence Audit & Debias"]
+  S3 --> S4["Stage 4: 5-Constraint Tower<br/>Supply Graph & Shadow €"]
+  S4 --> S5["Stage 5: Customer & CTS<br/>Pocket Margin & 95% SLA"]
+  S5 --> S6["Stage 6: PVM & MBR Sign-Off<br/>€0.00 Bridge & Vintage FVA"]
+  S6 -->|"Closed-Loop Feedback<br/>Trust, Bias, SLA & Late-Churn"| S1
 ```
 
-Every simulation, statistical, optimization, graph, and financial reconciliation module under `src/engine/` is pure ESM shared identically between the browser UI and `node --test`.
+Every simulation, portfolio, constraint shadow-price, customer Cost-to-Serve, statistical, optimization, graph, and financial reconciliation module under `src/engine/` is pure ESM shared identically between the browser UI and `node --test`.
 
 ---
 
 ## Core Physics & Mathematical Formulations
 
-### 1. Statistical Forecasting & Forecast Value Add (FVA)
+### 1. Portfolio Pareto, Multi-Constraint Shadow Prices & Cost-to-Serve
+- **80/20 Assortment Rationalization (`1,200` baseline SKUs):** Pruning low-velocity tail SKUs removes noisy demand (`WAPE` bonus up to `-1.15 pp`), releases factory changeover hours and DC pallet slots, and transfers a decaying substitution halo onto surviving Core and Seasonal SKUs (`12%–20%` optimal pruning zone).
+- **5 Simultaneous Binding Constraints:** Evaluates *Tier-2 Material Quota*, *Factory Line Hours*, *DC Pallet Slots*, *DC Pick-Pack Wave Labor* (where single-piece D2C eaches require `3.0×` labor touches vs. master-carton pre-packs), and *Working Capital / Carbon Covenants*, surfacing marginal LP shadow prices (`€/unit`) when utilization reaches `90%`.
+- **Customer Cost-to-Serve & OTIF Chargebacks:** Deducts per-unit pick-pack labor, return handling, last-mile delivery, and WACC-weighted DSO receivables carry from gross margin to compute true **Pocket Margin**, while enforcing `95%` Key Account (`€11.50/short unit`) and `90%` Specialty Boutique (`€4.00/short unit`) OTIF SLA floors.
+
+### 2. Statistical Forecasting & Forecast Value Add (FVA)
 All five models execute live against generated multi-year seasonal history for 3 product families (*Core Essentials*, *Seasonal Line*, *Hero Launches*):
 - **WAPE:** `WAPE = Σ |Actual − Forecast| / Σ Actual`
 - **Bias:** `Bias = Σ (Forecast − Actual) / Σ Actual`
 - **Gross FVA vs. Naive:** `FVA = WAPE(Naive) − WAPE(Model)` (positive = value added in percentage points)
 - **Inverse-WAPE Ensemble:** Weighted blend of ETS, Damped Trend, and Driver-Regressed ML using `wᵢ = (1 / max(WAPEᵢ, ε)) / Σ (1 / max(WAPEⱼ, ε))`
-- **Vintage Sailing Net FVA:** Tracks forecast accuracy across horizons minus one canonical frozen-window Late-Churn penalty (`Net FVA = Gross FVA − Late-Churn Tax`), reconciled to the exact Euro across Stages 3–5, Coaching Insights, and the Score Card
+- **Vintage Sailing Net FVA:** Tracks forecast accuracy across horizons minus one canonical frozen-window Late-Churn penalty (`Net FVA = Gross FVA − Late-Churn Tax`), reconciled to the exact Euro across all stages, Coaching Insights, and the Score Card.
 
-### 2. Zero-Plug Price–Volume–Mix (PVM) Financial Bridge
-Month-level EBT variance vs. target budget reconciles identically through price, volume, mix, freight/expedite, markdown, holding/WACC, carbon, ops response, shock action fees, and canonical late-churn tax:
+### 3. Zero-Plug Price–Volume–Mix (PVM) Financial Bridge
+Month-level EBT variance vs. target budget reconciles identically through price, volume, mix, portfolio & customer CTS/SLA adjustments, freight/expedite, markdown, holding/WACC, carbon, ops response, shock action fees, and canonical late-churn tax:
 
 ```text
 EBT(Actual) − EBT(Budget) = Σ Bridge Steps    |    Residual = €0.00
 ```
 
-### 3. GLEC Freight Emissions & EU ETS Pricing
+### 4. GLEC Freight Emissions & EU ETS Pricing
 Baseline synthetic enterprise: **€24M annual revenue** (600,000 units/yr, blended €40 ASP, €18 landed COGS, 1.6 kg packaged mass/unit).
 
 | Mode | Base Freight | Emission Factor | Per-Unit CO₂e | Carbon Cost (@ €85/tCO₂e) |
@@ -85,7 +92,7 @@ python3 -m http.server 8093
 
 Open `http://localhost:8093`.
 
-Keyboard shortcuts: `1` 12-Month IBP Game · `2` Sandbox Explorable · `D` Toggle Executive / Deep Workbench · `T` Toggle Light / Dark theme.
+Keyboard shortcuts: `1` 12-Month IBP Game · `2` Sandbox Explorable · `D` Toggle Executive / Deep 6-Stage Workbench · `T` Toggle Light / Dark theme.
 
 ## Verification & Checks
 

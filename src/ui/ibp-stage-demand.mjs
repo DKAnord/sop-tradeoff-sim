@@ -1,7 +1,7 @@
 /**
- * ChainCraft — Deep IBP Workbench Stages 1 & 2 (Demand Planning)
- * Stage 1: Statistical Model Fit Arena (5 real models + P10–P90 fan chart)
- * Stage 2: Sales Input vs. Stat Baseline Consensus, Evidence Audit & Auto-Debias
+ * ChainCraft — Deep IBP Workbench Stages 2 & 3 (Demand Planning)
+ * Stage 2: Statistical Model Fit Arena (5 real models + P10–P90 fan chart)
+ * Stage 3: Sales Input vs. Stat Baseline Consensus, Evidence Audit & Auto-Debias
  */
 
 import { iconSvg } from './icons.mjs';
@@ -33,24 +33,30 @@ function humanizeFamilies(ids, proposals) {
   return ids.map((id) => lookup[id] || FAMILY_LABELS[id] || id).join(', ');
 }
 
-function renderStage1Arena(container, ctx) {
-  const { preview, decision, onSelectModel, onNextStage } = ctx;
+function renderStage2Arena(container, ctx) {
+  const { preview, onSelectModel, onPrevStage, onNextStage } = ctx;
   const arena = preview.arena;
   const sel = preview.selectedModel;
+  const wapeBonusPp = Number(arena.effectiveWapeDeltaPp ?? sel.effectiveWapeDeltaPp ?? preview.portfolio?.wapeDeltaPp ?? 0);
+  const effWapeOf = (m) => Number(m.effectiveWapePct ?? Math.max(3.5, Number(m.wapePct ?? 0) + wapeBonusPp));
+  const recName = arena.models.find((m) => m.id === arena.recommendedModelId)?.shortName || 'Ensemble';
 
   container.innerHTML = `
     <div class="ibp-stage-grid">
       <div class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">${iconSvg('cpu', 17)} Stage 1 · Statistical Model Fit Arena</h2>
+            <h2 class="card-title">${iconSvg('cpu', 17)} Stage 2 · Statistical Model Fit Arena</h2>
             <p class="card-subtitle">Expanding 1-step holdout backtest across 3 product families. Select a model to set your statistical baseline.</p>
           </div>
-          <span class="badge badge-cobalt">Recommended: ${escapeHtml(arena.models.find((m) => m.id === arena.recommendedModelId)?.shortName || 'Ensemble')}</span>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            ${wapeBonusPp < -0.005 ? `<span class="badge badge-good">SKU Pruning Bonus: ${formatSignedPp(wapeBonusPp, 2)} WAPE</span>` : ''}
+            <span class="badge badge-cobalt">Recommended: ${escapeHtml(recName)}</span>
+          </div>
         </div>
 
         <div class="table-scroll">
-          <table class="data-table" id="s1-model-table">
+          <table class="data-table" id="s2-model-table">
             <thead>
               <tr>
                 <th>Model</th>
@@ -78,7 +84,7 @@ function renderStage1Arena(container, ctx) {
                         <span style="font-size:0.8rem;color:var(--ink-muted);white-space:normal;max-width:290px;font-weight:400">${escapeHtml(m.description)}</span>
                       </button>
                     </td>
-                    <td><strong>${formatPct(m.wapePct, 2)}</strong></td>
+                    <td><strong>${formatPct(effWapeOf(m), 2)}</strong></td>
                     <td>${formatSignedPct(m.biasPct, 1)}</td>
                     <td><span class="badge ${fvaCls}">${formatSignedPp(m.fvaVsNaivePp)}</span></td>
                     <td><strong>${formatUnits(m.totalUnits)}</strong></td>
@@ -96,19 +102,20 @@ function renderStage1Arena(container, ctx) {
             <h2 class="card-title">${iconSvg('trending', 17)} P10–P50–P90 Confidence Fan</h2>
             <p class="card-subtitle">Active baseline: <strong>${escapeHtml(sel.name)}</strong> (${formatUnits(sel.totalUnits)} u this month) vs. raw Sales input (${formatUnits(preview.salesInputs.totalSalesUnits)} u).</p>
           </div>
-          <span class="badge badge-neutral">Split: ${formatUnits(sel.forecastByFamily.core)} / ${formatUnits(sel.forecastByFamily.seasonal)} / ${formatUnits(sel.forecastByFamily.hero)}</span>
+          <span class="badge badge-neutral" title="Core Essentials / Seasonal Line / Hero Launches">Split: ${formatUnits(sel.forecastByFamily.core)} / ${formatUnits(sel.forecastByFamily.seasonal)} / ${formatUnits(sel.forecastByFamily.hero)}</span>
         </div>
-        <div id="s1-fan-chart"></div>
+        <div id="s2-fan-chart"></div>
       </div>
 
       <div class="card-subtle" style="grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
-        <span style="font-size:0.84rem;color:var(--ink-secondary)">Baseline selected: <strong>${escapeHtml(sel.name)}</strong> · WAPE ${formatPct(sel.wapePct, 2)} · Model ID <code>${escapeHtml(decision.modelId)}</code></span>
-        <button type="button" class="btn btn-primary" id="s1-next">Stage 2: Demand Consensus ${iconSvg('chevronRight', 16)}</button>
+        <button type="button" class="btn" id="s2-prev">← Stage 1: Portfolio &amp; SKU</button>
+        <span style="font-size:0.84rem;color:var(--ink-secondary)">Baseline selected: <strong>${escapeHtml(sel.name)}</strong> · WAPE ${formatPct(effWapeOf(sel), 2)}${wapeBonusPp < -0.005 ? ` (${formatSignedPp(wapeBonusPp, 2)} pruning)` : ''}</span>
+        <button type="button" class="btn btn-primary" id="s2-next">Stage 3: Sales Consensus ${iconSvg('chevronRight', 16)}</button>
       </div>
     </div>
   `;
 
-  renderForecastFanChart(container.querySelector('#s1-fan-chart'), {
+  renderForecastFanChart(container.querySelector('#s2-fan-chart'), {
     bandByMonth: sel.bandByMonth,
     actuals: sel.bandByMonth.map((b) => b.priorYrActual),
     selectedModelName: sel.shortName || sel.name,
@@ -125,18 +132,21 @@ function renderStage1Arena(container, ctx) {
     btn.addEventListener('click', () => onSelectModel(btn.dataset.modelId));
   });
 
-  container.querySelector('#s1-next').addEventListener('click', onNextStage);
+  container.querySelector('#s2-prev').addEventListener('click', onPrevStage);
+  container.querySelector('#s2-next').addEventListener('click', onNextStage);
 }
 
-function renderStage2Consensus(container, ctx) {
+function renderStage3Consensus(container, ctx) {
   const {
     preview, decision, onSalesWeightChange, onFamilyWeightChange, onResetFamilyWeights,
     onToggleAutoDebias, onAuditProposal, onPrevStage, onNextStage,
   } = ctx;
   const cons = preview.consensus;
-  const proposals = preview.salesInputs.proposals;
+  const proposals = cons.prunedProposals || preview.salesInputs.proposals;
   const auditedSet = new Set(decision.auditedIds || []);
-  const trustPct = Math.round(cons.nextTrust ?? 72);
+  const trustPct = Math.round(cons.projectedTrust ?? cons.nextTrust ?? 72);
+  const trustDelta = Number(cons.projectedTrustDelta ?? cons.trustDelta ?? 0);
+  const trustDeltaTxt = `${trustDelta >= 0 ? '+' : ''}${Math.abs(trustDelta - Math.round(trustDelta)) < 0.05 ? Math.round(trustDelta) : trustDelta.toFixed(1)}`;
   const biasSev = cons.biasSeverity || (Math.abs(cons.maxAbsFamilyBiasPct ?? cons.biasWarningPct ?? 0) >= 10 ? 'red' : Math.abs(cons.maxAbsFamilyBiasPct ?? cons.biasWarningPct ?? 0) >= 6 ? 'amber' : 'ok');
   const biasBadge = biasSev === 'red' ? 'badge-risk' : biasSev === 'amber' ? 'badge-warn' : 'badge-good';
   const showMaxBias = cons.hasBiasOffsetMasking || (biasSev !== 'ok' && cons.maxAbsFamilyBiasPct != null);
@@ -149,12 +159,12 @@ function renderStage2Consensus(container, ctx) {
       <div class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">${iconSvg('users', 17)} Stage 2 · Sales Input vs. Stat Baseline Consensus</h2>
+            <h2 class="card-title">${iconSvg('users', 17)} Stage 3 · Sales Input vs. Stat Baseline Consensus</h2>
             <p class="card-subtitle">Audit commercial proposals to reveal evidence quality, enable Auto-Debias governance, or tune weights per product family.</p>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
-            <span class="badge ${biasBadge}" id="s2-bias-pill"${biasTip ? ` title="${escapeHtml(biasTip)}"` : ''}>Bias: ${formatSignedPct(cons.biasWarningPct, 1)}${showMaxBias ? ` (max ${formatPct(Math.abs(cons.maxAbsFamilyBiasPct), 1)})` : ''}</span>
-            <span class="badge badge-cobalt" id="s2-trust-pill">Trust: ${trustPct}/100 (${cons.trustDelta >= 0 ? '+' : ''}${Math.round(cons.trustDelta)})</span>
+            <span class="badge ${biasBadge}" id="s3-bias-pill"${biasTip ? ` title="${escapeHtml(biasTip)}"` : ''}>Bias: ${formatSignedPct(cons.biasWarningPct, 1)}${showMaxBias ? ` (max ${formatPct(Math.abs(cons.maxAbsFamilyBiasPct), 1)})` : ''}</span>
+            <span class="badge badge-cobalt" id="s3-trust-pill">Trust: ${trustPct}/100 (${trustDeltaTxt})</span>
           </div>
         </div>
 
@@ -162,19 +172,19 @@ function renderStage2Consensus(container, ctx) {
           <div class="card-subtle">
             <div class="lever-item">
               <div class="lever-top">
-                <label class="lever-label" for="s2-global-weight">Default Stat ↔ Sales Weight</label>
-                <span class="lever-val tabular" id="s2-global-val">${Math.round(decision.salesWeightPct)}% Sales</span>
+                <label class="lever-label" for="s3-global-weight">Default Stat ↔ Sales Weight</label>
+                <span class="lever-val tabular" id="s3-global-val">${Math.round(decision.salesWeightPct)}% Sales</span>
               </div>
-              <input id="s2-global-weight" type="range" min="0" max="100" step="5" value="${Math.round(decision.salesWeightPct)}" />
+              <input id="s3-global-weight" type="range" min="0" max="100" step="5" value="${Math.round(decision.salesWeightPct)}" />
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px">
                 <p class="lever-help" style="margin:0">0% = pure statistical baseline · 100% = full Sales weight. Dragging resets family overrides.</p>
                 ${overrideCount > 0
-                  ? `<button type="button" class="btn btn-sm" id="s2-reset-families">Reset families to global (${overrideCount})</button>`
+                  ? `<button type="button" class="btn btn-sm" id="s3-reset-families">Reset families to global (${overrideCount})</button>`
                   : ''}
               </div>
             </div>
-            <label class="toggle-row" for="s2-autodebias" style="margin-top:10px">
-              <input id="s2-autodebias" type="checkbox" ${decision.autoDebias ? 'checked' : ''} />
+            <label class="toggle-row" for="s3-autodebias" style="margin-top:10px">
+              <input id="s3-autodebias" type="checkbox" ${decision.autoDebias ? 'checked' : ''} />
               <span class="toggle-copy">
                 <strong>Auto-Debias Governance</strong>
                 <span>Clips chronic stakeholder optimism/sandbagging while keeping strong evidence intact.</span>
@@ -192,11 +202,11 @@ function renderStage2Consensus(container, ctx) {
               <div class="meter-track"><div class="meter-fill ${trustPct < 55 ? 'is-red' : trustPct < 70 ? 'is-amber' : ''}" style="width:${Math.max(4, Math.min(100, trustPct))}%"></div></div>
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:0.8rem">
-              <span class="badge badge-good">Touchless: ${escapeHtml(humanizeFamilies(cons.touchlessFamilies, proposals))}</span>
-              <span class="badge badge-warn">Exception: ${escapeHtml(humanizeFamilies(cons.exceptionFamilies, proposals))}</span>
+              <span class="badge badge-good" style="white-space:normal;max-width:100%">Touchless: ${escapeHtml(humanizeFamilies(cons.touchlessFamilies, proposals))}</span>
+              <span class="badge badge-warn" style="white-space:normal;max-width:100%">Exception: ${escapeHtml(humanizeFamilies(cons.exceptionFamilies, proposals))}</span>
               <span class="badge badge-neutral">Eff. Sales share: ${formatPct(cons.effectiveSalesSharePct, 0)}</span>
             </div>
-            <p class="lever-help" id="s2-fva-risk-note">${escapeHtml(cons.fvaRiskNote || 'Review stakeholder evidence before locking commercial overrides.')}</p>
+            <p class="lever-help" id="s3-fva-risk-note">${escapeHtml(cons.fvaRiskNote || 'Review stakeholder evidence before locking commercial overrides.')}</p>
           </div>
         </div>
 
@@ -206,21 +216,26 @@ function renderStage2Consensus(container, ctx) {
             const ev = EVIDENCE_META[p.evidenceQuality] || EVIDENCE_META.mixed;
             const hasOverride = Object.prototype.hasOwnProperty.call(overrides, p.familyId);
             const famWeight = hasOverride ? overrides[p.familyId] : decision.salesWeightPct;
-            const consUnits = cons.consensusByFamily?.[p.familyId] ?? p.statUnits;
-            const debiasedUnits = cons.debiasedByFamily?.[p.familyId] ?? p.salesUnits;
+            const statU = p.statUnits;
+            const salesU = p.salesUnits;
+            const debiasedUnits = cons.debiasedByFamily?.[p.familyId] ?? p.debiasedUnits ?? salesU;
+            const consUnits = cons.consensusByFamily?.[p.familyId] ?? statU;
+            const debiasDelta = Math.round(debiasedUnits - salesU);
+            const deltaPct = statU > 0 ? ((salesU - statU) / statU) * 100 : (p.deltaPct ?? 0);
+            const famLabel = p.familyName || FAMILY_LABELS[p.familyId] || 'Product Family';
             return `
               <div class="proposal-card ${isAudited ? 'is-audited' : ''}">
                 <div class="proposal-head">
                   <div>
                     <strong style="font-size:0.9rem">${escapeHtml(p.stakeholderName)}</strong>
-                    <div class="card-subtitle">${escapeHtml(p.familyName)}</div>
+                    <div class="card-subtitle">${escapeHtml(famLabel)}</div>
                   </div>
-                  <span class="badge ${p.deltaPct > 8 ? 'badge-warn' : p.deltaPct < -4 ? 'badge-cobalt' : 'badge-neutral'}">${formatSignedPct(p.deltaPct, 1)}</span>
+                  <span class="badge ${deltaPct > 8 ? 'badge-warn' : deltaPct < -4 ? 'badge-cobalt' : 'badge-neutral'}">${formatSignedPct(deltaPct, 1)}</span>
                 </div>
                 <div class="proposal-metrics">
-                  <div>Stat: <strong>${formatUnits(p.statUnits)}</strong></div>
-                  <div>Sales: <strong>${formatUnits(p.salesUnits)}</strong></div>
-                  <div>Debiased: <strong>${formatUnits(debiasedUnits)}</strong></div>
+                  <div>Stat: <strong>${formatUnits(statU)}</strong></div>
+                  <div>Sales: <strong>${formatUnits(salesU)}</strong></div>
+                  <div>Debiased: <strong>${formatUnits(debiasedUnits)}</strong>${debiasDelta !== 0 ? ` <span style="color:var(--ink-muted)">(${debiasDelta > 0 ? '+' : '-'}${formatUnits(Math.abs(debiasDelta))})</span>` : ''}</div>
                   <div>Consensus: <strong>${formatUnits(consUnits)}</strong></div>
                 </div>
                 <div class="card-subtitle" style="font-variant-numeric:tabular-nums">Hist Bias: <strong>${formatSignedPct(p.historicalBiasPct, 1)}</strong></div>
@@ -230,10 +245,10 @@ function renderStage2Consensus(container, ctx) {
                   : `<button type="button" class="btn btn-sm" data-audit-id="${escapeHtml(p.stakeholderId)}">${iconSvg('search', 14)} Audit Evidence</button>`}
                 <div class="lever-item" style="margin-top:auto">
                   <div class="lever-top">
-                    <label class="lever-label" style="font-size:0.8rem" for="s2-fw-${p.familyId}">Family Weight ${hasOverride ? '<span class="badge badge-cobalt">Override</span>' : ''}</label>
-                    <span class="lever-val tabular" style="font-size:0.8rem" id="s2-fw-val-${p.familyId}">${Math.round(famWeight)}% Sales</span>
+                    <label class="lever-label" style="font-size:0.8rem" for="s3-fw-${escapeHtml(p.familyId)}">Family Weight ${hasOverride ? '<span class="badge badge-cobalt">Override</span>' : ''}</label>
+                    <span class="lever-val tabular" style="font-size:0.8rem" id="s3-fw-val-${escapeHtml(p.familyId)}">${Math.round(famWeight)}% Sales</span>
                   </div>
-                  <input id="s2-fw-${p.familyId}" data-family-weight="${p.familyId}" type="range" min="0" max="100" step="5" value="${Math.round(famWeight)}" />
+                  <input id="s3-fw-${escapeHtml(p.familyId)}" data-family-weight="${escapeHtml(p.familyId)}" type="range" min="0" max="100" step="5" value="${Math.round(famWeight)}" />
                 </div>
               </div>`;
           }).join('')}
@@ -241,22 +256,23 @@ function renderStage2Consensus(container, ctx) {
       </div>
 
       <div class="card-subtle" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
-        <button type="button" class="btn" id="s2-prev">← Stage 1: Model Arena</button>
-        <button type="button" class="btn btn-primary" id="s2-next">Stage 3: Supply Graph &amp; Ops ${iconSvg('chevronRight', 16)}</button>
+        <button type="button" class="btn" id="s3-prev">← Stage 2: Statistical Fit</button>
+        <button type="button" class="btn btn-primary" id="s3-next">Stage 4: Constraints &amp; Ops ${iconSvg('chevronRight', 16)}</button>
       </div>
     </div>
   `;
 
-  container.querySelector('#s2-global-weight').addEventListener('change', (e) => {
+  container.querySelector('#s3-global-weight').addEventListener('change', (e) => {
     onSalesWeightChange(Number(e.target.value));
   });
-  container.querySelector('#s2-global-weight').addEventListener('input', (e) => {
-    container.querySelector('#s2-global-val').textContent = `${e.target.value}% Sales`;
+  container.querySelector('#s3-global-weight').addEventListener('input', (e) => {
+    container.querySelector('#s3-global-val').textContent = `${e.target.value}% Sales`;
+    ctx.onDraftDecision?.({ salesWeightPct: Number(e.target.value), familyWeights: {} });
   });
-  container.querySelector('#s2-reset-families')?.addEventListener('click', () => {
+  container.querySelector('#s3-reset-families')?.addEventListener('click', () => {
     if (typeof onResetFamilyWeights === 'function') onResetFamilyWeights();
   });
-  container.querySelector('#s2-autodebias').addEventListener('change', (e) => {
+  container.querySelector('#s3-autodebias').addEventListener('change', (e) => {
     onToggleAutoDebias(Boolean(e.target.checked));
   });
   container.querySelectorAll('[data-audit-id]').forEach((btn) => {
@@ -265,22 +281,23 @@ function renderStage2Consensus(container, ctx) {
   container.querySelectorAll('[data-family-weight]').forEach((input) => {
     const fid = input.dataset.familyWeight;
     input.addEventListener('input', (e) => {
-      const lbl = container.querySelector(`#s2-fw-val-${fid}`);
+      const lbl = container.querySelector(`#s3-fw-val-${fid}`);
       if (lbl) lbl.textContent = `${e.target.value}% Sales`;
+      ctx.onDraftDecision?.({ familyWeights: { ...overrides, [fid]: Number(e.target.value) } });
     });
     input.addEventListener('change', (e) => {
       onFamilyWeightChange(fid, Number(e.target.value));
     });
   });
 
-  container.querySelector('#s2-prev').addEventListener('click', onPrevStage);
-  container.querySelector('#s2-next').addEventListener('click', onNextStage);
+  container.querySelector('#s3-prev').addEventListener('click', onPrevStage);
+  container.querySelector('#s3-next').addEventListener('click', onNextStage);
 }
 
 /**
- * Render Stage 1 (Statistical Model Arena) or Stage 2 (Consensus & Evidence Audit).
+ * Render Stage 2 (Statistical Model Fit Arena) or Stage 3 (Sales Consensus & Evidence Audit).
  */
-export function renderDemandStage(container, ctx) {
-  if (ctx.stage === 2) renderStage2Consensus(container, ctx);
-  else renderStage1Arena(container, ctx);
+export function renderDemandStage(host, ctx) {
+  if (ctx.stage === 3) renderStage3Consensus(host, ctx);
+  else renderStage2Arena(host, ctx);
 }
