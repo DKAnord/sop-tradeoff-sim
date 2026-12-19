@@ -18,7 +18,11 @@ import { renderDemandStage } from './ibp-stage-demand.mjs';
 import { renderOpsStage, buildOpsImpactChips } from './ibp-stage-ops.mjs';
 import { renderReconcileStage } from './ibp-stage-reconcile.mjs';
 import { renderBoardroomReview } from './game-review.mjs';
-import { buildLastMonthChip, readSkipRecapsPref, renderMonthCloseModal, saveSkipRecapsPref } from './month-close.mjs';
+import { readSkipRecapsPref, renderMonthCloseModal, saveSkipRecapsPref } from './month-close.mjs';
+import {
+  createSessionStore, formatRunMonthLabel, buildMetaBarHtml,
+  parseValidSeed, buildMonthTrackHtml, buildShockBannerHtml, bindMetaBarEvents,
+} from './run-sessions.mjs';
 
 const STAGES = [
   { num: 1, title: 'Statistical Fit', sub: '5 models & fan' }, { num: 2, title: 'Sales Consensus', sub: 'Audit & debias' },
@@ -26,37 +30,6 @@ const STAGES = [
   { num: 5, title: 'MBR Sign-Off', sub: 'Vintage & DEC log' },
 ];
 const MD_OPTIONS = Object.values(MARKDOWN_ACTIONS);
-
-const parseValidSeed = (raw) => {
-  const s = String(raw ?? '').trim();
-  if (!/^\d+$/.test(s)) return null;
-  const n = Number(s);
-  return Number.isSafeInteger(n) && n >= 1 && n <= 99999 ? n : null;
-};
-
-const buildMonthTrack = (game) => {
-  const pips = MONTH_NAMES.map((label, idx) => {
-    const isShock = Boolean(game.scenario.shocksByMonth?.[idx]);
-    const cls = idx < game.monthIndex ? 'is-done' : idx === game.monthIndex ? 'is-current' : '';
-    const st = idx < game.monthIndex ? 'completed' : idx === game.monthIndex ? 'current' : 'upcoming';
-    return `<div class="month-pip ${cls}${isShock ? ' is-shock' : ''}" title="${label}${isShock ? ' — Shock event' : ''}" aria-label="${label} (${st}${isShock ? ', shock event' : ''})">${label}</div>`;
-  }).join('');
-  return `<div class="month-track" aria-label="12 month progress">${pips}</div>`;
-};
-
-function buildShockBanner(shock, activeOptId) {
-  if (!shock) return '';
-  const opts = shock.options.map((o) => `<button type="button" class="shock-option ${o.id === activeOptId ? 'is-selected' : ''}" data-shock-opt="${escapeHtml(o.id)}" aria-pressed="${o.id === activeOptId}"><strong style="font-size:0.82rem">${escapeHtml(o.label)}</strong><span style="font-size:0.8rem;color:var(--ink-secondary)">${escapeHtml(o.detail)}</span></button>`).join('');
-  return `<div class="shock-banner ${shock.severity === 'risk' ? 'is-risk' : ''}" role="region" aria-label="Active supply chain shock"><div class="lever-top" style="flex-wrap:wrap;gap:8px"><strong style="font-size:0.96rem;display:inline-flex;align-items:center;gap:7px">${iconSvg('alert', 17)} ${escapeHtml(shock.title)}</strong><span class="badge ${shock.severity === 'risk' ? 'badge-risk' : 'badge-warn'}">${escapeHtml(shock.badge)}</span></div><p style="font-size:0.84rem;line-height:1.45">${escapeHtml(shock.summary)}</p><div class="shock-options">${opts}</div></div>`;
-}
-
-function buildMetaBar(ui) {
-  const scBtns = SCENARIOS.map((sc) => {
-    const act = ui.scenarioId === sc.id;
-    return `<button type="button" class="pill-btn ${act ? 'is-active' : ''}" data-scenario="${escapeHtml(sc.id)}" aria-pressed="${act}" title="${escapeHtml(sc.subtitle)}">${escapeHtml(sc.name)}</button>`;
-  }).join('');
-  return `<div class="exec-meta-bar"><div class="scenario-picker-row" role="group" aria-label="Game scenarios">${scBtns}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${buildLastMonthChip(ui.lastMonthResult)}<label for="gm-seed-input" style="font-size:0.8rem;font-weight:620;color:var(--ink-muted)">Seed</label><input id="gm-seed-input" type="number" min="1" max="99999" step="1" inputmode="numeric" value="${ui.seed}" class="field-input field-input-seed tabular${ui.seedError ? ' is-invalid' : ''}" aria-describedby="gm-seed-error" aria-invalid="${Boolean(ui.seedError)}" /><button type="button" class="btn btn-sm" id="gm-shuffle" title="Shuffle deterministic seed">Shuffle</button><button type="button" class="btn btn-sm" id="gm-restart">${iconSvg('reset', 14)} Restart</button><span id="gm-seed-error" class="field-error" role="alert"${ui.seedError ? '' : ' hidden'}>${escapeHtml(ui.seedError || '')}</span></div></div>`;
-}
 
 function buildScoreboardRows(game, preview) {
   const { projectedMetrics: pm, botPreview: bp } = preview;
@@ -83,17 +56,39 @@ function buildOpsButtons(constraints, selectedId) {
  * Create and mount the 12-Month IBP Control Tower Cockpit into `rootEl`.
  */
 export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {}) {
-  const initGame = createIbpGame({ scenarioId: SCENARIOS[0].id, seed: SCENARIOS[0].defaultSeed });
+  const sessions = createSessionStore(SCENARIOS);
+  const savedActiveId = sessions.getActiveScenarioId();
+  const savedSlot = savedActiveId ? sessions.load(savedActiveId) : null;
+  const fallbackSc = SCENARIOS.find((s) => s.id === savedActiveId) || SCENARIOS[0];
+  const initGame = savedSlot?.game || createIbpGame({ scenarioId: fallbackSc.id, seed: fallbackSc.defaultSeed });
   const ui = {
-    scenarioId: SCENARIOS[0].id, seed: SCENARIOS[0].defaultSeed, seedError: '',
-    game: initGame, decision: getDefaultMonthDecision(initGame), adoptedPackageId: null,
-    depth: 'simple', stage: 1, selectedNodeId: null,
-    lastMonthResult: null, showMonthClose: false, skipRecaps: readSkipRecapsPref(),
+    scenarioId: savedSlot?.scenarioId || fallbackSc.id, seed: savedSlot?.seed || fallbackSc.defaultSeed, seedError: '',
+    game: initGame, decision: savedSlot?.decision || getDefaultMonthDecision(initGame),
+    adoptedPackageId: savedSlot?.adoptedPackageId || null, depth: 'simple', stage: savedSlot?.stage || 1,
+    selectedNodeId: savedSlot?.selectedNodeId || null, lastMonthResult: savedSlot?.lastMonthResult || null,
+    showMonthClose: false, skipRecaps: readSkipRecapsPref(), confirmAction: null, sessionNotice: '',
     cardTheme: document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light',
   };
+  let confirmTimer = 0;
 
+  const hasMidRunProgress = () => Boolean(ui.game.monthIndex > 0 && !ui.game.finished);
+  const clearConfirm = () => { if (confirmTimer) { window.clearTimeout(confirmTimer); confirmTimer = 0; } ui.confirmAction = null; };
+  const snapshotActive = () => {
+    if (ui.game.monthIndex > 0 || ui.game.finished) {
+      sessions.save({
+        scenarioId: ui.scenarioId, seed: ui.seed, game: ui.game, decision: ui.decision, stage: ui.stage,
+        adoptedPackageId: ui.adoptedPackageId, selectedNodeId: ui.selectedNodeId, lastMonthResult: ui.lastMonthResult,
+      });
+    } else sessions.setActiveScenarioId(ui.scenarioId);
+  };
+  const armConfirm = (action) => {
+    clearConfirm();
+    ui.confirmAction = action;
+    render();
+    confirmTimer = window.setTimeout(() => { ui.confirmAction = null; confirmTimer = 0; render(); }, 4000);
+  };
   const resetAdopted = () => { ui.adoptedPackageId = null; };
-  const goStage = (num) => { ui.stage = Math.max(1, Math.min(5, num)); renderDeep(); window.scrollTo(0, 0); };
+  const goStage = (num) => { clearConfirm(); ui.stage = Math.max(1, Math.min(5, num)); renderDeep(); window.scrollTo(0, 0); };
   const clearModal = () => { const h = rootEl.querySelector('#mc-modal-host'); h?._mcCleanup?.(); h?.remove(); };
   function syncModal() {
     clearModal();
@@ -103,75 +98,78 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
     renderMonthCloseModal(host, ui.lastMonthResult, {
       skipRecaps: ui.skipRecaps,
       onToggleSkip: (v) => { ui.skipRecaps = v; saveSkipRecapsPref(v); },
-      onContinue: () => { ui.showMonthClose = false; host.remove(); window.scrollTo(0, 0); },
+      onContinue: () => { ui.showMonthClose = false; clearModal(); window.scrollTo(0, 0); },
     });
   }
 
   function setDepth(next) {
     const mode = next === 'deep' ? 'deep' : 'simple';
     if (ui.depth === mode) return;
+    clearConfirm();
     ui.depth = mode;
     if (typeof onDepthChange === 'function') onDepthChange(mode);
     render();
     window.scrollTo(0, 0);
   }
 
-  function startRun(scenarioId = ui.scenarioId, seed = ui.seed) {
+  function startRun(scenarioId = ui.scenarioId, seed = ui.seed, { clearSaved = true, notice = '' } = {}) {
+    clearConfirm();
     const sc = SCENARIOS.find((s) => s.id === scenarioId) || SCENARIOS[0];
     const cleanSeed = parseValidSeed(seed) ?? sc.defaultSeed;
+    if (clearSaved) sessions.clear(sc.id);
     Object.assign(ui, {
       scenarioId: sc.id, seed: cleanSeed, seedError: '', game: createIbpGame({ scenarioId: sc.id, seed: cleanSeed }),
-      adoptedPackageId: null, stage: 1, selectedNodeId: null, lastMonthResult: null, showMonthClose: false,
+      adoptedPackageId: null, stage: 1, selectedNodeId: null, lastMonthResult: null, showMonthClose: false, sessionNotice: notice,
     });
     ui.decision = getDefaultMonthDecision(ui.game);
+    sessions.setActiveScenarioId(sc.id);
     render();
     window.scrollTo(0, 0);
   }
 
+  function switchScenario(targetId) {
+    if (targetId === ui.scenarioId) return;
+    clearConfirm();
+    const prevSc = SCENARIOS.find((s) => s.id === ui.scenarioId);
+    const targetSc = SCENARIOS.find((s) => s.id === targetId);
+    if (!targetSc) return;
+    const prevHadProgress = ui.game.monthIndex > 0 || ui.game.finished;
+    const prevLbl = prevSc ? `${prevSc.name} (${formatRunMonthLabel(ui.game)})` : '';
+    snapshotActive();
+    const saved = sessions.load(targetId);
+    if (saved) {
+      Object.assign(ui, {
+        scenarioId: saved.scenarioId, seed: saved.seed, seedError: '', game: saved.game, decision: saved.decision,
+        stage: saved.stage || 1, adoptedPackageId: saved.adoptedPackageId || null, selectedNodeId: saved.selectedNodeId || null,
+        lastMonthResult: saved.lastMonthResult || null, showMonthClose: false,
+        sessionNotice: prevHadProgress ? `Saved ${prevLbl} · Resumed ${targetSc.name} (${formatRunMonthLabel(saved.game)}).` : `Resumed ${targetSc.name} (${formatRunMonthLabel(saved.game)}).`,
+      });
+      sessions.setActiveScenarioId(targetId);
+      render();
+      window.scrollTo(0, 0);
+      return;
+    }
+    startRun(targetSc.id, targetSc.defaultSeed, { clearSaved: false, notice: prevHadProgress ? `Saved ${prevLbl} — click it anytime to resume.` : '' });
+  }
+
   function commitTurn() {
+    clearConfirm();
+    ui.sessionNotice = '';
     const res = commitIbpMonth(ui.game, ui.decision);
     ui.game = res.game;
     ui.adoptedPackageId = null;
     ui.lastMonthResult = res.monthResult;
     ui.showMonthClose = Boolean(!ui.skipRecaps && res.monthResult);
     if (!ui.game.finished) { ui.decision = getDefaultMonthDecision(ui.game); ui.stage = 1; ui.selectedNodeId = null; }
+    snapshotActive();
     render();
     window.scrollTo(0, 0);
   }
 
-  function bindMetaBar() {
-    rootEl.querySelectorAll('[data-scenario]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const sc = SCENARIOS.find((s) => s.id === btn.dataset.scenario);
-        if (sc) startRun(sc.id, sc.defaultSeed);
-      });
-    });
-    const seedInput = rootEl.querySelector('#gm-seed-input');
-    const seedErr = rootEl.querySelector('#gm-seed-error');
-    const setSeedErr = (msg) => {
-      ui.seedError = msg;
-      if (seedErr) { seedErr.textContent = msg; seedErr.hidden = !msg; }
-      if (seedInput) {
-        seedInput.setAttribute('aria-invalid', String(Boolean(msg)));
-        seedInput.classList.toggle('is-invalid', Boolean(msg));
-      }
-    };
-    seedInput?.addEventListener('input', (e) => {
-      if (!e.target.validity?.badInput && parseValidSeed(e.target.value) !== null) setSeedErr('');
-    });
-    seedInput?.addEventListener('change', (e) => {
-      const parsed = e.target.validity?.badInput ? null : parseValidSeed(e.target.value);
-      if (parsed === null) {
-        e.target.value = String(ui.seed);
-        setSeedErr(`Enter integer 1–99,999 (kept ${ui.seed}).`);
-        return;
-      }
-      startRun(ui.scenarioId, parsed);
-    });
-    rootEl.querySelector('#gm-shuffle')?.addEventListener('click', () => startRun(ui.scenarioId, Math.floor(1000 + Math.random() * 8999)));
-    rootEl.querySelector('#gm-restart')?.addEventListener('click', () => startRun(ui.scenarioId, ui.seed));
-    rootEl.querySelector('#mc-reopen-last')?.addEventListener('click', () => { ui.showMonthClose = true; syncModal(); });
-  }
+  const bindMetaBar = () => bindMetaBarEvents(rootEl, ui, {
+    hasMidRunProgress, armConfirm, switchScenario, startRun,
+    onReopenLast: () => { ui.showMonthClose = true; syncModal(); },
+  });
 
   function updateExecDynamic() {
     const p = previewMonthPlan(ui.game, ui.decision);
@@ -212,7 +210,7 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
     }
     const shockWrap = rootEl.querySelector('#exec-shock-wrap');
     if (shockWrap) {
-      shockWrap.innerHTML = buildShockBanner(shock, activeOpt?.id);
+      shockWrap.innerHTML = buildShockBannerHtml(shock, activeOpt?.id);
       shockWrap.querySelectorAll('[data-shock-opt]').forEach((btn) => btn.addEventListener('click', () => {
         ui.decision.shockOptionId = btn.dataset.shockOpt;
         updateExecDynamic();
@@ -246,8 +244,8 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
         </div>
         <button type="button" class="expand-cta" id="exec-go-deeper">${iconSvg('layers', 15)} Go Deeper: 5-Stage IBP ${iconSvg('chevronDown', 15)}</button>
       </div>
-      ${buildMetaBar(ui)}
-      ${buildMonthTrack(g)}
+      ${buildMetaBarHtml(ui, SCENARIOS, sessions, { confirmAction: ui.confirmAction })}
+      ${buildMonthTrackHtml(g)}
       <div id="exec-shock-wrap"></div>
       <div class="exec-cockpit-grid">
         <div class="exec-controls-grid">
@@ -323,9 +321,9 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
         </div>
         <button type="button" class="btn" id="deep-back-simple">${iconSvg('chevronUp', 15)} Back to Executive View</button>
       </div>
-      ${buildMetaBar(ui)}
-      ${buildMonthTrack(g)}
-      ${buildShockBanner(preview.shock, ui.decision.shockOptionId)}
+      ${buildMetaBarHtml(ui, SCENARIOS, sessions, { confirmAction: ui.confirmAction })}
+      ${buildMonthTrackHtml(g)}
+      ${buildShockBannerHtml(preview.shock, ui.decision.shockOptionId)}
       <nav class="ibp-stepper" aria-label="5-stage IBP cycle">${
         STAGES.map((st) => {
           const isAct = ui.stage === st.num;
@@ -373,7 +371,7 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
         cardTheme: ui.cardTheme,
         onThemeChange: (next) => { ui.cardTheme = next; render(); },
         onReplay: () => startRun(ui.scenarioId, ui.seed),
-        onSwitchScenario: () => startRun(SCENARIOS[(SCENARIOS.findIndex((s) => s.id === ui.scenarioId) + 1) % SCENARIOS.length].id),
+        onSwitchScenario: () => switchScenario(SCENARIOS[(SCENARIOS.findIndex((s) => s.id === ui.scenarioId) + 1) % SCENARIOS.length].id),
       });
     } else if (ui.depth === 'deep') renderDeep();
     else renderSimple();

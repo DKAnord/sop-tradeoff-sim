@@ -127,6 +127,19 @@ function polylineLength(pts) {
   return Math.max(10, Math.ceil(len + 4));
 }
 
+function niceSparkTicks(minVal, maxVal) {
+  const loRaw = Math.min(0, minVal);
+  const hiRaw = Math.max(0, maxVal);
+  const span = Math.max(25_000, hiRaw - loRaw);
+  const rawStep = span / 2;
+  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const norm = rawStep / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+  const yMin = Math.floor(loRaw / step) * step;
+  const yMax = Math.max(yMin + step * 2, Math.ceil(hiRaw / step) * step);
+  return { yMin, yMax, ticks: [yMin, (yMin + yMax) / 2, yMax] };
+}
+
 function buildSparklineSection(r) {
   const pRaw = Array.isArray(r.cumPlayerEbtSeries) && r.cumPlayerEbtSeries.length ? r.cumPlayerEbtSeries : [r.player.ebtEur];
   const bRaw = Array.isArray(r.cumBotEbtSeries) && r.cumBotEbtSeries.length ? r.cumBotEbtSeries : [r.bot.ebtEur];
@@ -135,11 +148,7 @@ function buildSparklineSection(r) {
   const n = Math.max(pSeries.length, bSeries.length);
 
   const allVals = [...pSeries, ...bSeries, 0];
-  let yMin = Math.min(...allVals);
-  let yMax = Math.max(...allVals);
-  const span = Math.max(25_000, yMax - yMin);
-  yMin -= span * 0.14;
-  yMax += span * 0.14;
+  const { yMin, yMax, ticks: gridVals } = niceSparkTicks(Math.min(...allVals), Math.max(...allVals));
 
   const W = 320, H = 148;
   const pad = { top: 14, right: 12, bottom: 24, left: 54 };
@@ -154,10 +163,9 @@ function buildSparklineSection(r) {
   const pLen = polylineLength(pPts);
   const bLen = polylineLength(bPts);
 
-  const gridVals = [yMin, (yMin + yMax) / 2, yMax];
   const gridSvg = gridVals.map((v) => {
     const y = sy(v).toFixed(1);
-    return `<line class="mc-spark-grid" x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}"/><text class="mc-spark-label" x="${pad.left - 6}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="end">${formatCompactEur(v, 1)}</text>`;
+    return `<line class="mc-spark-grid" x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}"/><text class="mc-spark-label" x="${pad.left - 6}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="end">${formatCompactEur(v, 0)}</text>`;
   }).join('');
   const zeroSvg = yMin < 0 && yMax > 0
     ? `<line class="mc-spark-zero" x1="${pad.left}" y1="${sy(0).toFixed(1)}" x2="${W - pad.right}" y2="${sy(0).toFixed(1)}"/>`
