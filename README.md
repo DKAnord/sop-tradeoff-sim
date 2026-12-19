@@ -16,6 +16,7 @@ ChainCraft boots directly into the **12-Month IBP Game** in **Executive (Simple)
    - Pick a scenario and seed, monitor the 12-month progress strip and live supply chain shocks.
    - Make **4 core executive calls**: Stat ↔ Sales Consensus slider, Ops Pushback 1-click Response selector, Air-Chase Expedite %, and Pricing / Markdown stance.
    - Scan the compact 4-tier Supply Network mini-graph and live **You vs. OR Bot** scoreboard, then click **Commit Month →** or **Go Deeper: Open 5-Stage IBP Cycle ▾**.
+   - **Month-End Actuals Reveal:** Committing each month triggers an animated closing recap — *"Who was right: Stat vs. Sales?"* demand bar race, rolled-up EBT / Fill Rate / CO₂e / Trust KPIs, a **You vs. OR Bot** YTD EBT sparkline, narrative beats, a reopen chip for the previous month, and a persistent fast-play skip toggle.
 2. **Deep IBP Workbench (5-Stage Stepper):**
    - **Stage 1 — Statistical Model Fit Arena:** Compare 5 real mathematical forecasting models (*Seasonal Naive*, *Holt-Winters ETS*, *Damped Trend*, *Driver-Regressed ML*, *Inverse-WAPE Ensemble*) with live WAPE, Bias, FVA, and P10–P50–P90 fan chart.
    - **Stage 2 — Sales Input vs. Stat Baseline Consensus:** Audit commercial stakeholder proposals (`VP Retail & Wholesale`, `Head of D2C E-Com`, `Key Account Lead`) to uncover evidence strength (`strong` / `mixed` / `weak`), apply **Auto-Debias**, or override consensus weight per product family.

@@ -23,6 +23,11 @@ import { createVintageTracker, realizeMonthVintage, recordCycleVintage, summariz
 
 export { MARKDOWN_ACTIONS, MONTH_NAMES, FAMILY_BY_ID };
 
+const OPS_LABELS = Object.freeze({
+  overtime_3pl: 'Approve Overtime & 3PL Overflow', air_nearshore: 'Activate Air-Chase & Nearshore Flex',
+  rebalance_smooth: 'Rebalance Hubs & Pull-Forward Peak', ration_defer: 'Ops Pushback: Ration Wholesale & Defer Promo',
+});
+
 function createActor(scenario, onHandTotal) {
   const onHandByFamily = {};
   const pipelineByFamily = {};
@@ -160,7 +165,7 @@ function evalStagePreview(game, actor, arena, shock, rawDecision, includeDebate)
       },
     })
     : null;
-  return { decision, selectedModel, salesInputs, consensus, constraints, projectedMetrics, bridge, debate, shockFx };
+  return { decision, selectedModel, salesInputs, consensus, constraints, projectedMetrics, bridge, debate, shockOpt, shockFx };
 }
 
 /** Initialize a fresh 12-Month 5-Stage IBP Control Tower session */
@@ -213,7 +218,7 @@ export function previewMonthPlan(game, decision = {}) {
 function advanceActor(game, actorIn, arena, shock, rawDecision) {
   const m = game.monthIndex;
   const actor = cloneActor(actorIn);
-  const { decision, selectedModel, salesInputs, consensus, constraints, projectedMetrics, shockFx } =
+  const { decision, selectedModel, salesInputs, consensus, constraints, projectedMetrics, shockOpt, shockFx } =
     evalStagePreview(game, actor, arena, shock, rawDecision, false);
   const actualByFam = game.actualByFamily[m];
   const realized = computeMonthPnl({ actor, monthIdx: m, demandByFamily: actualByFam, shockFx, decision, constraints, isDec: m === 11 });
@@ -253,7 +258,7 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     monthIdx: m, statByFamily: selectedModel.forecastByFamily, salesByFamily: salesByFam,
     consensusByFamily: consensus.consensusByFamily, prevLag1Total: actor.prevLag1Total, prevLag2Total: actor.prevLag2Total,
   });
-  realizeMonthVintage(actor.vintage, { monthIdx: m, actualByFamily: actualByFam });
+  const realizedVintage = realizeMonthVintage(actor.vintage, { monthIdx: m, actualByFamily: actualByFam });
 
   const rawOpsTrust = constraints.selectedOpsTrustDelta ?? 0;
   const opsUnderStress = constraints.hasPushback || constraints.basePeakHubUtilPct >= 88;
@@ -294,7 +299,17 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
   };
   actor.monthlyLog.push(monthEntry);
   actor.decisionLog.push(decEntry);
-  return { actor, monthEntry, decEntry };
+  const meta = {
+    salesTotal: salesInputs.totalSalesUnits, planEbtEur: projectedMetrics.ebtEur,
+    ebtDeltaVsPlanEur: realized.ebtEur - projectedMetrics.ebtEur,
+    stockoutUnits: realized.stockoutUnits, liquidatedUnits: realized.liquidatedUnits,
+    trustBefore: actorIn.trust, shockTitle: shock ? shock.title : null,
+    shockOptionLabel: shockOpt?.label ?? null, modelName: selectedModel.name,
+    opsResponseLabel: decision.opsResponseId ? (OPS_LABELS[decision.opsResponseId] ?? null) : null,
+    autoDebias: Boolean(decision.autoDebias), salesWeightPct: decision.salesWeightPct,
+    monthGrossFvaEur: realizedVintage?.grossFvaEur ?? 0, monthNetFvaEur: realizedVintage?.netFvaEur ?? 0,
+  };
+  return { actor, monthEntry, decEntry, meta };
 }
 
 /** Commit one IBP month immutably alongside the Shadow Integrated OR Bot */
@@ -318,11 +333,15 @@ export function commitIbpMonth(game, decision = {}) {
   });
   const nextGame = { ...game, monthIndex: nextMonth, finished, historyByFamily: nextHistory, currentArena: nextArena, human: humanRes.actor, bot: botRes.actor, review: null };
   if (finished) nextGame.review = evaluateIbpGame(nextGame);
+  const cumSeries = (log) => log.reduce((arr, r) => (arr.push((arr.at(-1) ?? 0) + r.ebtEur), arr), []);
   return {
     game: nextGame,
     monthResult: {
       monthIdx: m, monthLabel: MONTH_NAMES[m], player: humanRes.monthEntry, bot: botRes.monthEntry,
       decisionPostMortem: humanRes.decEntry, vintageSummary: summarizeVintageMetrics(humanRes.actor.vintage),
+      ...humanRes.meta, ebtDeltaVsBotEur: humanRes.monthEntry.ebtEur - botRes.monthEntry.ebtEur,
+      cumPlayerEbtSeries: cumSeries(humanRes.actor.monthlyLog), cumBotEbtSeries: cumSeries(botRes.actor.monthlyLog),
+      nextMonthLabel: finished ? null : MONTH_NAMES[nextMonth], isFinalMonth: finished,
     },
   };
 }

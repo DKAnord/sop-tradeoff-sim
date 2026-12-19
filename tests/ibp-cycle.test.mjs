@@ -6,6 +6,7 @@ import {
   previewMonthPlan,
   commitIbpMonth,
   evaluateIbpGame,
+  MONTH_NAMES,
 } from '../src/engine/ibp-cycle.mjs';
 import { SCENARIOS } from '../src/engine/shocks.mjs';
 
@@ -41,6 +42,7 @@ test('all 4 scenarios play 12 full IBP months cleanly with zero-plug bridge & in
         assert.equal(preview.debate.packages.length, 3);
         assert.ok(Number.isFinite(preview.botPreview.cumEbtEur));
 
+        const expectedTrustBefore = game.human.trust;
         const res = commitIbpMonth(game, {
           modelId: preview.arena.recommendedModelId,
           salesWeightPct: 42,
@@ -55,6 +57,34 @@ test('all 4 scenarios play 12 full IBP months cleanly with zero-plug bridge & in
         });
         assert.ok(res.monthResult);
         assert.ok(VALID_STATUSES.has(res.monthResult.decisionPostMortem.status));
+        const mr = res.monthResult;
+        assert.equal(mr.ebtDeltaVsPlanEur, mr.player.ebtEur - mr.planEbtEur);
+        assert.equal(mr.ebtDeltaVsBotEur, mr.player.ebtEur - mr.bot.ebtEur);
+        assert.equal(mr.trustBefore, expectedTrustBefore);
+        assert.equal(mr.cumPlayerEbtSeries.length, mr.monthIdx + 1);
+        assert.equal(mr.cumBotEbtSeries.length, mr.monthIdx + 1);
+        assert.equal(mr.cumPlayerEbtSeries.at(-1), res.game.human.cumEbtEur);
+        assert.equal(mr.cumBotEbtSeries.at(-1), res.game.bot.cumEbtEur);
+        assert.equal(mr.autoDebias, true);
+        assert.equal(mr.salesWeightPct, 42);
+        assert.equal(mr.isFinalMonth, mr.monthIdx === 11);
+        assert.equal(mr.nextMonthLabel, mr.isFinalMonth ? null : MONTH_NAMES[mr.monthIdx + 1]);
+        assert.ok(typeof mr.modelName === 'string' && mr.modelName.length > 0);
+        assert.equal(mr.opsResponseLabel, 'Rebalance Hubs & Pull-Forward Peak');
+        if (preview.shock) {
+          assert.equal(mr.shockTitle, preview.shock.title);
+          assert.equal(mr.shockOptionLabel, preview.shock.options[0].label);
+        } else {
+          assert.equal(mr.shockTitle, null);
+          assert.equal(mr.shockOptionLabel, null);
+        }
+        for (const numVal of [
+          mr.salesTotal, mr.planEbtEur, mr.ebtDeltaVsPlanEur, mr.ebtDeltaVsBotEur,
+          mr.stockoutUnits, mr.liquidatedUnits, mr.trustBefore, mr.salesWeightPct,
+          mr.monthGrossFvaEur, mr.monthNetFvaEur, ...mr.cumPlayerEbtSeries, ...mr.cumBotEbtSeries,
+        ]) {
+          assert.ok(Number.isFinite(numVal), `non-finite monthResult field in ${sc.id} m${mr.monthIdx}: ${numVal}`);
+        }
         game = res.game;
       }
 
@@ -88,11 +118,19 @@ test('previewMonthPlan is side-effect-free and executive minimal decisions work 
   assert.ok(Math.abs(p2.bridge.residualEur) < 1e-6);
 
   // Immutability check on commit
-  const { game: g1 } = commitIbpMonth(game, defaults);
+  const { game: g1, monthResult: mr1 } = commitIbpMonth(game, defaults);
   assert.equal(game.monthIndex, 0);
   assert.equal(game.human.monthlyLog.length, 0);
   assert.equal(g1.monthIndex, 1);
   assert.equal(g1.human.monthlyLog.length, 1);
+  assert.equal(mr1.trustBefore, 72);
+  assert.equal(mr1.opsResponseLabel, null);
+  assert.equal(mr1.salesWeightPct, 40);
+  assert.equal(mr1.autoDebias, false);
+  assert.equal(mr1.nextMonthLabel, 'Feb');
+  assert.equal(mr1.isFinalMonth, false);
+  assert.equal(mr1.cumPlayerEbtSeries.length, 1);
+  assert.equal(mr1.ebtDeltaVsPlanEur, mr1.player.ebtEur - mr1.planEbtEur);
 });
 
 test('heavy air-chase triggers Air-Freight Gambler and penalizes carbon vs Shadow OR Bot', () => {

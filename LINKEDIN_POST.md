@@ -8,6 +8,7 @@ I built **ChainCraft — Enterprise IBP Control Tower** to make those trade-offs
 
 The design philosophy is **simple on top, deep underneath**:
 - **Executive Cockpit (default):** Four crisp monthly calls — Stat vs. Sales Consensus, Ops Pushback response, Air-Chase expedite %, and Pricing/Markdown stance — with a live mini supply graph and a Shadow OR Optimizer Bot racing you on the exact same seeded demand.
+- **Month-End Actuals Reveal:** After each commit, an animated closing recap reveals *"Who was right: Stat vs. Sales?"* alongside rolled-up EBT / Fill Rate / CO₂e / Trust KPIs and a live YTD EBT race sparkline vs. the OR Bot (with a fast-play skip toggle).
 - **Deep 5-Stage IBP Workbench (one click away):**
   1. **Statistical Model Fit Arena** — Compare 5 real mathematical models (Seasonal Naive, Holt-Winters ETS, Damped Trend, Driver-Regressed ML, Inverse-WAPE Ensemble) with a P10–P50–P90 fan chart.
   2. **Consensus Demand & Bias Audit** — Audit Sales proposals to uncover evidence quality, apply Auto-Debias, or adjust weights per product family.
