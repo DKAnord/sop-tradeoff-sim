@@ -1,0 +1,16 @@
+{
+  "name": "chaincraft-sop-tradeoff-sim",
+  "version": "1.0.0",
+  "description": "Zero-dependency S&OP Trade-Off Explorable and 12-Month Supply Chain Simulation Game with a deterministic OR Pareto optimizer.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "check": "node scripts/check.mjs",
+    "serve": "python3 -m http.server 8080"
+  }
+}

@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DEFAULT_LEVERS,
+  SEASONALITY,
+  simulateSeason,
+  freightEmissionsPerUnit,
+  generateDemandSeries,
+  normalizeLevers,
+} from '../src/engine/model.mjs';
+
+test('seasonality sums exactly to 12.00 for €24M baseline', () => {
+  const sum = SEASONALITY.reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(sum - 12.0) < 1e-9, `expected sum 12.0, got ${sum}`);
+});
+
+test('seeded PRNG demand generation is deterministic', () => {
+  const a = generateDemandSeries(2026, 20);
+  const b = generateDemandSeries(2026, 20);
+  const c = generateDemandSeries(9999, 20);
+  assert.deepEqual(a, b);
+  assert.notDeepEqual(a.actual, c.actual);
+});
+
+test('inventory conservation holds strictly across levers and extremes', () => {
+  const cases = [
+    DEFAULT_LEVERS,
+    { airChasePct: 0, safetyWeeks: 1, leadTimeDays: 25, markdownWeek: 4, demandVolatility: 10 },
+    { airChasePct: 40, safetyWeeks: 8, leadTimeDays: 75, markdownWeek: 10, demandVolatility: 40 },
+    { airChasePct: 18, safetyWeeks: 3.5, leadTimeDays: 52, markdownWeek: 6, demandVolatility: 35 },
+  ];
+  for (const levers of cases) {
+    const res = simulateSeason(levers, { seed: 4242 });
+    assert.ok(res.conservation.residual < 1e-5, `residual too high: ${res.conservation.residual}`);
+    assert.equal(res.monthly.length, 12);
+    for (const val of Object.values(res.kpis)) {
+      assert.ok(Number.isFinite(val), `non-finite KPI: ${val}`);
+    }
+  }
+});
+
+test('monotonic lever physics: higher air freight spikes CO2e and cuts EBT margin', () => {
+  const lowAir = simulateSeason({ ...DEFAULT_LEVERS, airChasePct: 0 }, { seed: 2026 });
+  const midAir = simulateSeason({ ...DEFAULT_LEVERS, airChasePct: 15 }, { seed: 2026 });
+  const highAir = simulateSeason({ ...DEFAULT_LEVERS, airChasePct: 35 }, { seed: 2026 });
+
+  assert.ok(midAir.kpis.co2Tonnes > lowAir.kpis.co2Tonnes);
+  assert.ok(highAir.kpis.co2Tonnes > midAir.kpis.co2Tonnes);
+  assert.ok(lowAir.kpis.freightEur < midAir.kpis.freightEur);
+  assert.ok(midAir.kpis.freightEur < highAir.kpis.freightEur);
+  assert.ok(lowAir.kpis.ebtEur > highAir.kpis.ebtEur);
+});
+
+test('longer ocean lead time locks up higher peak working capital', () => {
+  const shortLt = simulateSeason({ ...DEFAULT_LEVERS, leadTimeDays: 25 }, { seed: 2026 });
+  const longLt = simulateSeason({ ...DEFAULT_LEVERS, leadTimeDays: 68 }, { seed: 2026 });
+  assert.ok(longLt.kpis.peakWorkingCapitalEur > shortLt.kpis.peakWorkingCapitalEur);
+});
+
+test('higher safety stock boosts service level while increasing working capital', () => {
+  const lean = simulateSeason({ ...DEFAULT_LEVERS, airChasePct: 0, safetyWeeks: 1 }, { seed: 2026 });
+  const buffered = simulateSeason({ ...DEFAULT_LEVERS, airChasePct: 0, safetyWeeks: 6 }, { seed: 2026 });
+  assert.ok(buffered.kpis.serviceLevelPct >= lean.kpis.serviceLevelPct);
+  assert.ok(buffered.kpis.peakWorkingCapitalEur > lean.kpis.peakWorkingCapitalEur);
+});
+
+test('EU ETS carbon tariff raises carbon cost proportionally', () => {
+  const base = simulateSeason({ ...DEFAULT_LEVERS, airChasePct: 20 }, { seed: 2026, carbonPriceEur: 85 });
+  const surge = simulateSeason({ ...DEFAULT_LEVERS, airChasePct: 20 }, { seed: 2026, carbonPriceEur: 130 });
+  assert.ok(surge.kpis.carbonCostEur > base.kpis.carbonCostEur * 1.45);
+  assert.ok(surge.kpis.ebtEur < base.kpis.ebtEur);
+});
+
+test('GLEC emissions match >20x intensity ratio for air vs ocean', () => {
+  const ef = freightEmissionsPerUnit();
+  assert.ok(Math.abs(ef.oceanKg - 0.444) < 0.005);
+  assert.ok(Math.abs(ef.airKg - 9.12) < 0.01);
+  assert.ok(ef.airKg / ef.oceanKg > 20);
+});
+
+test('extreme / NaN inputs are cleanly clamped with zero NaN or Infinity', () => {
+  const levers = normalizeLevers({
+    airChasePct: NaN,
+    safetyWeeks: 999,
+    leadTimeDays: -50,
+    markdownWeek: Infinity,
+    demandVolatility: -10,
+  });
+  const res = simulateSeason(levers, { carbonPriceEur: Infinity, oceanDistanceKm: -5 });
+  for (const val of Object.values(res.kpis)) {
+    assert.ok(Number.isFinite(val), `expected finite KPI, got ${val}`);
+  }
+});

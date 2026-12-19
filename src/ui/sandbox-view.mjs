@@ -1,0 +1,303 @@
+/**
+ * ChainCraft — Sandbox Explorable View
+ * Interactive 5-lever S&OP trade-off workbench with live OR Pareto comparison.
+ */
+
+import { DEFAULT_LEVERS, LEVER_BOUNDS, MODEL } from '../engine/model.mjs';
+import { solvePareto } from '../engine/optimizer.mjs';
+import { SANDBOX_PRESETS } from '../engine/shocks.mjs';
+import { iconSvg } from './icons.mjs';
+import {
+  fmtEurM,
+  fmtEurK,
+  fmtSignedEurK,
+  fmtPct,
+  fmtSignedPct,
+  fmtCo2,
+  fmtSignedCo2,
+  escapeHtml,
+} from './format.mjs';
+import { renderParetoChart, renderTrajectoryChart } from './charts.mjs';
+
+const LEVER_META = [
+  {
+    key: 'airChasePct',
+    label: 'Air-Chase Expedite Share',
+    unit: '%',
+    help: 'Share of replenishment flown (€5.50/u, 9.1 kg CO₂e/u) vs ocean (€0.85/u, 0.44 kg).',
+  },
+  {
+    key: 'safetyWeeks',
+    label: 'Safety Stock Cover',
+    unit: ' wk',
+    help: 'Target buffer stock ahead of ocean arrival. Protects fill rate, ties up capital.',
+  },
+  {
+    key: 'leadTimeDays',
+    label: 'Ocean Lead Time',
+    unit: ' d',
+    help: 'Asia–Europe voyage duration. Longer transit locks up pipeline working capital.',
+  },
+  {
+    key: 'markdownWeek',
+    label: 'Q4 Markdown Trigger',
+    unit: '',
+    prefix: 'Wk ',
+    help: 'Wk 4 clears surplus gently with some cannibalization; Wk 10 risks liquidation loss.',
+  },
+  {
+    key: 'demandVolatility',
+    label: 'Demand Volatility (MAPE)',
+    unit: '%',
+    help: 'Seeded forecast error amplitude driving stockout and overstock swings.',
+  },
+];
+
+function deltaBadge(text, isGood, isNeutral = false) {
+  const cls = isNeutral ? 'badge-neutral' : isGood ? 'badge-good' : 'badge-warn';
+  return `<span class="badge ${cls}">${escapeHtml(text)}</span>`;
+}
+
+export function createSandboxView(rootEl) {
+  const state = {
+    levers: { ...DEFAULT_LEVERS },
+    options: { carbonPriceEur: MODEL.carbonPriceEur, oceanDistanceKm: undefined, seed: 2026 },
+    activePresetId: null,
+    paretoMetric: 'carbon',
+    lastResult: null,
+  };
+
+  rootEl.innerHTML = `
+    <div class="section-header">
+      <div class="section-title-group">
+        <h1 class="page-title">S&amp;OP Trade-Off Explorable</h1>
+        <p class="page-lead">Test how expedite air freight, safety buffers, lead times, and Q4 markdown timing move profit, cash, service level, and CO₂e against a deterministic OR Pareto frontier.</p>
+      </div>
+      <div class="preset-row" id="sb-presets" aria-label="Scenario presets"></div>
+    </div>
+
+    <div class="kpi-strip" id="sb-kpis"></div>
+
+    <div class="sandbox-grid">
+      <aside class="card" aria-label="Policy levers">
+        <div class="card-head">
+          <h2 class="card-title">${iconSvg('sliders', 17)} Policy Levers</h2>
+          <span class="badge badge-cobalt" id="sb-score-badge">Score —</span>
+        </div>
+
+        <div class="score-bar-track" aria-hidden="true" style="margin-bottom:14px">
+          <div class="score-bar-fill" id="sb-score-fill" style="width:0%"></div>
+        </div>
+
+        <div class="lever-list" id="sb-levers"></div>
+
+        <div class="card-subtle" style="margin-top:16px">
+          <div class="lever-top">
+            <span class="lever-label" style="font-size:0.82rem">EU ETS Carbon Price</span>
+            <span class="lever-val tabular" id="sb-carbon-val">€85 / t</span>
+          </div>
+          <p class="lever-help" id="sb-context-note">Ocean voyage: 18,500 km · Seed 2026 · 630 candidates swept.</p>
+        </div>
+
+        <div class="control-actions">
+          <button type="button" class="btn btn-cobalt" id="sb-snap">${iconSvg('target', 16)} Snap to OR Optimum</button>
+          <button type="button" class="btn" id="sb-reset">${iconSvg('reset', 15)} Reset</button>
+        </div>
+      </aside>
+
+      <div class="charts-column">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">${iconSvg('chart', 17)} Pareto Frontier</h2>
+              <p class="card-subtitle" id="sb-solver-meta">Deterministic sweep running locally in browser.</p>
+            </div>
+            <div class="preset-row" role="group" aria-label="Frontier X axis">
+              <button type="button" class="pill-btn is-active" data-metric="carbon">EBT vs. CO₂e</button>
+              <button type="button" class="pill-btn" data-metric="wc">EBT vs. Working Capital</button>
+            </div>
+          </div>
+          <div id="sb-pareto-chart"></div>
+          <div class="policy-row" id="sb-policies" style="margin-top:16px"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">12-Month Inventory, Demand &amp; Cash Trajectory</h2>
+              <p class="card-subtitle">Hover or focus any month bar to inspect sales, pipeline arrivals, stockouts, and cash balance.</p>
+            </div>
+            <span class="badge badge-neutral" id="sb-conservation-badge">Reconciled</span>
+          </div>
+          <div id="sb-trajectory-chart"></div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const presetsEl = rootEl.querySelector('#sb-presets');
+  const kpisEl = rootEl.querySelector('#sb-kpis');
+  const leversEl = rootEl.querySelector('#sb-levers');
+  const paretoEl = rootEl.querySelector('#sb-pareto-chart');
+  const trajEl = rootEl.querySelector('#sb-trajectory-chart');
+  const policiesEl = rootEl.querySelector('#sb-policies');
+  const scoreBadge = rootEl.querySelector('#sb-score-badge');
+  const scoreFill = rootEl.querySelector('#sb-score-fill');
+  const solverMeta = rootEl.querySelector('#sb-solver-meta');
+  const carbonValEl = rootEl.querySelector('#sb-carbon-val');
+  const contextNoteEl = rootEl.querySelector('#sb-context-note');
+  const conservationBadge = rootEl.querySelector('#sb-conservation-badge');
+
+  function renderPresets() {
+    presetsEl.innerHTML = SANDBOX_PRESETS.map((p) => `
+      <button type="button" class="pill-btn ${state.activePresetId === p.id ? 'is-active' : ''}" data-preset="${p.id}" title="${escapeHtml(p.description)}">
+        ${escapeHtml(p.label)}
+      </button>`).join('');
+  }
+
+  function renderLevers() {
+    leversEl.innerHTML = LEVER_META.map((meta) => {
+      const b = LEVER_BOUNDS[meta.key];
+      const val = state.levers[meta.key];
+      const display = `${meta.prefix || ''}${val}${meta.unit}`;
+      return `
+        <div class="lever-item">
+          <div class="lever-top">
+            <label class="lever-label" for="lever-${meta.key}">${escapeHtml(meta.label)}</label>
+            <span class="lever-val tabular" id="val-${meta.key}">${escapeHtml(display)}</span>
+          </div>
+          <input id="lever-${meta.key}" data-lever="${meta.key}" type="range" min="${b.min}" max="${b.max}" step="${b.step}" value="${val}" />
+          <p class="lever-help">${escapeHtml(meta.help)}</p>
+        </div>`;
+    }).join('');
+  }
+
+  function syncLeverValues() {
+    for (const meta of LEVER_META) {
+      const input = leversEl.querySelector(`#lever-${meta.key}`);
+      const label = leversEl.querySelector(`#val-${meta.key}`);
+      if (input) input.value = String(state.levers[meta.key]);
+      if (label) label.textContent = `${meta.prefix || ''}${state.levers[meta.key]}${meta.unit}`;
+    }
+  }
+
+  function renderPolicyCard(title, pt, highlight = false, subtitle = '') {
+    return `
+      <div class="policy-card ${highlight ? 'is-highlight' : ''}">
+        <div class="lever-top">
+          <strong style="font-size:0.86rem">${escapeHtml(title)}</strong>
+          <span class="badge ${highlight ? 'badge-cobalt' : 'badge-neutral'}">${pt.balancedScore.toFixed(1)}</span>
+        </div>
+        <div class="policy-meta">${fmtEurM(pt.ebtEur, 2)} EBT · ${fmtPct(pt.serviceLevelPct)} fill · ${Math.round(pt.co2Tonnes)} t CO₂e</div>
+        <div class="policy-meta" style="color:var(--ink-muted)">Air ${pt.airChasePct}% · Safety ${pt.safetyWeeks}w · Mkdn Wk ${pt.markdownWeek}${subtitle ? ` · ${escapeHtml(subtitle)}` : ''}</div>
+      </div>`;
+  }
+
+  function update() {
+    const res = solvePareto(state.levers, state.options);
+    state.lastResult = res;
+    const h = res.human.kpis;
+    const d = res.deltasVsBalanced;
+
+    scoreBadge.textContent = `Score ${h.balancedScore.toFixed(1)} / 100`;
+    scoreFill.style.width = `${Math.max(4, Math.min(100, h.balancedScore))}%`;
+    solverMeta.textContent = `Swept ${res.evaluatedCount} policies in ${res.elapsedMs.toFixed(1)} ms · Frontier: ${state.paretoMetric === 'carbon' ? res.paretoCarbon.length : res.paretoWc.length} non-dominated points.`;
+    carbonValEl.textContent = `€${Math.round(res.human.carbonPriceEur)} / tCO₂e`;
+    contextNoteEl.textContent = `Ocean route: ${Math.round(res.human.oceanDistanceKm).toLocaleString('en-US')} km · Air: 9,500 km · Seed ${res.human.seed}`;
+    conservationBadge.textContent = `Balance Δ ${res.human.conservation.residual < 1e-4 ? '0.00' : res.human.conservation.residual.toFixed(2)} units`;
+
+    kpisEl.innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">Annual EBT <span>${fmtPct(h.ebtMarginPct)} margin</span></div>
+        <div class="kpi-value">${fmtEurM(h.ebtEur, 2)}</div>
+        <div class="kpi-foot">${deltaBadge(`${fmtSignedEurK(d.ebtEur)} vs OR`, d.ebtEur >= -500, Math.abs(d.ebtEur) < 500)}<span>Opt: ${fmtEurM(res.balanced.ebtEur, 2)}</span></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Peak Working Capital <span>on-hand + pipe</span></div>
+        <div class="kpi-value">${fmtEurM(h.peakWorkingCapitalEur, 2)}</div>
+        <div class="kpi-foot">${deltaBadge(`${fmtSignedEurK(d.peakWorkingCapitalEur)} vs OR`, d.peakWorkingCapitalEur <= 500, Math.abs(d.peakWorkingCapitalEur) < 500)}<span>Opt: ${fmtEurM(res.balanced.peakWorkingCapitalEur, 2)}</span></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Service Level <span>fill rate</span></div>
+        <div class="kpi-value">${fmtPct(h.serviceLevelPct)}</div>
+        <div class="kpi-foot">${deltaBadge(`${fmtSignedPct(d.serviceLevelPct)} vs OR`, d.serviceLevelPct >= -0.05, Math.abs(d.serviceLevelPct) < 0.05)}<span>Stockouts: ${Math.round(h.totalStockoutUnits / 1000)}k u</span></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Freight CO₂e <span>${h.co2PerUnitKg.toFixed(2)} kg/u</span></div>
+        <div class="kpi-value">${fmtCo2(h.co2Tonnes)}</div>
+        <div class="kpi-foot">${deltaBadge(`${fmtSignedCo2(d.co2Tonnes)} vs OR`, d.co2Tonnes <= 0.5, Math.abs(d.co2Tonnes) < 0.5)}<span>Tax: ${fmtEurK(h.carbonCostEur)}</span></div>
+      </div>
+    `;
+
+    policiesEl.innerHTML = [
+      renderPolicyCard('Balanced Optimal', res.balanced, true, 'Best score'),
+      renderPolicyCard('Max-EBT Policy', res.maxEbt, false, 'Profit first'),
+      renderPolicyCard('Low-Carbon (≥92% fill)', res.lowCarbon, false, 'Ocean lean'),
+    ].join('');
+
+    renderParetoChart(paretoEl, res, state.paretoMetric);
+    renderTrajectoryChart(trajEl, res.human.monthly, 'Your Policy');
+  }
+
+  renderPresets();
+  renderLevers();
+  update();
+
+  leversEl.addEventListener('input', (e) => {
+    const key = e.target.getAttribute('data-lever');
+    if (!key) return;
+    state.levers[key] = Number(e.target.value);
+    state.activePresetId = null;
+    syncLeverValues();
+    renderPresets();
+    update();
+  });
+
+  presetsEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-preset]');
+    if (!btn) return;
+    const preset = SANDBOX_PRESETS.find((p) => p.id === btn.dataset.preset);
+    if (!preset) return;
+    state.activePresetId = preset.id;
+    state.levers = { ...preset.levers };
+    state.options = {
+      carbonPriceEur: preset.options.carbonPriceEur ?? MODEL.carbonPriceEur,
+      oceanDistanceKm: preset.options.oceanDistanceKm,
+      seed: 2026,
+    };
+    syncLeverValues();
+    renderPresets();
+    update();
+  });
+
+  rootEl.querySelectorAll('[data-metric]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.paretoMetric = btn.dataset.metric;
+      rootEl.querySelectorAll('[data-metric]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      if (state.lastResult) renderParetoChart(paretoEl, state.lastResult, state.paretoMetric);
+    });
+  });
+
+  rootEl.querySelector('#sb-snap').addEventListener('click', () => {
+    if (!state.lastResult) return;
+    const opt = state.lastResult.balanced;
+    state.levers.airChasePct = opt.airChasePct;
+    state.levers.safetyWeeks = opt.safetyWeeks;
+    state.levers.markdownWeek = opt.markdownWeek;
+    state.activePresetId = null;
+    syncLeverValues();
+    renderPresets();
+    update();
+  });
+
+  rootEl.querySelector('#sb-reset').addEventListener('click', () => {
+    state.levers = { ...DEFAULT_LEVERS };
+    state.options = { carbonPriceEur: MODEL.carbonPriceEur, oceanDistanceKm: undefined, seed: 2026 };
+    state.activePresetId = null;
+    syncLeverValues();
+    renderPresets();
+    update();
+  });
+
+  return { refresh: update };
+}
