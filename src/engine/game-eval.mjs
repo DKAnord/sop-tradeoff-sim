@@ -32,12 +32,19 @@ export function sumActorPipeline(actor, afterMonth) {
   return total;
 }
 
-export function calcIbpBalancedScore({ ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur, co2PerUnitKg }) {
-  const m = clamp((ebtMarginPct / 18) * 100, 0, 100);
+export function calcIbpBalancedScore({
+  ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur, co2PerUnitKg,
+  netFvaPp = 0, liquidatedUnits = 0, peakHubUtilPct = 0, trust = null,
+}) {
+  const m = clamp((ebtMarginPct / 20) * 100, 0, 100);
   const s = clamp(((serviceLevelPct - 78) / 22) * 100, 0, 100);
-  const w = clamp(((4_600_000 - peakWorkingCapitalEur) / 3_200_000) * 100, 0, 100);
-  const c = clamp(((3.6 - co2PerUnitKg) / 3.2) * 100, 0, 100);
-  return round(0.35 * m + 0.25 * s + 0.20 * w + 0.20 * c, 1);
+  const w = clamp(((3_200_000 - peakWorkingCapitalEur) / 1_900_000) * 100, 0, 100);
+  const c = clamp(((3.2 - co2PerUnitKg) / 2.75) * 100, 0, 100);
+  const fvaPen = netFvaPp < 0 ? clamp(-netFvaPp * 4.5, 0, 20) : 0;
+  const liqPen = liquidatedUnits > 3_000 ? clamp(((liquidatedUnits - 3_000) / 16_000) * 14, 0, 16) : 0;
+  const hubPen = peakHubUtilPct > 105 ? clamp((peakHubUtilPct - 105) * 0.45, 0, 8) : 0;
+  const trustPen = trust !== null && Number.isFinite(trust) && trust < 55 ? clamp((55 - trust) * 0.3, 0, 10) : 0;
+  return round(clamp(0.35 * m + 0.25 * s + 0.20 * w + 0.20 * c - fvaPen - liqPen - hubPen - trustPen, 0, 100), 1);
 }
 
 export function buildBudgetBaseline(scenario) {
@@ -52,7 +59,7 @@ export function buildBudgetBaseline(scenario) {
     return {
       monthIdx: m, unitsSold: total, avgAspEur: revenueEur / Math.max(1, total), revenueEur, cogsEur,
       freightEur, carbonCostEur, holdingEur, stockoutPenaltyEur: 0, liquidationLossEur: 0,
-      churnAndOpsEur: 0, fixedOpexEur: FIXED_OPEX_EUR, ebtEur,
+      lateChurnTaxEur: 0, opsResponseCostEur: 0, shockFeeEur: 0, churnAndOpsEur: 0, fixedOpexEur: FIXED_OPEX_EUR, ebtEur,
     };
   });
 }
@@ -97,16 +104,21 @@ export function computeMonthPnl({ actor, monthIdx, demandByFamily, shockFx, deci
   liquidationLossEur = Math.round(liquidationLossEur);
 
   const effCarbon = Number(shockFx.carbonPriceSet ?? shockFx.carbonPriceEur ?? actor.carbonPriceEur);
+  const airScale = clamp(Number(shockFx.airDistanceScale ?? constraints.airEmissionScale ?? actor.airEmissionScale ?? 1.0), 0.5, 1.5);
   const orderTotal = constraints.oceanUnits + constraints.airUnits + constraints.nearshoreUnits;
   const freightEur = Math.round(constraints.oceanUnits * 0.85 + (constraints.airUnits + instantAir) * 5.5 + constraints.nearshoreUnits * 2.6);
-  const co2Tonnes = round(constraints.co2Tonnes + (instantAir * GLEC_FACTORS.airKgPerUnit) / 1000, 2);
+  const missingInstantAir = Math.max(0, instantAir - Number(constraints.instantAirUnits || 0));
+  const co2Tonnes = round(constraints.co2Tonnes + (missingInstantAir * GLEC_FACTORS.airKgPerUnit * airScale) / 1000, 2);
   const carbonCostEur = Math.round(co2Tonnes * effCarbon);
   const pipeNow = sumActorPipeline(actor, monthIdx) + constraints.oceanUnits - sameMonthOcean;
   const workingCapitalEur = Math.round((endOnHand + Math.max(0, pipeNow) * 0.82) * 17.8);
   const whFactor = Number(shockFx.warehouseFactorSet ?? actor.warehouseFactor);
   const holdingEur = Math.round(workingCapitalEur * (ANNUAL_WACC / 12) + ((onHandStart + endOnHand) * 0.5) * HOLDING_FEE_PER_UNIT_MO * whFactor);
   const stockoutPenaltyEur = Math.round(stockoutTotal * STOCKOUT_PENALTY_EUR);
-  const churnAndOpsEur = Math.round(constraints.frozenChurnTaxEur + Math.max(0, constraints.opsResponseCostEur) + (shockFx.cashDeltaEur ? -Math.round(shockFx.cashDeltaEur) : 0));
+  const lateChurnTaxEur = Math.round(constraints.frozenChurnTaxEur || 0);
+  const opsResponseCostEur = Math.round(constraints.opsResponseCostEur || 0);
+  const shockFeeEur = shockFx.cashDeltaEur ? -Math.round(shockFx.cashDeltaEur) : 0;
+  const churnAndOpsEur = lateChurnTaxEur + opsResponseCostEur + shockFeeEur;
   const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur - stockoutPenaltyEur - liquidationLossEur - churnAndOpsEur - FIXED_OPEX_EUR;
   const serviceLevelPct = round(Math.min(100, ((demandTotal - stockoutTotal) / Math.max(1, demandTotal)) * 100), 1);
   const co2PerUnitKg = round((co2Tonnes * 1000) / Math.max(1, orderTotal + instantAir), 2);
@@ -117,9 +129,13 @@ export function computeMonthPnl({ actor, monthIdx, demandByFamily, shockFx, deci
     exactSameMonthOcean: sameMonthOcean, exactInstantAir: instantAir,
     demandUnits: demandTotal, stockoutUnits: Math.round(stockoutTotal), liquidatedUnits: Math.round(liquidated),
     endOnHand: Math.round(endOnHand), workingCapitalEur, revenueEur, cogsEur, freightEur, carbonCostEur,
-    holdingEur, stockoutPenaltyEur, liquidationLossEur, churnAndOpsEur, fixedOpexEur: FIXED_OPEX_EUR,
+    holdingEur, stockoutPenaltyEur, liquidationLossEur, lateChurnTaxEur, opsResponseCostEur, shockFeeEur,
+    churnAndOpsEur, fixedOpexEur: FIXED_OPEX_EUR,
     ebtEur, ebtMarginPct: round(ebtMarginPct, 2), serviceLevelPct, co2Tonnes, co2PerUnitKg,
-    balancedScore: calcIbpBalancedScore({ ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur: workingCapitalEur, co2PerUnitKg }),
+    balancedScore: calcIbpBalancedScore({
+      ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur: workingCapitalEur, co2PerUnitKg,
+      liquidatedUnits: liquidated, peakHubUtilPct: constraints.peakHubUtilPct || 0,
+    }),
   };
 }
 
@@ -129,13 +145,19 @@ export function summarizeIbpActor(actor) {
   const serviceLevelPct = actor.cumDemand > 0 ? Math.min(100, ((actor.cumDemand - actor.cumStockouts) / actor.cumDemand) * 100) : 100;
   const co2Tonnes = actor.cumCo2Kg / 1000;
   const co2PerUnitKg = actor.cumMoved > 0 ? actor.cumCo2Kg / actor.cumMoved : 0.5;
-  const balancedScore = calcIbpBalancedScore({ ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur: actor.peakWorkingCapitalEur, co2PerUnitKg });
+  const canonicalChurn = Math.round(vs.lateChurnTaxEur);
+  const balancedScore = calcIbpBalancedScore({
+    ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur: actor.peakWorkingCapitalEur, co2PerUnitKg,
+    netFvaPp: vs.consensusFvaPp, liquidatedUnits: actor.cumLiquidated,
+    peakHubUtilPct: actor.peakHubUtilPct, trust: actor.trust,
+  });
   const onTargetShare = actor.decisionLog.filter((d) => d.status === 'ON_TARGET').length / Math.max(1, actor.decisionLog.length);
   return {
     cashEur: Math.round(actor.cashEur), ebtEur: Math.round(actor.cumEbtEur), ebtMarginPct: round(ebtMarginPct, 2),
     peakWorkingCapitalEur: Math.round(actor.peakWorkingCapitalEur), serviceLevelPct: round(serviceLevelPct, 2),
     co2Tonnes: round(co2Tonnes, 1), co2PerUnitKg: round(co2PerUnitKg, 2), balancedScore,
-    netFvaPp: vs.consensusFvaPp, netFvaEur: vs.netFvaEur, totalChurnTaxEur: Math.round(actor.cumChurnTaxEur),
+    netFvaPp: vs.consensusFvaPp, netFvaEur: vs.netFvaEur,
+    totalChurnTaxEur: canonicalChurn, lateChurnTaxEur: canonicalChurn,
     peakHubUtilPct: round(actor.peakHubUtilPct, 1), trust: round(actor.trust, 1),
     orgAlignment: round(clamp(actor.trust * 0.8 + onTargetShare * 20, 0, 100), 0),
     totalLiquidated: Math.round(actor.cumLiquidated), totalStockouts: Math.round(actor.cumStockouts),
@@ -199,8 +221,11 @@ const RANK_LABELS = Object.freeze({
 export function computeIbpRank(playerScore, botScore) {
   const diff = playerScore - botScore;
   const rank = playerScore >= 88 && diff >= 1.5 ? 'S+'
-    : playerScore >= 82 || (playerScore >= 75 && diff >= 2.5) ? 'S'
-      : playerScore >= 72 ? 'A' : playerScore >= 60 ? 'B' : playerScore >= 46 ? 'C' : 'D';
+    : playerScore >= 82 && diff >= -4 ? 'S'
+      : playerScore >= 75 && diff >= 2.5 ? 'S'
+        : diff <= -20 || playerScore < 46 ? 'D'
+          : diff <= -12 || playerScore < 60 ? 'C'
+            : playerScore >= 72 ? 'A' : 'B';
   return { rank, rankLabel: RANK_LABELS[rank] };
 }
 
@@ -209,35 +234,56 @@ export function classifyIbpArchetype(player, bot, monthlyLog, vintageSummary) {
   const avgAir = monthlyLog.reduce((s, r) => s + (r.airChasePct || 0), 0) / n;
   const debiasMonths = monthlyLog.filter((r) => r.autoDebias).length;
   const avgSalesBias = monthlyLog.reduce((s, r) => s + (r.biasWarningPct || 0), 0) / n;
+  const avgMaxAbsBias = monthlyLog.reduce((s, r) => s + Math.abs(r.maxAbsFamilyBiasPct ?? r.biasWarningPct ?? 0), 0) / n;
+  const avgWeightedAbsBias = monthlyLog.reduce((s, r) => s + Math.abs(r.weightedAbsBiasPct ?? r.biasWarningPct ?? 0), 0) / n;
+  const netFvaPp = vintageSummary?.consensusFvaPp ?? 0;
   const opsMitigated = monthlyLog.filter((r) => r.opsResponseId === 'rebalance_smooth' || r.opsResponseId === 'overtime_3pl').length;
 
-  if (player.balancedScore >= 83 && player.balancedScore >= bot.balancedScore - 2 && (vintageSummary?.consensusFvaPp ?? 0) >= 0) {
-    return { archetype: 'IBP Maestro', archetypeTagline: 'Orchestrated statistical fit, consensus discipline, hub capacity, and PVM targets near the frontier.' };
+  if (player.balancedScore >= 83 && player.balancedScore >= bot.balancedScore - 2 && netFvaPp >= 0) {
+    return { archetype: 'IBP Maestro', archetypeTagline: 'Balanced stat fit, consensus rigor, hub flow, and PVM near the frontier.' };
   }
-  if (avgAir >= 17) return { archetype: 'Air-Freight Gambler', archetypeTagline: 'Relied heavily on expedited air lanes to rescue fill rate at steep margin and CO₂e cost.' };
-  if (avgSalesBias >= 5.5 && debiasMonths < 5) return { archetype: 'Optimism Victim', archetypeTagline: 'Accepted un-debiased commercial upside that inflated working capital and late-year markdowns.' };
-  if (debiasMonths >= 7 && (vintageSummary?.consensusFvaPp ?? 0) >= 0.5) return { archetype: 'Bias Buster', archetypeTagline: 'Audited weak commercial claims rigorously and turned statistical consensus into positive Net FVA.' };
-  if (player.co2PerUnitKg <= 0.65 && avgAir <= 6) return { archetype: 'Green Navigator', archetypeTagline: 'Defended freight carbon intensity with disciplined ocean-first routing and peak smoothing.' };
-  if (opsMitigated >= 6 && player.peakHubUtilPct <= 104) return { archetype: 'Operations Shield', archetypeTagline: 'Absorbed peak hub and factory bottlenecks early with balanced pushback decisions.' };
-  if (player.peakWorkingCapitalEur <= bot.peakWorkingCapitalEur * 0.94 || player.ebtEur >= bot.ebtEur) {
-    return { archetype: 'Cash-Flow Hawk', archetypeTagline: 'Kept balance-sheet working capital disciplined and protected free cash across the cycle.' };
+  if (avgAir >= 17) return { archetype: 'Air-Freight Gambler', archetypeTagline: 'Leaned heavily on air lanes to defend fill at steep cost and CO₂e.' };
+  if (debiasMonths < 5 && (avgSalesBias >= 5.5 || avgMaxAbsBias >= 8.0 || avgWeightedAbsBias >= 5.0 || netFvaPp <= -2.0)) {
+    return { archetype: 'Optimism Victim', archetypeTagline: 'Accepted un-debiased bias, bloating working capital and eroding FVA.' };
   }
-  return { archetype: 'IBP Maestro', archetypeTagline: 'Steered cross-functional demand, supply, and finance trade-offs through all 12 MBR cycles.' };
+  if (debiasMonths >= 7 && netFvaPp >= 0.5) return { archetype: 'Bias Buster', archetypeTagline: 'Audited weak commercial claims and turned consensus into positive FVA.' };
+  if (player.co2PerUnitKg <= 0.65 && avgAir <= 6) return { archetype: 'Green Navigator', archetypeTagline: 'Protected carbon intensity with disciplined ocean-first pacing.' };
+  if (opsMitigated >= 6 && player.peakHubUtilPct <= 104) return { archetype: 'Operations Shield', archetypeTagline: 'Absorbed hub and factory peaks early with balanced ops decisions.' };
+  if (player.peakWorkingCapitalEur <= bot.peakWorkingCapitalEur * 0.94) {
+    return { archetype: 'Cash-Flow Hawk', archetypeTagline: 'Kept balance-sheet working capital tight across peak seasonality.' };
+  }
+  if (netFvaPp <= -1.0 || player.totalLiquidated >= 12_000) {
+    return { archetype: 'Optimism Victim', archetypeTagline: 'Excess forecast bias left surplus inventory and weakened Net FVA.' };
+  }
+  return { archetype: 'Operations Shield', archetypeTagline: 'Managed cross-functional supply and demand trade-offs across 12 MBRs.' };
 }
 
 export function buildIbpCoaching(player, bot, monthlyLog, decisionLog, vintageSummary) {
   const insights = [];
   const netFvaPp = vintageSummary?.consensusFvaPp ?? 0;
-  const churnTax = player.totalChurnTaxEur ?? 0;
+  const churnTax = Math.round(vintageSummary?.lateChurnTaxEur ?? player.totalChurnTaxEur ?? 0);
+  const debiasMonths = monthlyLog.filter((r) => r.autoDebias).length;
+  const wcDeltaEur = player.peakWorkingCapitalEur - bot.peakWorkingCapitalEur;
+
+  if (player.totalLiquidated >= 10_000 || wcDeltaEur > Math.max(250_000, bot.peakWorkingCapitalEur * 0.18)) {
+    const wcSign = wcDeltaEur >= 0 ? '+' : '-';
+    insights.push(
+      `Year-end liquidated ${player.totalLiquidated.toLocaleString('en-US')} excess units (peak WC €${(player.peakWorkingCapitalEur / 1_000_000).toFixed(2)}M, ${wcSign}€${Math.round(Math.abs(wcDeltaEur) / 1000)}k vs OR Bot). Trim biased upside and trigger Oct–Dec markdowns earlier.`,
+    );
+  }
   const peakHub = [...monthlyLog].sort((a, b) => (b.peakHubUtilPct || 0) - (a.peakHubUtilPct || 0))[0];
   if (peakHub && peakHub.peakHubUtilPct >= 98) {
     insights.push(`${peakHub.month} pushed network hubs to ${peakHub.peakHubUtilPct.toFixed(0)}% utilization. Earlier Hub Shift and Pull-Forward smoothing lowers overtime, 3PL overflow, and stockout risk.`);
   }
   if (netFvaPp < 0 || churnTax >= 95_000) {
-    insights.push(`Late-churn taxes (€${Math.round(churnTax / 1000)}k) pressed Net FVA to ${netFvaPp >= 0 ? '+' : ''}${netFvaPp.toFixed(1)} pp. Lock frozen horizons and enable Auto-Debias on weak-evidence proposals.`);
+    const verb = netFvaPp < 0 ? 'pressed' : 'held';
+    const action = debiasMonths >= 9
+      ? 'Auto-Debias stayed on — dampen month-to-month consensus swings inside frozen horizons.'
+      : 'Lock frozen horizons and enable Auto-Debias on weak-evidence proposals.';
+    insights.push(`Late-churn taxes (€${Math.round(churnTax / 1000)}k) ${verb} Net FVA to ${netFvaPp >= 0 ? '+' : ''}${netFvaPp.toFixed(1)} pp. ${action}`);
   }
   const worstAir = [...monthlyLog].sort((a, b) => (b.airOrder || 0) - (a.airOrder || 0))[0];
-  if (worstAir && worstAir.airOrder >= 5_500) {
+  if (insights.length < 3 && worstAir && worstAir.airOrder >= 5_500) {
     insights.push(`Highest air expedite occurred in ${worstAir.month} (${worstAir.airOrder.toLocaleString('en-US')} units, ${worstAir.co2Tonnes.toFixed(1)} tCO₂e). Ocean pre-build protects both EBT and carbon score.`);
   }
   const slipCount = decisionLog.filter((d) => d.status !== 'ON_TARGET').length;

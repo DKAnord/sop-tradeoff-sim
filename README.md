@@ -52,10 +52,10 @@ All five models execute live against generated multi-year seasonal history for 3
 - **Bias:** `Bias = Σ (Forecast − Actual) / Σ Actual`
 - **Gross FVA vs. Naive:** `FVA = WAPE(Naive) − WAPE(Model)` (positive = value added in percentage points)
 - **Inverse-WAPE Ensemble:** Weighted blend of ETS, Damped Trend, and Driver-Regressed ML using `wᵢ = (1 / max(WAPEᵢ, ε)) / Σ (1 / max(WAPEⱼ, ε))`
-- **Vintage Sailing Net FVA:** Tracks forecast accuracy across horizons minus late frozen-window plan churn (`Net FVA = Gross FVA − Late-Churn Penalty`)
+- **Vintage Sailing Net FVA:** Tracks forecast accuracy across horizons minus one canonical frozen-window Late-Churn penalty (`Net FVA = Gross FVA − Late-Churn Tax`), reconciled to the exact Euro across Stages 3–5, Coaching Insights, and the Score Card
 
 ### 2. Zero-Plug Price–Volume–Mix (PVM) Financial Bridge
-Month-level EBT variance vs. target budget reconciles identically through price, volume, mix, freight/expedite, markdown, holding/WACC, carbon, and late-churn components:
+Month-level EBT variance vs. target budget reconciles identically through price, volume, mix, freight/expedite, markdown, holding/WACC, carbon, ops response, shock action fees, and canonical late-churn tax:
 
 ```text
 EBT(Actual) − EBT(Budget) = Σ Bridge Steps    |    Residual = €0.00

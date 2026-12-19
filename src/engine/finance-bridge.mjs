@@ -19,7 +19,13 @@ function normalizePnl(src = {}) {
   const holdingEur = cleanMoney(src.holdingEur);
   const stockoutPenaltyEur = cleanMoney(src.stockoutPenaltyEur);
   const liquidationLossEur = cleanMoney(src.liquidationLossEur);
-  const churnAndOpsEur = cleanMoney(src.churnAndOpsEur);
+  const hasSplit = (
+    'lateChurnTaxEur' in src || 'opsResponseCostEur' in src || 'shockFeeEur' in src
+  );
+  const lateChurnTaxEur = hasSplit ? cleanMoney(src.lateChurnTaxEur) : 0;
+  const opsResponseCostEur = hasSplit ? cleanMoney(src.opsResponseCostEur) : 0;
+  const shockFeeEur = hasSplit ? cleanMoney(src.shockFeeEur) : 0;
+  const churnAndOpsEur = hasSplit ? lateChurnTaxEur + opsResponseCostEur + shockFeeEur : cleanMoney(src.churnAndOpsEur);
   const fixedOpexEur = cleanMoney(src.fixedOpexEur);
   const ebtEur =
     revenueEur - cogsEur - freightEur - carbonCostEur -
@@ -35,6 +41,10 @@ function normalizePnl(src = {}) {
     holdingEur,
     stockoutPenaltyEur,
     liquidationLossEur,
+    hasSplit,
+    lateChurnTaxEur,
+    opsResponseCostEur,
+    shockFeeEur,
     churnAndOpsEur,
     fixedOpexEur,
     ebtEur,
@@ -62,8 +72,16 @@ export function computeZeroPlugBridge({ budgetBaseline = {}, planMetrics = {} } 
     { id: 'holding', label: 'WC & Holding', deltaEur: -(p.holdingEur - b.holdingEur) },
     { id: 'service_penalty', label: 'Stockout SLA', deltaEur: -(p.stockoutPenaltyEur - b.stockoutPenaltyEur) },
     { id: 'markdown_liq', label: 'Markdown & Liq', deltaEur: -(p.liquidationLossEur - b.liquidationLossEur) },
-    { id: 'ops_churn', label: 'Ops & Churn Tax', deltaEur: -(p.churnAndOpsEur - b.churnAndOpsEur) },
   ];
+
+  if (b.hasSplit || p.hasSplit) {
+    drivers.push({ id: 'late_churn', label: 'Late-Churn Tax', deltaEur: -(p.lateChurnTaxEur - b.lateChurnTaxEur) });
+    drivers.push({ id: 'ops_response', label: 'Ops Response', deltaEur: -(p.opsResponseCostEur - b.opsResponseCostEur) });
+    const shockDelta = -(p.shockFeeEur - b.shockFeeEur);
+    if (shockDelta !== 0) drivers.push({ id: 'shock_fee', label: 'Shock Action Fee', deltaEur: shockDelta });
+  } else {
+    drivers.push({ id: 'ops_churn', label: 'Ops & Churn Tax', deltaEur: -(p.churnAndOpsEur - b.churnAndOpsEur) });
+  }
 
   const fixedDelta = -(p.fixedOpexEur - b.fixedOpexEur);
   if (fixedDelta !== 0) {
@@ -143,7 +161,8 @@ export function runExecutiveDebate({
   const cfoScore = Math.round(clamp(74 + gapEur / 12_000 - churnTax / 14_000 - Math.max(0, biasPct - 4) * 2.2, 22, 98));
   const cscoScore = Math.round(clamp(92 - Math.max(0, peakHub - 88) * 2.4 - Math.max(0, factoryUtil - 92) * 1.8 - churnTax / 18_000, 18, 98));
   const ccoScore = Math.round(clamp(68 + (fillPct - 90) * 3.1 + (trust - 65) * 0.55 - (constraints.selectedOpsResponseId === 'ration_defer' ? 14 : 0), 20, 98));
-  const csoScore = Math.round(clamp(92 - Math.max(0, co2PerUnit - 0.52) * 28 - Math.max(0, co2 - 70) * 0.25, 18, 98));
+  const csoScore = Math.round(clamp(92 - Math.max(0, co2PerUnit - 0.50) * 58 - Math.max(0, co2 - 65) * 0.25, 18, 98));
+  const csoStance = stanceFromScore(csoScore);
 
   const personas = [
     {
@@ -183,12 +202,14 @@ export function runExecutiveDebate({
       role: 'CSO',
       title: 'Head of Sustainability',
       iconKey: 'leaf',
-      stance: stanceFromScore(csoScore),
+      stance: csoStance,
       score: csoScore,
-      headline: co2PerUnit <= 0.75 ? 'Low-Carbon Ocean Mix' : 'Air Emissions Spike',
-      concern: co2PerUnit > 0.85
+      headline: csoStance === 'approve' ? 'Low-Carbon Ocean Mix' : csoStance === 'caution' ? 'Elevated Freight CO₂e' : 'Air Emissions Spike',
+      concern: csoStance === 'block'
         ? `${co2.toFixed(1)} tCO₂e (${co2PerUnit.toFixed(2)} kg/u) exceeds green corridor budget — cut air chase.`
-        : `Freight intensity holds at ${co2PerUnit.toFixed(2)} kg CO₂e/u (${co2.toFixed(1)} tCO₂e this cycle).`,
+        : csoStance === 'caution'
+          ? `${co2.toFixed(1)} tCO₂e (${co2PerUnit.toFixed(2)} kg/u) tightens green corridor budget — trim air chase.`
+          : `Freight intensity holds at ${co2PerUnit.toFixed(2)} kg CO₂e/u (${co2.toFixed(1)} tCO₂e this cycle).`,
     },
   ];
 
@@ -198,7 +219,7 @@ export function runExecutiveDebate({
       name: 'Margin Protector',
       tagline: 'De-bias aggressively, rebalance hubs, minimize air freight & churn tax.',
       badge: 'Profit & CO₂ Lead',
-      decisionPatch: { salesWeightPct: 25, autoDebias: true, opsResponseId: 'rebalance_smooth', airChasePct: 3, hubShiftPct: 20, pullForwardPct: 16, markdownAction: 'hold' },
+      decisionPatch: { salesWeightPct: 25, familyWeights: {}, autoDebias: true, opsResponseId: 'rebalance_smooth', airChasePct: 3, hubShiftPct: 20, pullForwardPct: 16, markdownAction: 'hold' },
     },
     {
       id: 'balanced_consensus',
@@ -207,6 +228,7 @@ export function runExecutiveDebate({
       badge: 'Pareto Recommended',
       decisionPatch: {
         salesWeightPct: 45,
+        familyWeights: {},
         autoDebias: true,
         opsResponseId: (constraints.rawPeakHubUtilPct ?? peakHub) >= 96 ? 'rebalance_smooth' : 'overtime_3pl',
         airChasePct: 7,
@@ -220,7 +242,7 @@ export function runExecutiveDebate({
       name: 'Service Shield',
       tagline: 'Protect flagship availability with overtime/3PL and proactive air cover.',
       badge: 'Max SLA',
-      decisionPatch: { salesWeightPct: 62, autoDebias: true, opsResponseId: 'overtime_3pl', airChasePct: 14, hubShiftPct: 12, pullForwardPct: 12, markdownAction: 'targeted' },
+      decisionPatch: { salesWeightPct: 62, familyWeights: {}, autoDebias: true, opsResponseId: 'overtime_3pl', airChasePct: 14, hubShiftPct: 12, pullForwardPct: 12, markdownAction: 'targeted' },
     },
   ];
 

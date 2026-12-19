@@ -2,16 +2,17 @@
 
 :root {
   color-scheme: light;
-  --bg: #FAF8F4;
-  --bg-muted: #F1EDE5;
+  --bg: #F6F8FB;
+  --bg-muted: #EBEEF4;
   --surface: #FFFFFF;
-  --surface-subtle: #F6F3EC;
-  --surface-raised: #FFFEFC;
+  --surface-subtle: #F2F5F9;
+  --surface-raised: #FFFFFF;
   --ink: #14181F;
-  --ink-secondary: #3C4554;
-  --ink-muted: #596373;
-  --border: #DFDAD0;
-  --border-strong: #C4BCB0;
+  --ink-secondary: #374151;
+  --ink-muted: #526071;
+  --border: #DCE2EB;
+  --border-strong: #C2CCDA;
+  --ring-track: #D7DFEA;
 
   --primary: #0F766E;
   --primary-hover: #0B5C56;
@@ -35,14 +36,14 @@
   --crimson-border: #F3ACAC;
   --crimson-ink: #A91B1B;
 
-  --chart-grid: #E6E1D7;
-  --chart-axis: #CFC8BC;
-  --chart-dot-muted: #B2ABA0;
+  --chart-grid: #E4E9F1;
+  --chart-axis: #C5CEDC;
+  --chart-dot-muted: #98A5B8;
   --focus-ring: #2563EB;
   --shadow-sm: 0 1px 2px rgba(20, 24, 31, 0.06);
   --shadow-pop: 0 8px 24px rgba(20, 24, 31, 0.14);
 
-  --font-sans: "Inter", "Segoe UI", "Helvetica Neue", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
   --radius-sm: 8px;
@@ -75,6 +76,7 @@ html[data-theme="dark"] {
   --ink-muted: #96A3B5;
   --border: #2A3342;
   --border-strong: #3C485C;
+  --ring-track: #344156;
 
   --primary: #2DD4BF;
   --primary-hover: #5EEAD4;
@@ -170,6 +172,10 @@ h1, h2, h3, h4, p {
   color: #FFFFFF;
   text-decoration: none;
   font-weight: 600;
+}
+
+html[data-theme="dark"] .skip-link {
+  color: #06211D;
 }
 
 .skip-link:focus {

@@ -171,15 +171,22 @@ export function computeConsensusDemand({
   const byFamily = Object.fromEntries(proposals.map((p) => [p.familyId, p]));
 
   const consensusByFamily = {};
+  const debiasedByFamily = {};
+  const familyBiasById = {};
   const touchlessFamilies = [];
   const exceptionFamilies = [];
 
   let totalStatUnits = 0;
   let totalConsensusUnits = 0;
+  let totalDebiasedUnits = 0;
   let totalTrueUnits = 0;
+  let totalAbsBiasUnits = 0;
+  let maxAbsFamilyBiasPct = 0;
+  let worstBiasFamilyId = null;
   let weightedSalesShare = 0;
   let trustDelta = 0;
   let unDebiasedOptimismUnits = 0;
+  let totalClippedUnits = 0;
 
   for (const fid of FAMILY_IDS) {
     const stat = Math.max(0, Math.round(Number(statByFamily[fid] ?? 0)));
@@ -191,21 +198,37 @@ export function computeConsensusDemand({
 
     if (!p) {
       consensusByFamily[fid] = stat;
+      debiasedByFamily[fid] = stat;
+      familyBiasById[fid] = 0;
       totalStatUnits += stat;
       totalConsensusUnits += stat;
+      totalDebiasedUnits += stat;
       totalTrueUnits += stat;
       touchlessFamilies.push(fid);
       continue;
     }
 
     const isAudited = audited.has(p.stakeholderId) || audited.has(fid);
-    const effectiveSalesUnits = autoDebias ? debiasProposalUnits(p, isAudited) : Math.max(0, Math.round(p.salesUnits));
+    const rawSalesUnits = Math.max(0, Math.round(p.salesUnits));
+    const debiasedUnits = debiasProposalUnits(p, isAudited);
+    const effectiveSalesUnits = autoDebias ? debiasedUnits : rawSalesUnits;
     const consensusUnits = Math.max(0, Math.round(stat * (1 - wRaw) + effectiveSalesUnits * wRaw));
     const trueUnits = Math.max(0, stat * (1 + (p.trueSignalPct ?? 0) / 100));
 
     consensusByFamily[fid] = consensusUnits;
+    debiasedByFamily[fid] = debiasedUnits;
+    const famBias = trueUnits > 0 ? round(((consensusUnits - trueUnits) / trueUnits) * 100, 1) : 0;
+    familyBiasById[fid] = famBias;
+    if (Math.abs(famBias) > maxAbsFamilyBiasPct) {
+      maxAbsFamilyBiasPct = Math.abs(famBias);
+      worstBiasFamilyId = fid;
+    }
+    totalAbsBiasUnits += Math.abs(consensusUnits - trueUnits);
+    totalClippedUnits += Math.abs(rawSalesUnits - debiasedUnits) * wRaw;
+
     totalStatUnits += stat;
     totalConsensusUnits += consensusUnits;
+    totalDebiasedUnits += debiasedUnits;
     totalTrueUnits += trueUnits;
     weightedSalesShare += stat * wRaw;
 
@@ -217,23 +240,24 @@ export function computeConsensusDemand({
     if (isTouchless) touchlessFamilies.push(fid);
     else exceptionFamilies.push(fid);
 
-    // Trust physics: respect strong evidence, reward auditing bad proposals before cutting.
+    // Trust physics: reward backing strong evidence & auditing weak proposals; penalize rubber-stamping bias.
     if (p.evidenceQuality === 'strong' && p.historicalFvaPp > 0) {
-      if (wRaw < 0.25) trustDelta -= 4.0;
-      else if (wRaw < 0.50) trustDelta -= 1.2;
-      else trustDelta += 1.8;
+      if (wRaw < 0.25) trustDelta -= 3.5;
+      else if (wRaw < 0.50) trustDelta -= 0.8;
+      else trustDelta += 1.6;
     } else if (p.evidenceQuality === 'weak') {
       if (wRaw < 0.25) {
-        trustDelta += isAudited ? 0.6 : -2.0;
+        trustDelta += isAudited ? 1.0 : -1.8;
       } else if (wRaw > 0.65) {
-        if (autoDebias) trustDelta += 0.4;
-        else trustDelta += isAudited ? -1.4 : 0.6;
+        if (autoDebias) trustDelta += isAudited ? 0.6 : 0.1;
+        else trustDelta += isAudited ? -1.0 : -2.2;
       } else {
-        trustDelta += isAudited ? 0.9 : 0.2;
+        trustDelta += isAudited ? 0.9 : 0.0;
       }
     } else {
-      // Mixed evidence rewards balanced weighting.
-      trustDelta += wRaw >= 0.25 && wRaw <= 0.70 ? 0.8 : -0.5;
+      // Mixed evidence rewards balanced, audited weighting.
+      if (wRaw >= 0.25 && wRaw <= 0.70) trustDelta += isAudited ? 0.9 : 0.5;
+      else trustDelta += isAudited ? -0.2 : -0.8;
     }
     if (autoDebias && isAudited) trustDelta += 0.4;
   }
@@ -246,25 +270,52 @@ export function computeConsensusDemand({
   const biasWarningPct = totalTrueUnits > 0
     ? round(((totalConsensusUnits - totalTrueUnits) / totalTrueUnits) * 100, 1)
     : 0;
+  const weightedAbsBiasPct = totalTrueUnits > 0
+    ? round((totalAbsBiasUnits / totalTrueUnits) * 100, 1)
+    : 0;
+  maxAbsFamilyBiasPct = round(maxAbsFamilyBiasPct, 1);
+  const hasBiasOffsetMasking = Math.abs(biasWarningPct) < 3.5 && maxAbsFamilyBiasPct >= 8;
+  const biasSeverity = maxAbsFamilyBiasPct >= 10 || weightedAbsBiasPct >= 6 || Math.abs(biasWarningPct) >= 6
+    ? 'red'
+    : maxAbsFamilyBiasPct >= 6 || weightedAbsBiasPct >= 3.5 || Math.abs(biasWarningPct) >= 3.5
+      ? 'amber'
+      : 'ok';
 
   let fvaRiskNote = 'Balanced consensus aligned with statistical signal and evidence quality.';
-  if (unDebiasedOptimismUnits > totalStatUnits * 0.025) {
+  if (effectiveSalesSharePct < 1) {
+    fvaRiskNote = autoDebias
+      ? 'Statistical baseline adopted (0% Sales weight — Auto-Debias inactive on zero commercial input).'
+      : 'Statistical baseline adopted (0% Sales weight — verify strong D2C evidence isn’t ignored).';
+  } else if (unDebiasedOptimismUnits > totalStatUnits * 0.025) {
     fvaRiskNote = `Un-debiased optimism inflates Hero/channel plan by +${Math.round(unDebiasedOptimismUnits).toLocaleString('en-US')} units above market signal; markdown risk elevated.`;
+  } else if (hasBiasOffsetMasking) {
+    const wf = FAMILY_BY_ID[worstBiasFamilyId]?.name || worstBiasFamilyId;
+    fvaRiskNote = `Opposing family biases cancel at aggregate level (${biasWarningPct >= 0 ? '+' : ''}${biasWarningPct.toFixed(1)}% net), masking ${wf} (${familyBiasById[worstBiasFamilyId] >= 0 ? '+' : ''}${familyBiasById[worstBiasFamilyId].toFixed(1)}%).`;
   } else if (biasWarningPct < -4) {
     fvaRiskNote = 'Plan sits meaningfully below market signal — verify D2C uplift wasn’t zeroed out.';
   } else if (autoDebias) {
-    fvaRiskNote = 'Auto-debiasing clipped chronic bias while preserving evidence-backed D2C momentum.';
+    fvaRiskNote = totalClippedUnits >= totalStatUnits * 0.005
+      ? `Auto-debiasing trimmed ${Math.round(totalClippedUnits).toLocaleString('en-US')} biased units while preserving evidence-backed D2C momentum.`
+      : 'Auto-debiasing active — minor net offset across families at current commercial weight.';
   }
 
   return {
     consensusByFamily,
+    debiasedByFamily,
     totalConsensusUnits,
+    totalDebiasedUnits,
     effectiveSalesSharePct,
     trustDelta,
     nextTrust,
     touchlessFamilies,
     exceptionFamilies,
     biasWarningPct,
+    weightedAbsBiasPct,
+    maxAbsFamilyBiasPct,
+    worstBiasFamilyId,
+    familyBiasById,
+    hasBiasOffsetMasking,
+    biasSeverity,
     fvaRiskNote,
   };
 }

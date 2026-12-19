@@ -23,6 +23,20 @@ function meterFillClass(pct) {
 }
 
 /**
+ * Render clean flex-gap impact chips without orphan leading middots.
+ */
+export function buildOpsImpactChips(opt, { includeTrust = false } = {}) {
+  const chips = [
+    `EBT ${formatSignedEur(opt.ebtDeltaEur)}`,
+    `Hub ${formatPct(opt.hubPeakAfterPct, 0)}`,
+    `Fill ${formatSignedPp(opt.fillRateDeltaPp)}`,
+    includeTrust ? `CO₂ ${formatSignedTons(opt.co2DeltaTonnes)}` : formatSignedTons(opt.co2DeltaTonnes),
+  ];
+  if (includeTrust) chips.push(`Trust ${opt.trustDelta >= 0 ? '+' : ''}${opt.trustDelta}`);
+  return chips.map((txt) => `<span class="ops-impact-chip">${escapeHtml(txt)}</span>`).join('');
+}
+
+/**
  * Render Stage 3: Supply Graph & Operations Pushback.
  */
 export function renderOpsStage(container, ctx) {
@@ -31,11 +45,23 @@ export function renderOpsStage(container, ctx) {
     onNodeSelect, onDecisionChange, onPrevStage, onNextStage,
   } = ctx;
   const c = preview.constraints;
-  const sevBadge = c.pushbackSeverity === 'red'
-    ? '<span class="badge badge-risk"><span class="status-dot is-pulse" aria-hidden="true"></span>Operations Pushback</span>'
-    : c.pushbackSeverity === 'amber'
-      ? '<span class="badge badge-warn">Capacity Tight</span>'
+  const nodes = c.graph?.nodes || [];
+  const redCount = c.bottleneckCount ?? nodes.filter((n) => n.status === 'red').length;
+  const amberCount = c.tightCount ?? nodes.filter((n) => n.status === 'amber').length;
+  const sevBadge = redCount > 0 || c.pushbackSeverity === 'red'
+    ? `<span class="badge badge-risk"><span class="status-dot is-pulse" aria-hidden="true"></span>${redCount > 0 ? `${redCount} Bottleneck${redCount === 1 ? '' : 's'}` : 'Operations Pushback'}</span>`
+    : amberCount > 0 || c.pushbackSeverity === 'amber'
+      ? `<span class="badge badge-warn">${amberCount > 0 ? `${amberCount} Tight Node${amberCount === 1 ? '' : 's'}` : 'Capacity Tight'}</span>`
       : '<span class="badge badge-good">Network Balanced</span>';
+  const instantAirUnits = Math.round(c.instantAirUnits || 0);
+  const preMitPeak = c.basePeakHubUtilPct ?? c.rawPeakHubUtilPct;
+  const effOps = c.selectedOpsEffects;
+  const dispHubShift = effOps && Number.isFinite(effOps.effectiveHubShiftPct) ? Math.round(effOps.effectiveHubShiftPct) : Math.round(decision.hubShiftPct);
+  const dispPullFwd = effOps && Number.isFinite(effOps.effectivePullForwardPct) ? Math.round(effOps.effectivePullForwardPct) : Math.round(decision.pullForwardPct);
+  const hubSyncedNote = effOps && Math.abs(dispHubShift - Math.round(decision.hubShiftPct)) >= 1 ? ` (Ops active; slider ${decision.hubShiftPct > 0 ? '+' : ''}${Math.round(decision.hubShiftPct)}%)` : '';
+  const pullSyncedNote = effOps && Math.abs(dispPullFwd - Math.round(decision.pullForwardPct)) >= 1 ? ` (Ops active; slider ${Math.round(decision.pullForwardPct)}%)` : '';
+  const safNote = (c.airEmissionScale ?? 1) < 0.99 ? ` · SAF ${Math.round((c.airEmissionScale - 1) * 100)}% air CO₂e` : '';
+  const lateChurnEur = c.lateChurnTaxEur ?? c.frozenChurnTaxEur;
 
   container.innerHTML = `
     <div class="game-stack">
@@ -74,25 +100,25 @@ export function renderOpsStage(container, ctx) {
 
           <div class="ops-churn-callout" style="margin-bottom:14px">
             ${iconSvg('lock', 16)}
-            <span><strong>Late-Churn Tax:</strong> ${formatUnits(c.frozenChurnUnits)} u changed inside frozen window · <strong>${formatEur(c.frozenChurnTaxEur)}</strong> supplier/dock churn fee.</span>
+            <span><strong>Late-Churn Tax:</strong> ${formatUnits(c.frozenChurnUnits)} u changed inside frozen window · <strong>${formatEur(lateChurnEur)}</strong> canonical churn fee.</span>
           </div>
 
           <div class="lever-list">
             <div class="lever-item">
               <div class="lever-top">
                 <label class="lever-label" for="s3-hub-shift">Hub Rebalance Shift (North → Central)</label>
-                <span class="lever-val tabular" id="s3-hub-shift-val">${decision.hubShiftPct > 0 ? '+' : ''}${Math.round(decision.hubShiftPct)}%</span>
+                <span class="lever-val tabular" id="s3-hub-shift-val">${dispHubShift > 0 ? '+' : ''}${dispHubShift}%${hubSyncedNote}</span>
               </div>
-              <input id="s3-hub-shift" type="range" min="-30" max="40" step="2" value="${Math.round(decision.hubShiftPct)}" />
+              <input id="s3-hub-shift" type="range" min="-30" max="40" step="2" value="${dispHubShift}" />
               <p class="lever-help">Shift seasonal inflow away from North Hub to relieve pallet bottlenecks.</p>
             </div>
 
             <div class="lever-item">
               <div class="lever-top">
                 <label class="lever-label" for="s3-pull-fwd">Peak Pull-Forward</label>
-                <span class="lever-val tabular" id="s3-pull-fwd-val">${Math.round(decision.pullForwardPct)}%</span>
+                <span class="lever-val tabular" id="s3-pull-fwd-val">${dispPullFwd}%${pullSyncedNote}</span>
               </div>
-              <input id="s3-pull-fwd" type="range" min="0" max="30" step="2" value="${Math.round(decision.pullForwardPct)}" />
+              <input id="s3-pull-fwd" type="range" min="0" max="30" step="2" value="${dispPullFwd}" />
               <p class="lever-help">Advance production into earlier slots to flatten factory &amp; dock spikes.</p>
             </div>
 
@@ -102,7 +128,7 @@ export function renderOpsStage(container, ctx) {
                 <span class="lever-val tabular" id="s3-air-val">${Math.round(decision.airChasePct)}%</span>
               </div>
               <input id="s3-air" type="range" min="0" max="40" step="1" value="${Math.round(decision.airChasePct)}" />
-              <p class="lever-help">Immediate supply protection at steep freight &amp; GLEC CO₂e cost (${c.co2Tonnes.toFixed(1)} t total).</p>
+              <p class="lever-help">Immediate supply protection at steep freight &amp; GLEC CO₂e cost (${c.co2Tonnes.toFixed(1)} t total${instantAirUnits > 0 ? `, incl. ${formatUnits(instantAirUnits)} shock air u` : ''}${safNote}).</p>
             </div>
           </div>
         </div>
@@ -113,17 +139,17 @@ export function renderOpsStage(container, ctx) {
               <h2 class="card-title">${iconSvg('shield', 17)} Operations Pushback Responses</h2>
               <p class="card-subtitle">Choose how Ops resolves capacity constraints before Pre-S&amp;OP sign-off.</p>
             </div>
-            <span class="badge badge-neutral">Raw Peak: ${formatPct(c.rawPeakHubUtilPct, 0)}</span>
+            <span class="badge badge-neutral">Before mitigation: ${formatPct(preMitPeak, 0)}</span>
           </div>
 
           ${c.pushbackReasons?.length
-            ? `<div class="card-subtle" style="margin-bottom:12px;font-size:0.78rem;color:var(--ink-secondary);line-height:1.45">${c.pushbackReasons.map((r) => `• ${escapeHtml(r)}`).join('<br/>')}</div>`
+            ? `<div class="card-subtle" style="margin-bottom:12px;font-size:0.78rem;color:var(--ink-secondary);line-height:1.45"><strong style="display:block;margin-bottom:3px;color:var(--ink)">Unmitigated risks (before mitigation)</strong>${c.pushbackReasons.map((r) => `• ${escapeHtml(r)}`).join('<br/>')}</div>`
             : ''}
 
           <div class="ops-cards-grid">
             ${c.pushbackOptions.map((opt) => {
               const isSel = opt.id === decision.opsResponseId;
-              const isAlert = c.pushbackSeverity === 'red' && !isSel;
+              const isAlert = (redCount > 0 || c.pushbackSeverity === 'red') && !isSel;
               return `
                 <button type="button" class="ops-card ${isSel ? 'is-selected' : ''} ${isAlert ? 'is-alert' : ''}" data-ops-opt="${escapeHtml(opt.id)}" aria-pressed="${isSel}">
                   <div class="lever-top">
@@ -131,13 +157,7 @@ export function renderOpsStage(container, ctx) {
                     ${isSel ? '<span class="badge badge-good">Active</span>' : ''}
                   </div>
                   <p style="font-size:0.75rem;color:var(--ink-secondary);line-height:1.38">${escapeHtml(opt.summary)}</p>
-                  <div class="ops-impacts">
-                    <span>EBT ${formatSignedEur(opt.ebtDeltaEur)}</span>
-                    <span>· Hub ${formatPct(opt.hubPeakAfterPct, 0)}</span>
-                    <span>· Fill ${formatSignedPp(opt.fillRateDeltaPp)}</span>
-                    <span>· CO₂ ${formatSignedTons(opt.co2DeltaTonnes)}</span>
-                    <span>· Trust ${opt.trustDelta >= 0 ? '+' : ''}${opt.trustDelta}</span>
-                  </div>
+                  <div class="ops-impacts">${buildOpsImpactChips(opt, { includeTrust: true })}</div>
                 </button>`;
             }).join('')}
           </div>

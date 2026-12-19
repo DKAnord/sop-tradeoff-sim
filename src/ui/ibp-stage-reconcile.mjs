@@ -12,6 +12,7 @@ import {
   formatCompactEur,
   formatEur,
   formatPct,
+  formatResidualEur,
   formatSignedEur,
   formatTons,
   formatUnits,
@@ -33,7 +34,7 @@ const STATUS_BADGE = {
 };
 
 function renderStage4Reconcile(container, ctx) {
-  const { preview, onAdoptPackage, onPrevStage, onNextStage } = ctx;
+  const { preview, adoptedPackageId, onAdoptPackage, onPrevStage, onNextStage } = ctx;
   const { debate, bridge } = preview;
 
   container.innerHTML = `
@@ -83,11 +84,16 @@ function renderStage4Reconcile(container, ctx) {
         <div class="package-grid">
           ${debate.packages.map((pkg) => {
             const isRec = pkg.id === debate.recommendedPackageId;
+            const isAdopted = pkg.id === adoptedPackageId;
+            const btnCls = isAdopted ? ' btn-cobalt is-adopted' : isRec ? ' btn-primary' : '';
             return `
-              <div class="package-card ${isRec ? 'is-recommended' : ''}">
+              <div class="package-card ${isRec ? 'is-recommended' : ''} ${isAdopted ? 'is-adopted' : ''}">
                 <div class="lever-top">
                   <strong style="font-size:0.92rem">${escapeHtml(pkg.name)}</strong>
-                  <span class="badge ${isRec ? 'badge-cobalt' : 'badge-neutral'}">${escapeHtml(pkg.badge)}</span>
+                  <div style="display:flex;gap:5px;flex-wrap:wrap">
+                    ${isAdopted ? '<span class="badge badge-good">Adopted</span>' : ''}
+                    <span class="badge ${isRec ? 'badge-cobalt' : 'badge-neutral'}">${escapeHtml(pkg.badge)}</span>
+                  </div>
                 </div>
                 <p style="font-size:0.78rem;color:var(--ink-secondary);line-height:1.4">${escapeHtml(pkg.tagline)}</p>
                 <div class="package-metrics">
@@ -97,8 +103,8 @@ function renderStage4Reconcile(container, ctx) {
                   <div>CO₂e: <strong>${formatTons(pkg.projectedCo2Tonnes, 1)}</strong></div>
                 </div>
                 <div class="package-foot">
-                  <button type="button" class="btn ${isRec ? 'btn-cobalt' : 'btn-primary'}" style="width:100%" data-adopt-pkg="${escapeHtml(pkg.id)}">
-                    ${iconSvg('check', 15)} Adopt Package (Score ${pkg.projectedScore.toFixed(1)})
+                  <button type="button" class="btn${btnCls}" style="width:100%" data-adopt-pkg="${escapeHtml(pkg.id)}" aria-pressed="${isAdopted}" aria-label="${isAdopted ? `${pkg.name} adopted` : `Adopt ${pkg.name} package`}, projected score ${pkg.projectedScore.toFixed(1)}">
+                    ${iconSvg('check', 15)} ${isAdopted ? `Adopted · Score ${pkg.projectedScore.toFixed(1)}` : `Adopt Package (Score ${pkg.projectedScore.toFixed(1)})`}
                   </button>
                 </div>
               </div>`;
@@ -151,7 +157,7 @@ function renderStage5Signoff(container, ctx) {
           <div class="kpi-card">
             <div class="kpi-label">Projected EBT <span>vs budget</span></div>
             <div class="kpi-value">${formatCompactEur(pm.ebtEur, 2)}</div>
-            <div class="kpi-foot"><span class="badge ${preview.bridge.gapToBudgetEur >= 0 ? 'badge-good' : 'badge-warn'}">${formatSignedEur(preview.bridge.gapToBudgetEur)}</span><span>Residual €0.00</span></div>
+            <div class="kpi-foot"><span class="badge ${preview.bridge.gapToBudgetEur >= 0 ? 'badge-good' : 'badge-warn'}">${formatSignedEur(preview.bridge.gapToBudgetEur)}</span><span>Residual ${formatResidualEur(preview.bridge.residualEur)}</span></div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Consensus Volume <span>${escapeHtml(preview.selectedModel.shortName)}</span></div>
@@ -161,7 +167,7 @@ function renderStage5Signoff(container, ctx) {
           <div class="kpi-card">
             <div class="kpi-label">Fill Rate &amp; Hub Peak <span>Ops check</span></div>
             <div class="kpi-value">${formatPct(pm.serviceLevelPct, 1)}</div>
-            <div class="kpi-foot"><span class="badge ${c.peakHubUtilPct >= 100 ? 'badge-risk' : c.peakHubUtilPct >= 90 ? 'badge-warn' : 'badge-good'}">Hub ${formatPct(c.peakHubUtilPct, 0)}</span><span>Churn ${formatEur(c.frozenChurnTaxEur)}</span></div>
+            <div class="kpi-foot"><span class="badge ${c.peakHubUtilPct >= 100 ? 'badge-risk' : c.peakHubUtilPct >= 90 ? 'badge-warn' : 'badge-good'}">Hub ${formatPct(c.peakHubUtilPct, 0)}</span><span>Churn ${formatEur(c.lateChurnTaxEur ?? c.frozenChurnTaxEur)}</span></div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Freight Emissions <span>GLEC</span></div>

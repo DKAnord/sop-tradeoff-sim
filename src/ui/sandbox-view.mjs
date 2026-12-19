@@ -48,7 +48,7 @@ export function createSandboxView(rootEl) {
         <h1 class="page-title">S&amp;OP Trade-Off Explorable</h1>
         <p class="page-lead">Sweep air freight, safety cover, lead times, Q4 markdown timing, and commercial forecast bias against a live deterministic OR Pareto frontier.</p>
       </div>
-      <div class="preset-row" id="sb-presets" aria-label="Scenario presets"></div>
+      <div class="preset-row" id="sb-presets" role="group" aria-label="Scenario presets"></div>
     </div>
 
     <div class="kpi-strip" id="sb-kpis"></div>
@@ -96,8 +96,8 @@ export function createSandboxView(rootEl) {
               <p class="card-subtitle" id="sb-solver-meta">Deterministic sweep running locally in browser.</p>
             </div>
             <div class="preset-row" role="group" aria-label="Frontier X axis">
-              <button type="button" class="pill-btn is-active" data-metric="carbon">EBT vs. CO₂e</button>
-              <button type="button" class="pill-btn" data-metric="wc">EBT vs. Working Capital</button>
+              <button type="button" class="pill-btn is-active" data-metric="carbon" aria-pressed="true">EBT vs. CO₂e</button>
+              <button type="button" class="pill-btn" data-metric="wc" aria-pressed="false">EBT vs. Working Capital</button>
             </div>
           </div>
           <div id="sb-pareto-chart"></div>
@@ -133,10 +133,13 @@ export function createSandboxView(rootEl) {
   const conservationBadge = rootEl.querySelector('#sb-conservation-badge');
 
   function renderPresets() {
-    presetsEl.innerHTML = SANDBOX_PRESETS.map((p) => `
-      <button type="button" class="pill-btn ${state.activePresetId === p.id ? 'is-active' : ''}" data-preset="${p.id}" title="${escapeHtml(p.description)}">
+    presetsEl.innerHTML = SANDBOX_PRESETS.map((p) => {
+      const isAct = state.activePresetId === p.id;
+      return `
+      <button type="button" class="pill-btn ${isAct ? 'is-active' : ''}" data-preset="${p.id}" aria-pressed="${isAct}" title="${escapeHtml(p.description)}">
         ${escapeHtml(p.label)}
-      </button>`).join('');
+      </button>`;
+    }).join('');
   }
 
   function renderLevers() {
@@ -199,7 +202,7 @@ export function createSandboxView(rootEl) {
         <div class="kpi-foot">${deltaBadge(`${fmtSignedEurK(d.ebtEur)} vs OR`, d.ebtEur >= -500, Math.abs(d.ebtEur) < 500)}<span>Opt: ${fmtEurM(res.balanced.ebtEur, 2)}</span></div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Peak Working Capital <span>Hub ${peakHub.toFixed(0)}%</span></div>
+        <div class="kpi-label">Peak Working Capital <span class="badge ${peakHub >= 100 ? 'badge-risk' : peakHub >= 90 ? 'badge-warn' : 'badge-good'}">Hub ${peakHub.toFixed(0)}%</span></div>
         <div class="kpi-value">${fmtEurM(h.peakWorkingCapitalEur, 2)}</div>
         <div class="kpi-foot">${deltaBadge(`${fmtSignedEurK(d.peakWorkingCapitalEur)} vs OR`, d.peakWorkingCapitalEur <= 500, Math.abs(d.peakWorkingCapitalEur) < 500)}<span>Opt: ${fmtEurM(res.balanced.peakWorkingCapitalEur, 2)}</span></div>
       </div>
@@ -266,7 +269,11 @@ export function createSandboxView(rootEl) {
   rootEl.querySelectorAll('[data-metric]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.paretoMetric = btn.dataset.metric;
-      rootEl.querySelectorAll('[data-metric]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      rootEl.querySelectorAll('[data-metric]').forEach((b) => {
+        const isAct = b === btn;
+        b.classList.toggle('is-active', isAct);
+        b.setAttribute('aria-pressed', String(isAct));
+      });
       if (state.lastResult) renderParetoChart(paretoEl, state.lastResult, state.paretoMetric);
     });
   });

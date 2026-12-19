@@ -39,6 +39,12 @@ export function formatSignedEur(val) {
   return `${sign}€${Math.round(abs / 1_000).toLocaleString('en-US')}k`;
 }
 
+export function formatSignedExactEur(val) {
+  const n = Math.round(Number(val) || 0);
+  if (n === 0) return '€0';
+  return `${n > 0 ? '+' : '-'}${formatEur(Math.abs(n), 0)}`;
+}
+
 export function formatResidualEur(val) {
   const n = Number(val) || 0;
   if (Math.abs(n) < 0.005) return '€0.00';
@@ -74,14 +80,25 @@ export function formatSignedPp(val, decimals = 1) {
   return `${n > 0 ? '+' : ''}${n.toFixed(decimals)} pp`;
 }
 
-export function formatTons(val) {
-  return `${Math.round(Number(val) || 0).toLocaleString('en-US')} t`;
+export function formatTons(val, decimals = 0) {
+  const d = Math.max(0, Math.min(3, Number(decimals) || 0));
+  const n = Number(val) || 0;
+  const fixed = Math.abs(n) < 0.5 * Math.pow(10, -d) ? 0 : n;
+  return `${fixed.toLocaleString('en-US', {
+    minimumFractionDigits: d,
+    maximumFractionDigits: d,
+  })} t`;
 }
 
-export function formatSignedTons(val) {
+export function formatSignedTons(val, decimals = 0) {
+  const d = Math.max(0, Math.min(3, Number(decimals) || 0));
   const n = Number(val) || 0;
-  if (Math.abs(n) < 0.5) return '0 t';
-  return `${n > 0 ? '+' : ''}${Math.round(n).toLocaleString('en-US')} t`;
+  if (Math.abs(n) < 0.5 * Math.pow(10, -d)) return d > 0 ? `0.${'0'.repeat(d)} t` : '0 t';
+  const sign = n > 0 ? '+' : '-';
+  return `${sign}${Math.abs(n).toLocaleString('en-US', {
+    minimumFractionDigits: d,
+    maximumFractionDigits: d,
+  })} t`;
 }
 
 export function fmtEurM(val, decimals = 2) {

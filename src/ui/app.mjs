@@ -43,6 +43,11 @@ function boot() {
 
   let currentMode = 'game';
   let currentDepth = 'simple';
+  let isGameFinished = false;
+
+  function syncDepthVisibility() {
+    depthSwitch.hidden = currentMode !== 'game' || isGameFinished;
+  }
 
   function syncDepthButtons(depth) {
     currentDepth = depth === 'deep' ? 'deep' : 'simple';
@@ -56,6 +61,10 @@ function boot() {
   const sandbox = createSandboxView(sandboxPanel);
   const cockpit = createIbpCockpit(gamePanel, {
     onDepthChange: syncDepthButtons,
+    onFinishedChange: (finished) => {
+      isGameFinished = Boolean(finished);
+      syncDepthVisibility();
+    },
   });
 
   function applyTheme(next) {
@@ -63,11 +72,12 @@ function boot() {
     html.setAttribute('data-theme', mode);
     themeIcon.innerHTML = iconSvg(mode === 'dark' ? 'sun' : 'moon', 16);
     themeLabel.textContent = mode === 'dark' ? 'Light' : 'Dark';
+    themeBtn.setAttribute('aria-pressed', String(mode === 'dark'));
     saveTheme(mode);
     cockpit.syncTheme(mode);
   }
 
-  function setMode(mode) {
+  function setMode(mode, { scroll = true } = {}) {
     const isGame = mode !== 'sandbox';
     currentMode = isGame ? 'game' : 'sandbox';
     gamePanel.hidden = !isGame;
@@ -76,19 +86,22 @@ function boot() {
     tabSandbox.classList.toggle('is-active', !isGame);
     tabGame.setAttribute('aria-selected', String(isGame));
     tabSandbox.setAttribute('aria-selected', String(!isGame));
-    depthSwitch.hidden = !isGame;
+    syncDepthVisibility();
     if (!isGame) sandbox.refresh();
+    if (scroll) window.scrollTo(0, 0);
   }
 
   function setDepth(depth) {
+    if (isGameFinished) return;
     const next = depth === 'deep' ? 'deep' : 'simple';
     syncDepthButtons(next);
     cockpit.setDepth(next);
+    window.scrollTo(0, 0);
   }
 
   applyTheme(loadTheme());
   syncDepthButtons('simple');
-  setMode('game');
+  setMode('game', { scroll: false });
 
   themeBtn.addEventListener('click', () => {
     const cur = html.getAttribute('data-theme');
@@ -105,7 +118,7 @@ function boot() {
     if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === '1') setMode('game');
     else if (e.key === '2') setMode('sandbox');
-    else if ((e.key === 'd' || e.key === 'D') && currentMode === 'game') {
+    else if ((e.key === 'd' || e.key === 'D') && currentMode === 'game' && !isGameFinished) {
       setDepth(currentDepth === 'deep' ? 'simple' : 'deep');
     } else if (e.key === 't' || e.key === 'T') {
       const cur = html.getAttribute('data-theme');

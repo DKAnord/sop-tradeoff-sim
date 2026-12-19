@@ -11,6 +11,29 @@ function linearScale(dMin, dMax, rMin, rMax) {
   return (v) => rMin + ((v - dMin) / span) * (rMax - rMin);
 }
 
+function niceTicks(minVal, maxVal, targetCount = 5) {
+  const span = Math.max(10_000, maxVal - minVal);
+  const rawStep = span / Math.max(2, targetCount - 1);
+  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const norm = rawStep / mag;
+  const niceNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+  const step = niceNorm * mag;
+  const start = Math.floor(minVal / step) * step;
+  const end = Math.ceil(maxVal / step) * step;
+  const ticks = [];
+  for (let v = start; v <= end + step * 0.001; v += step) ticks.push(Math.round(v));
+  return { ticks, min: start, max: end };
+}
+
+function formatTickEur(val) {
+  const n = Number(val) || 0;
+  if (Math.abs(n) < 1) return '€0';
+  const sign = n < 0 ? '-' : '';
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `${sign}€${(abs / 1_000_000).toFixed(abs % 100_000 === 0 ? 1 : 2)}M`;
+  return `${sign}€${Math.round(abs / 1_000).toLocaleString('en-US')}k`;
+}
+
 function splitLabel(text, maxChars = 12) {
   const words = String(text || '').split(/\s+/).filter(Boolean);
   if (words.length <= 1 || String(text).length <= maxChars) return [String(text || '')];
@@ -84,26 +107,25 @@ export function renderPvmBridgeChart(container, bridge) {
   });
 
   const extentVals = [0, ...bars.flatMap((b) => [b.low, b.high])];
-  let yMin = Math.min(...extentVals);
-  let yMax = Math.max(...extentVals);
-  const span = Math.max(10_000, yMax - yMin);
-  yMin -= span * (yMin < 0 ? 0.14 : 0.04);
-  yMax += span * 0.16;
+  const rawMin = Math.min(...extentVals);
+  const rawMax = Math.max(...extentVals);
+  const rawSpan = Math.max(20_000, rawMax - rawMin);
+  const padMin = rawMin < 0 ? rawMin - rawSpan * 0.14 : 0;
+  const padMax = rawMax + rawSpan * 0.15;
+  const { ticks: yTicks, min: yMin, max: yMax } = niceTicks(padMin, padMax, 5);
 
-  const W = 860;
-  const H = 304;
-  const pad = { top: 24, right: 20, bottom: 56, left: 66 };
+  const W = bars.length > 11 ? 900 : 860;
+  const H = 318;
+  const pad = { top: 24, right: 20, bottom: 64, left: 68 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
   const sy = linearScale(yMin, yMax, pad.top + plotH, pad.top);
 
-  const ticks = 4;
   let gridSvg = '';
-  for (let i = 0; i <= ticks; i += 1) {
-    const val = yMin + ((yMax - yMin) * i) / ticks;
+  for (const val of yTicks) {
     const y = sy(val);
     gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>`;
-    gridSvg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="10.5" class="tabular">${formatCompactEur(val, 2)}</text>`;
+    gridSvg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="11" class="tabular">${formatTickEur(val)}</text>`;
   }
 
   const zeroY = sy(0);
@@ -135,7 +157,7 @@ export function renderPvmBridgeChart(container, bridge) {
     const valText = (b.kind === 'start' || b.kind === 'end') ? formatCompactEur(b.val, 2) : formatSignedEur(b.val);
     const valColor = isZeroDelta ? 'var(--ink-muted)' : b.kind === 'negative' ? 'var(--crimson-ink)' : b.kind === 'positive' ? 'var(--primary-ink)' : 'var(--ink)';
     const labelAbove = b.kind === 'negative' ? false : b.val >= 0;
-    const labelY = labelAbove ? Math.max(12, yTop - 6) : Math.min(pad.top + plotH + 10, yBot + 12);
+    const labelY = labelAbove ? Math.max(13, yTop - 6) : Math.min(pad.top + plotH + 9, yBot + 13);
 
     const tip = escapeHtml(
       `<strong>${b.step.label}</strong><br/>` +
@@ -143,12 +165,12 @@ export function renderPvmBridgeChart(container, bridge) {
       `Running EBT: ${formatCompactEur(b.endLevel, 2)}`
     );
 
-    barsSvg += `<rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="${fill}" opacity="0.92" data-tip="${tip}" tabindex="0" class="pareto-dot"/>`;
-    barsSvg += `<text x="${cx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" fill="${valColor}" font-size="9.6" font-weight="700" class="tabular">${escapeHtml(valText)}</text>`;
+    barsSvg += `<rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="${fill}" opacity="0.92" data-tip="${tip}" aria-label="${escapeHtml(b.step.label)}: ${escapeHtml(valText)}" tabindex="0" class="pareto-dot"/>`;
+    barsSvg += `<text x="${cx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" fill="${valColor}" font-size="10.2" font-weight="700" class="tabular">${escapeHtml(valText)}</text>`;
 
-    const lines = splitLabel(b.step.label, bars.length > 9 ? 9 : 12);
+    const lines = splitLabel(b.step.label, bars.length > 10 ? 8 : bars.length > 8 ? 10 : 12);
     lines.forEach((ln, li) => {
-      barsSvg += `<text x="${cx.toFixed(1)}" y="${(pad.top + plotH + 20 + li * 11.5).toFixed(1)}" text-anchor="middle" fill="var(--ink-muted)" font-size="9.2">${escapeHtml(ln)}</text>`;
+      barsSvg += `<text x="${cx.toFixed(1)}" y="${(pad.top + plotH + 22 + li * 13.5).toFixed(1)}" text-anchor="middle" fill="var(--ink-muted)" font-size="10">${escapeHtml(ln)}</text>`;
     });
 
     if (idx < bars.length - 1) {

@@ -47,10 +47,10 @@ export const MODEL_CATALOG = Object.freeze({
   }),
 });
 
-const FAMILY_DRIVERS = Object.freeze({
-  core: { trendMonthly: 0.002, promoLift: 0.16, macroLift: 0.07, priceElast: -0.65 },
-  seasonal: { trendMonthly: 0.004, promoLift: 0.28, macroLift: 0.13, priceElast: -0.95 },
-  hero: { trendMonthly: 0.005, promoLift: 0.34, macroLift: 0.16, priceElast: -1.15 },
+export const FAMILY_DRIVERS = Object.freeze({
+  core: { trendMonthly: 0.005, promoLift: 0.24, macroLift: 0.09, priceElast: -0.65 },
+  seasonal: { trendMonthly: 0.008, promoLift: 0.38, macroLift: 0.14, priceElast: -0.95 },
+  hero: { trendMonthly: 0.011, promoLift: 0.46, macroLift: 0.18, priceElast: -1.15 },
 });
 
 const DEFAULT_PROMO = (m) => (m === 10 || m === 11 ? 0.50 : m === 4 || m === 5 || m === 8 ? 0.28 : 0.08);
@@ -71,7 +71,7 @@ export function generateDemandHistory(seed = 2026, volatilityPct = 18) {
   for (const family of FAMILIES) {
     const drv = FAMILY_DRIVERS[family.id];
     const baseMonthly = (ANNUAL_BASE_UNITS / 12) * family.share;
-    const sigma = volScale * (family.vol / 0.24) * 0.45;
+    const sigma = volScale * (family.vol / 0.24) * 0.28;
     const series = [];
 
     for (let t = 0; t < 24; t++) {
@@ -100,7 +100,11 @@ function estimateSeasonals(series) {
     sums[m] += series[i].units / Math.max(1, mean);
     counts[m] += 1;
   }
-  const raw = sums.map((s, m) => (counts[m] > 0 ? Math.max(0.25, s / counts[m]) : SEASONALITY_WEIGHTS[m]));
+  const raw = sums.map((s, m) => {
+    const obsMean = counts[m] > 0 ? s / counts[m] : SEASONALITY_WEIGHTS[m];
+    const shrink = counts[m] / (counts[m] + 1.0);
+    return Math.max(0.25, shrink * obsMean + (1 - shrink) * SEASONALITY_WEIGHTS[m]);
+  });
   const sMean = raw.reduce((a, b) => a + b, 0) / 12;
   return raw.map((s) => s / Math.max(0.01, sMean));
 }
@@ -109,11 +113,12 @@ function fitHoltWinters(series, alpha, beta, gamma, phi = 1.0) {
   const n = series.length;
   if (n === 0) return { level: 1000, trend: 0, season: SEASONALITY_WEIGHTS.slice(), sse: 0 };
   const season = estimateSeasonals(series);
+  const des = series.map((pt, idx) => pt.units / Math.max(0.2, season[pt.monthIdx ?? (idx % 12)]));
   const firstLen = Math.min(12, n);
-  let level = series.slice(0, firstLen).reduce((a, pt) => a + pt.units, 0) / firstLen;
-  let trend = n >= 24
-    ? series.slice(0, 12).reduce((sum, pt, i) => sum + (series[i + 12].units - pt.units) / 12, 0) / 12
-    : n >= 6 ? (series[n - 1].units - series[0].units) / Math.max(1, n - 1) : 0;
+  let level = des.slice(0, firstLen).reduce((a, v) => a + v, 0) / firstLen;
+  let trend = n >= 18
+    ? series.slice(0, n - 12).reduce((sum, pt, i) => sum + (series[i + 12].units - pt.units) / 12, 0) / (n - 12)
+    : n >= 6 ? (des[n - 1] - des[0]) / Math.max(1, n - 1) : 0;
   trend = clamp(trend, -level * 0.04, level * 0.04);
 
   let sse = 0;
@@ -245,6 +250,16 @@ function computeStats(preds, actuals) {
   };
 }
 
+function invWapeWeights(btPreds, actuals, count) {
+  if (count <= 0) return { ets: 1 / 3, damped: 1 / 3, ml_driver: 1 / 3 };
+  const sl = actuals.slice(0, count);
+  const wE = 1 / Math.max(0.5, computeStats(btPreds.ets.slice(0, count), sl).wapePct);
+  const wD = 1 / Math.max(0.5, computeStats(btPreds.damped.slice(0, count), sl).wapePct);
+  const wM = 1 / Math.max(0.5, computeStats(btPreds.ml_driver.slice(0, count), sl).wapePct);
+  const sum = wE + wD + wM;
+  return { ets: wE / sum, damped: wD / sum, ml_driver: wM / sum };
+}
+
 function backtestFamily(series) {
   const start = Math.max(12, series.length - 9);
   const actuals = [];
@@ -253,56 +268,63 @@ function backtestFamily(series) {
     const train = series.slice(0, t);
     const target = series[t];
     const m = target.monthIdx ?? (t % 12);
+    const plannedPromo = target.promo ?? DEFAULT_PROMO(m);
+    const macroProxy = (t > 0 ? (train[t - 1].macro ?? 0) * 0.45 : 0) + (t >= 12 ? (train[t - 12].macro ?? 0) * 0.2 : 0);
+    const exAnte = { monthIdx: m, promo: plannedPromo, macro: macroProxy, priceIdx: 1.0 - plannedPromo * 0.07 };
     actuals.push(target.units);
     preds.naive.push(forecastNaive(train, 1, m)[0]);
     preds.ets.push(forecastHoltWinters(train, 1, 1.0, m)[0]);
     preds.damped.push(forecastHoltWinters(train, 1, 0.86, m)[0]);
-    preds.ml_driver.push(forecastMlDriver(train, [target])[0]);
+    preds.ml_driver.push(forecastMlDriver(train, [exAnte])[0]);
   }
   return { actuals, preds };
 }
 
 /**
- * Runs the 5-model forecast arena with expanding 1-step holdout validation.
+ * Runs the 5-model forecast arena with expanding out-of-sample validation.
  */
 export function runForecastArena({
-  historyByFamily,
-  promoSignals,
-  macroSignals,
-  monthIdx = 0,
-  volatilityPct = 18,
-  seed = 2026,
+  historyByFamily, promoSignals, macroSignals, monthIdx = 0, volatilityPct = 18, seed = 2026,
 } = {}) {
-  const fallbackHistory = historyByFamily ? null : generateDemandHistory(seed, volatilityPct);
-  const history = historyByFamily || fallbackHistory;
+  const history = historyByFamily || generateDemandHistory(seed, volatilityPct);
   const startMonth = wrapMonth(monthIdx);
-
   const familyPreds = Object.fromEntries(MODEL_IDS.map((id) => [id, {}]));
   const aggPreds = Object.fromEntries(MODEL_IDS.map((id) => [id, []]));
+  const stepPreds = Object.fromEntries(MODEL_IDS.map((id) => [id, []]));
+  const stepActuals = [];
   const horizonByModel = Object.fromEntries(MODEL_IDS.map((id) => [id, new Array(12).fill(0)]));
   const aggActuals = [];
   const recentActualByMonth = new Array(12).fill(0);
+  const avgActualByMonth = new Array(12).fill(0);
+  const ensembleWeightsByFamily = {};
 
   for (const fid of FAMILY_IDS) {
     const series = history[fid] || generateDemandHistory(seed, volatilityPct)[fid];
     for (let m = 0; m < 12; m++) {
-      const prior = series.filter((pt) => pt.monthIdx === m).slice(-1)[0];
-      recentActualByMonth[m] += prior ? prior.units : 0;
+      const obs = series.filter((pt) => pt.monthIdx === m);
+      recentActualByMonth[m] += obs.length ? obs[obs.length - 1].units : 0;
+      avgActualByMonth[m] += obs.length ? obs.reduce((a, p) => a + p.units, 0) / obs.length : 0;
     }
 
     const bt = backtestFamily(series);
     aggActuals.push(...bt.actuals);
-    for (const id of ['naive', 'ets', 'damped', 'ml_driver']) aggPreds[id].push(...bt.preds[id]);
-
-    const wEts = 1 / Math.max(0.5, computeStats(bt.preds.ets, bt.actuals).wapePct);
-    const wDamped = 1 / Math.max(0.5, computeStats(bt.preds.damped, bt.actuals).wapePct);
-    const wMl = 1 / Math.max(0.5, computeStats(bt.preds.ml_driver, bt.actuals).wapePct);
-    const wSum = wEts + wDamped + wMl;
-    const w = { ets: wEts / wSum, damped: wDamped / wSum, ml_driver: wMl / wSum };
-
-    for (let i = 0; i < bt.actuals.length; i++) {
-      aggPreds.ensemble.push(bt.preds.ets[i] * w.ets + bt.preds.damped[i] * w.damped + bt.preds.ml_driver[i] * w.ml_driver);
+    for (let i = 0; i < bt.actuals.length; i++) stepActuals[i] = (stepActuals[i] || 0) + bt.actuals[i];
+    for (const id of ['naive', 'ets', 'damped', 'ml_driver']) {
+      aggPreds[id].push(...bt.preds[id]);
+      for (let i = 0; i < bt.actuals.length; i++) stepPreds[id][i] = (stepPreds[id][i] || 0) + bt.preds[id][i];
     }
+
+    // Strictly out-of-sample expanding weights for holdout ensemble evaluation.
+    for (let i = 0; i < bt.actuals.length; i++) {
+      const wi = invWapeWeights(bt.preds, bt.actuals, i);
+      const ep = bt.preds.ets[i] * wi.ets + bt.preds.damped[i] * wi.damped + bt.preds.ml_driver[i] * wi.ml_driver;
+      aggPreds.ensemble.push(ep);
+      stepPreds.ensemble[i] = (stepPreds.ensemble[i] || 0) + ep;
+    }
+
+    // Full past-holdout weights apply only to forward (unseen) 12-month forecasts.
+    const w = invWapeWeights(bt.preds, bt.actuals, bt.actuals.length);
+    ensembleWeightsByFamily[fid] = { ets: round(w.ets, 3), damped: round(w.damped, 3), ml_driver: round(w.ml_driver, 3) };
 
     const futureDrivers = Array.from({ length: 12 }, (_, step) => {
       const m = wrapMonth(startMonth + step);
@@ -315,10 +337,7 @@ export function runForecastArena({
     const fDamped = forecastHoltWinters(series, 12, 0.86, startMonth);
     const fMl = forecastMlDriver(series, futureDrivers);
     const forecasts = {
-      naive: forecastNaive(series, 12, startMonth),
-      ets: fEts,
-      damped: fDamped,
-      ml_driver: fMl,
+      naive: forecastNaive(series, 12, startMonth), ets: fEts, damped: fDamped, ml_driver: fMl,
       ensemble: fEts.map((v, i) => v * w.ets + fDamped[i] * w.damped + fMl[i] * w.ml_driver),
     };
     for (const id of MODEL_IDS) {
@@ -328,43 +347,43 @@ export function runForecastArena({
   }
 
   const naiveWape = computeStats(aggPreds.naive, aggActuals).wapePct;
+  const avgWeights = {
+    ets: round(FAMILY_IDS.reduce((s, f) => s + ensembleWeightsByFamily[f].ets, 0) / FAMILY_IDS.length, 3),
+    damped: round(FAMILY_IDS.reduce((s, f) => s + ensembleWeightsByFamily[f].damped, 0) / FAMILY_IDS.length, 3),
+    ml_driver: round(FAMILY_IDS.reduce((s, f) => s + ensembleWeightsByFamily[f].ml_driver, 0) / FAMILY_IDS.length, 3),
+  };
   const models = MODEL_IDS.map((id) => {
     const meta = MODEL_CATALOG[id];
     const stats = computeStats(aggPreds[id], aggActuals);
+    const portStats = computeStats(stepPreds[id], stepActuals);
     const forecastByFamily = { core: familyPreds[id].core, seasonal: familyPreds[id].seasonal, hero: familyPreds[id].hero };
     const totalUnits = forecastByFamily.core + forecastByFamily.seasonal + forecastByFamily.hero;
-    const aggSigma = Math.max(totalUnits * 0.04, stats.rmse * Math.sqrt(FAMILY_IDS.length));
+    const aggSigma = Math.max(totalUnits * 0.04, portStats.rmse);
     const bandByMonth = Array.from({ length: 12 }, (_, step) => {
       const m = wrapMonth(startMonth + step);
       const p50 = step === 0 ? totalUnits : Math.round(horizonByModel[id][step]);
       const stepSigma = aggSigma * Math.sqrt(1 + 0.055 * step);
+      const naiveVal = Math.round(horizonByModel.naive[step]);
       return {
-        monthIdx: m,
-        label: MONTH_NAMES[m],
-        p10: Math.max(0, Math.round(p50 - 1.2816 * stepSigma)),
-        p50,
-        p90: Math.max(p50, Math.round(p50 + 1.2816 * stepSigma)),
-        actual: Math.round(recentActualByMonth[m]),
-        naive: Math.round(horizonByModel.naive[step]),
+        monthIdx: m, label: MONTH_NAMES[m],
+        p10: Math.max(0, Math.round(p50 - 1.2816 * stepSigma)), p50, p90: Math.max(p50, Math.round(p50 + 1.2816 * stepSigma)),
+        actual: null, priorYrActual: Math.round(recentActualByMonth[m]), prior2YrAvg: Math.round(avgActualByMonth[m]),
+        naive: naiveVal, seasonalNaive: naiveVal,
       };
     });
-    return {
-      id,
-      name: meta.name,
-      shortName: meta.shortName,
-      description: meta.description,
-      wapePct: stats.wapePct,
-      biasPct: stats.biasPct,
-      fvaVsNaivePp: round(naiveWape - stats.wapePct, 2),
-      forecastByFamily,
-      totalUnits,
-      p10Total: bandByMonth[0].p10,
-      p50Total: bandByMonth[0].p50,
-      p90Total: bandByMonth[0].p90,
+    const out = {
+      id, name: meta.name, shortName: meta.shortName, description: meta.description,
+      wapePct: stats.wapePct, biasPct: stats.biasPct, fvaVsNaivePp: round(naiveWape - stats.wapePct, 2),
+      forecastByFamily, totalUnits, p10Total: bandByMonth[0].p10, p50Total: bandByMonth[0].p50, p90Total: bandByMonth[0].p90,
       bandByMonth,
     };
+    if (id === 'ensemble') {
+      out.ensembleWeights = avgWeights;
+      out.ensembleWeightsByFamily = ensembleWeightsByFamily;
+    }
+    return out;
   });
 
   const recommendedModelId = models.reduce((best, cur) => (cur.wapePct < best.wapePct ? cur : best), models[0]).id;
-  return { models, recommendedModelId };
+  return { models, recommendedModelId, ensembleWeightsByFamily };
 }

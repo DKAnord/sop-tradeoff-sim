@@ -111,8 +111,8 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
         <div class="card-head" style="margin-bottom:0">
           <h2 class="card-title">LinkedIn Score Card Studio</h2>
           <div class="preset-row" role="group" aria-label="Score card theme">
-            <button type="button" class="pill-btn ${cardTheme === 'light' ? 'is-active' : ''}" data-card-theme="light">Light</button>
-            <button type="button" class="pill-btn ${cardTheme === 'dark' ? 'is-active' : ''}" data-card-theme="dark">Dark</button>
+            <button type="button" class="pill-btn ${cardTheme === 'light' ? 'is-active' : ''}" data-card-theme="light" aria-pressed="${cardTheme === 'light'}">Light</button>
+            <button type="button" class="pill-btn ${cardTheme === 'dark' ? 'is-active' : ''}" data-card-theme="dark" aria-pressed="${cardTheme === 'dark'}">Dark</button>
           </div>
         </div>
         <canvas id="scorecard-canvas" class="scorecard-canvas" width="1200" height="675" aria-label="1200 by 675 LinkedIn score card preview"></canvas>

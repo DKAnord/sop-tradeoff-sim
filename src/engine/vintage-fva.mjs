@@ -45,6 +45,29 @@ export function createVintageTracker() {
 }
 
 /**
+ * Canonical Late-Churn calculation shared by Stage 3 Supply, Stage 4 P&L/PVM,
+ * Stage 5 Vintage Tracker, Coaching Insights, and Score Card.
+ */
+export function computeLateChurn({ consensusUnits = 0, prevLag1Total = null, prevLag2Total = null } = {}) {
+  const cUnits = Math.max(0, Math.round(Number(consensusUnits) || 0));
+  const lag1ChurnUnits = prevLag1Total !== null && prevLag1Total !== undefined && Number.isFinite(Number(prevLag1Total))
+    ? Math.abs(cUnits - Number(prevLag1Total))
+    : 0;
+  const lag2ChurnUnits = prevLag2Total !== null && prevLag2Total !== undefined && Number.isFinite(Number(prevLag2Total))
+    ? Math.abs(cUnits - Number(prevLag2Total))
+    : 0;
+  const lag1TaxEur = lag1ChurnUnits * AVG_UNIT_COGS * CHURN_TAX_RATES.lag1;
+  const lag2TaxEur = lag2ChurnUnits * AVG_UNIT_COGS * CHURN_TAX_RATES.lag2;
+  const lateChurnTaxEur = Math.round(lag1TaxEur + lag2TaxEur);
+  return {
+    lag1ChurnUnits: Math.round(lag1ChurnUnits),
+    lag2ChurnUnits: Math.round(lag2ChurnUnits),
+    totalChurnUnits: Math.round(lag1ChurnUnits + lag2ChurnUnits),
+    lateChurnTaxEur,
+  };
+}
+
+/**
  * Records a planning cycle's forecast vintage and calculates Late-Churn tax.
  */
 export function recordCycleVintage(
@@ -67,24 +90,26 @@ export function recordCycleVintage(
   const salesUnits = sumFamilies(sales);
   const consensusUnits = sumFamilies(consensus);
 
-  const lag1ChurnUnits = prevLag1Total !== null && prevLag1Total !== undefined && Number.isFinite(Number(prevLag1Total))
-    ? Math.abs(consensusUnits - Number(prevLag1Total))
-    : 0;
-  const lag2ChurnUnits = prevLag2Total !== null && prevLag2Total !== undefined && Number.isFinite(Number(prevLag2Total))
-    ? Math.abs(consensusUnits - Number(prevLag2Total))
-    : 0;
+  const { lag1ChurnUnits, lag2ChurnUnits, lateChurnTaxEur } = computeLateChurn({
+    consensusUnits,
+    prevLag1Total,
+    prevLag2Total,
+  });
 
-  const lag1TaxEur = lag1ChurnUnits * AVG_UNIT_COGS * CHURN_TAX_RATES.lag1;
-  const lag2TaxEur = lag2ChurnUnits * AVG_UNIT_COGS * CHURN_TAX_RATES.lag2;
-  const lateChurnTaxEur = round(lag1TaxEur + lag2TaxEur, 2);
-
-  // Allocate churn tax across families proportional to adjustment magnitude.
+  // Allocate churn tax across families proportional to adjustment magnitude (exact sum).
   const churnByFamily = {};
   const diffs = FAMILY_IDS.map((fid) => Math.abs(consensus[fid] - stat[fid]));
   const diffSum = diffs.reduce((a, b) => a + b, 0);
+  let assignedChurn = 0;
   FAMILY_IDS.forEach((fid, idx) => {
-    const weight = diffSum > 0 ? diffs[idx] / diffSum : FAMILY_BY_ID[fid].share;
-    churnByFamily[fid] = round(lateChurnTaxEur * weight, 2);
+    if (idx === FAMILY_IDS.length - 1) {
+      churnByFamily[fid] = round(lateChurnTaxEur - assignedChurn, 2);
+    } else {
+      const weight = diffSum > 0 ? diffs[idx] / diffSum : FAMILY_BY_ID[fid].share;
+      const alloc = Math.round(lateChurnTaxEur * weight);
+      churnByFamily[fid] = alloc;
+      assignedChurn += alloc;
+    }
   });
 
   const entry = {

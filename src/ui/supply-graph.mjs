@@ -39,29 +39,94 @@ function isOneBasedTiers(nodes) {
   return Math.min(...nums) >= 1 && Math.max(...nums) <= 4;
 }
 
-function truncText(str, maxLen) {
-  const s = String(str || '');
-  return s.length > maxLen ? `${s.slice(0, maxLen - 1)}…` : s;
+const SHORT_COMPACT_LABELS = {
+  asia_mill: 'Asia Mill',
+  nearshore_plant: 'Nearshore',
+  ocean_lane: 'Ocean Lane',
+  air_lane: 'Air-Chase',
+  north_hub: 'North Hub',
+  central_hub: 'Central Hub',
+  d2c: 'D2C E-Com',
+  wholesale: 'Wholesale',
+  retail: 'Retail',
+};
+
+const SEV_RANK = { ok: 0, amber: 1, red: 2 };
+
+function worstStatus(...statuses) {
+  let best = 'ok';
+  for (const s of statuses) {
+    if ((SEV_RANK[s] ?? 0) > SEV_RANK[best]) best = s;
+  }
+  return best;
+}
+
+function isChannelNode(node, oneBased) {
+  return node?.metricKind === 'fill' || getTierIndex(node, oneBased) === 3 || ['d2c', 'wholesale', 'retail'].includes(String(node?.id || ''));
+}
+
+function extractUnitToken(metric) {
+  const m = String(metric || '').match(/(\d+(?:\.\d+)?k\s*u(?:\s*\/\s*\d+k)?|\d+(?:\.\d+)?k\s*\/\s*\d+k)/i);
+  return m ? m[1].replace(/\s+/g, ' ').replace(' u', 'u') : '';
+}
+
+function nodeMetricDisplay(node, compact, oneBased) {
+  const isChan = isChannelNode(node, oneBased);
+  const rawMetric = String(node.metric || '');
+  if (isChan) {
+    const pctMatch = rawMetric.match(/(\d+)%\s*$/);
+    const fillVal = Number.isFinite(node.fillPct)
+      ? Math.min(100, Math.round(node.fillPct))
+      : pctMatch ? Math.min(100, Number(pctMatch[1])) : Math.min(100, Math.round(Number(node.utilPct) || 0));
+    const unitTok = extractUnitToken(rawMetric).replace(/u$/i, '').trim();
+    return {
+      pct: fillVal,
+      barPct: fillVal,
+      text: compact ? `${fillVal}% · ${unitTok || 'fill'}` : `Fill ${fillVal}% · ${unitTok ? `${unitTok} u` : rawMetric}`,
+      ariaLabel: `${fillVal}% fill`,
+    };
+  }
+  const util = Math.max(0, Math.min(160, Number(node.utilPct) || 0));
+  if (String(node.id) === 'air_lane') {
+    const cleanVol = rawMetric.replace(/\s*·\s*\d+%$/, '').trim();
+    const shortAir = cleanVol.replace(/\s*·\s*cap\s*\d+k/i, '').replace(/\s*\([^)]+\)/, '').replace(/\s+u$/i, 'u');
+    return {
+      pct: util,
+      barPct: Math.min(100, util),
+      text: compact ? `${formatPct(util, 0)} · ${shortAir.trim()}` : `${formatPct(util, 0)} · ${cleanVol}`,
+      ariaLabel: `${formatPct(util, 0)} capacity utilization`,
+    };
+  }
+  const compactTok = rawMetric
+    .replace(/\s*·\s*cap\s*(\d+k)/i, '/$1')
+    .replace(/\s*flex$/i, '')
+    .replace(/\s*\/\s*/g, '/')
+    .replace(/\s*u$/i, 'u');
+  if (compact) {
+    const shortPart = compactTok.includes('d · ') ? compactTok.split('d · ')[0] + 'd' : compactTok.split('·')[0].trim();
+    return { pct: util, barPct: Math.min(100, util), text: `${formatPct(util, 0)} · ${shortPart}`, ariaLabel: `${formatPct(util, 0)} utilization` };
+  }
+  return { pct: util, barPct: Math.min(100, util), text: `${formatPct(util, 0)} · ${rawMetric}`, ariaLabel: `${formatPct(util, 0)} utilization` };
 }
 
 function buildMiniArc(cx, cy, r, pct) {
   const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
   const circ = 2 * Math.PI * r;
   const dash = (clamped / 100) * circ;
-  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--bg-muted)" stroke-width="2.5"/>` +
-    `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" ` +
+  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--ring-track)" stroke-width="2.6"/>` +
+    `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" ` +
     `stroke-dasharray="${dash.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"/>`;
 }
 
 function layoutGraph(nodes, compact, oneBased) {
-  const W = compact ? 740 : 880;
-  const H = compact ? 236 : 334;
-  const nodeW = compact ? 142 : 172;
-  const nodeH = compact ? 52 : 70;
-  const padX = compact ? 20 : 26;
+  const W = compact ? 500 : 880;
+  const H = compact ? 260 : 344;
+  const nodeW = compact ? 110 : 186;
+  const nodeH = compact ? 62 : 74;
+  const padX = compact ? 10 : 20;
   const headerY = compact ? 20 : 28;
   const bodyTop = compact ? 34 : 46;
-  const bodyBottom = H - (compact ? 14 : 20);
+  const bodyBottom = H - (compact ? 10 : 18);
   const availW = W - padX * 2 - nodeW;
 
   const tiers = [[], [], [], []];
@@ -93,10 +158,14 @@ function layoutGraph(nodes, compact, oneBased) {
   return { W, H, headerY, tierX, nodeW, positions };
 }
 
-function edgeColor(edge) {
-  if (edge.status === 'red') return 'var(--crimson)';
-  if (edge.status === 'amber') return 'var(--amber)';
-  if (String(edge.mode || '').toLowerCase() === 'air') return 'var(--cobalt)';
+function edgeColor(edge, nodeById) {
+  const fromSt = nodeById?.get(edge.from)?.status;
+  const toSt = nodeById?.get(edge.to)?.status;
+  const isAir = String(edge.mode || '').toLowerCase() === 'air';
+  const eff = isAir ? worstStatus(edge.status, fromSt === 'red' && edge.from === 'air_lane' ? 'red' : 'ok') : worstStatus(edge.status, fromSt, toSt);
+  if (eff === 'red') return 'var(--crimson)';
+  if (eff === 'amber') return 'var(--amber)';
+  if (isAir) return 'var(--cobalt)';
   return 'var(--primary)';
 }
 
@@ -109,6 +178,8 @@ function renderInspector(container, nodes, edges, selectedId, oneBased) {
     return;
   }
   const st = STATUS_META[node.status] || STATUS_META.ok;
+  const isChan = isChannelNode(node, oneBased);
+  const info = nodeMetricDisplay(node, false, oneBased);
   const inbound = edges.filter((e) => e.to === node.id);
   const outbound = edges.filter((e) => e.from === node.id);
   const labelOf = (id) => nodes.find((n) => n.id === id)?.label || id;
@@ -123,7 +194,7 @@ function renderInspector(container, nodes, edges, selectedId, oneBased) {
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <strong style="font-size:0.9rem">${escapeHtml(node.label)}</strong>
         <span class="badge badge-neutral">${escapeHtml(TIER_TITLES[getTierIndex(node, oneBased)])}</span>
-        <span class="badge ${st.badge}">${pulse}${st.label} · ${formatPct(node.utilPct, 0)}</span>
+        <span class="badge ${st.badge}">${pulse}${st.label} · ${isChan ? 'Fill ' : ''}${formatPct(info.pct, 0)}</span>
       </div>
       <span class="card-subtitle tabular">${escapeHtml(node.metric || '')}</span>
     </div>
@@ -146,7 +217,7 @@ export function renderSupplyGraph(container, graph, options = {}) {
 
   let activeId = selectedNodeId;
   if (!compact && !activeId) {
-    const worst = [...nodes].sort((a, b) => (Number(b.utilPct) || 0) - (Number(a.utilPct) || 0))[0];
+    const worst = [...nodes].sort((a, b) => (SEV_RANK[b.status] || 0) - (SEV_RANK[a.status] || 0) || (Number(b.utilPct) || 0) - (Number(a.utilPct) || 0))[0];
     activeId = worst?.id || nodes[0].id;
   }
 
@@ -157,9 +228,10 @@ export function renderSupplyGraph(container, graph, options = {}) {
 
   const { W, H, headerY, tierX, nodeW, positions } = layoutGraph(nodes, compact, oneBased);
   const maxFlow = Math.max(1, ...edges.map((e) => Number(e.flowUnits) || 0));
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
 
   const headersSvg = TIER_TITLES.map((title, idx) =>
-    `<text x="${(tierX[idx] + nodeW / 2).toFixed(1)}" y="${headerY}" text-anchor="middle" fill="var(--ink-muted)" font-size="${compact ? 10 : 11}" font-weight="650">${title}</text>`
+    `<text x="${(tierX[idx] + nodeW / 2).toFixed(1)}" y="${headerY}" text-anchor="middle" fill="var(--ink-muted)" font-size="${compact ? 11.2 : 12}" font-weight="650">${compact && title === 'Freight Lanes' ? 'Freight' : compact && title === 'Regional Hubs' ? 'Hubs' : title}</text>`
   ).join('');
   const labelById = new Map(nodes.map((n) => [n.id, n.label]));
 
@@ -171,13 +243,13 @@ export function renderSupplyGraph(container, graph, options = {}) {
     const y1 = a.y + a.h / 2;
     const x2 = b.x;
     const y2 = b.y + b.h / 2;
-    const dx = Math.max(24, (x2 - x1) * 0.48);
-    const width = 1.4 + (Math.max(0, Number(e.flowUnits) || 0) / maxFlow) * (compact ? 4.2 : 5.8);
-    const col = edgeColor(e);
+    const dx = Math.max(compact ? 10 : 24, (x2 - x1) * 0.48);
+    const width = 1.6 + (Math.max(0, Number(e.flowUnits) || 0) / maxFlow) * (compact ? 4.0 : 5.8);
+    const col = edgeColor(e, nodeById);
     const isAir = String(e.mode || '').toLowerCase() === 'air';
     const dashed = isAir ? ' stroke-dasharray="5 3"' : '';
     const active = activeId && (e.from === activeId || e.to === activeId);
-    const opacity = activeId ? (active ? 0.92 : 0.28) : 0.62;
+    const opacity = activeId ? (active ? 0.94 : 0.25) : 0.68;
     const tip = `${labelById.get(e.from) || e.from} → ${labelById.get(e.to) || e.to}: ${formatCompactUnits(e.flowUnits)} units (${e.mode || 'flow'})`;
     return `<path d="M${x1.toFixed(1)},${y1.toFixed(1)} C${(x1 + dx).toFixed(1)},${y1.toFixed(1)} ${(x2 - dx).toFixed(1)},${y2.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}" fill="none" stroke="${col}" stroke-width="${width.toFixed(2)}" stroke-linecap="round" opacity="${opacity}"${dashed}><title>${escapeHtml(tip)}</title></path>`;
   }).join('');
@@ -186,32 +258,32 @@ export function renderSupplyGraph(container, graph, options = {}) {
     const p = positions.get(n.id);
     if (!p) return '';
     const st = STATUS_META[n.status] || STATUS_META.ok;
+    const info = nodeMetricDisplay(n, compact, oneBased);
     const isSel = n.id === activeId;
     const isRed = n.status === 'red';
-    const util = Math.max(0, Math.min(160, Number(n.utilPct) || 0));
-    const barW = p.w - 20;
-    const barFillW = Math.min(barW, Math.max(2, (Math.min(100, util) / 100) * barW));
+    const barW = p.w - (compact ? 14 : 20);
+    const barFillW = Math.min(barW, Math.max(2, (info.barPct / 100) * barW));
     const stroke = isSel ? 'var(--cobalt)' : st.stroke;
     const strokeW = isSel ? 2.4 : isRed ? 2 : 1.4;
     const bgFill = isSel ? 'var(--cobalt-soft)' : isRed ? 'var(--crimson-soft)' : 'var(--surface)';
     const pulseRect = isRed
       ? `<rect class="sg-pulse-ring" x="${(p.x - 2).toFixed(1)}" y="${(p.y - 2).toFixed(1)}" width="${(p.w + 4).toFixed(1)}" height="${(p.h + 4).toFixed(1)}" rx="13" fill="none" stroke="var(--crimson)" stroke-width="1.8" pointer-events="none"/>`
       : '';
-    const labelStr = truncText(n.label, compact ? 18 : 21);
-    const metricStr = truncText(n.metric, compact ? 15 : 19);
+    const labelStr = compact ? (SHORT_COMPACT_LABELS[n.id] || n.label) : n.label;
     const arcSvg = compact
       ? ''
-      : `<g style="color:${st.fill}">${buildMiniArc(p.x + p.w - 17, p.y + 19, 8.5, util)}</g>`;
+      : `<g style="color:${st.fill}">${buildMiniArc(p.x + p.w - 17, p.y + 19, 8.5, info.barPct)}</g>`;
+    const lx = p.x + (compact ? 7 : 10);
 
     return `
-      <g class="sg-node" data-node-id="${escapeHtml(n.id)}" role="button" tabindex="0" aria-pressed="${isSel ? 'true' : 'false'}" aria-label="${escapeHtml(n.label)}, ${formatPct(util, 0)} utilization, ${st.label}">
+      <g class="sg-node" data-node-id="${escapeHtml(n.id)}" role="button" tabindex="0" aria-pressed="${isSel ? 'true' : 'false'}" aria-label="${escapeHtml(n.label)}, ${escapeHtml(info.ariaLabel)}, ${st.label}">
         ${pulseRect}
-        <rect class="sg-node-box" x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" width="${p.w.toFixed(1)}" height="${p.h.toFixed(1)}" rx="11" fill="${bgFill}" stroke="${stroke}" stroke-width="${strokeW}"/>
-        <text x="${(p.x + 10).toFixed(1)}" y="${(p.y + (compact ? 17 : 20)).toFixed(1)}" fill="var(--ink)" font-size="${compact ? 10 : 10.8}" font-weight="700">${escapeHtml(labelStr)}</text>
+        <rect class="sg-node-box" x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" width="${p.w.toFixed(1)}" height="${p.h.toFixed(1)}" rx="10" fill="${bgFill}" stroke="${stroke}" stroke-width="${strokeW}"/>
+        <text x="${lx.toFixed(1)}" y="${(p.y + (compact ? 21 : 22)).toFixed(1)}" fill="var(--ink)" font-size="${compact ? 12.2 : 11.4}" font-weight="700">${escapeHtml(labelStr)}</text>
         ${arcSvg}
-        <text x="${(p.x + 10).toFixed(1)}" y="${(p.y + (compact ? 31 : 38)).toFixed(1)}" fill="${isRed ? 'var(--crimson-ink)' : 'var(--ink-secondary)'}" font-size="${compact ? 9.2 : 10.2}" font-weight="600" class="tabular">${formatPct(util, 0)} · ${escapeHtml(metricStr)}</text>
-        <rect x="${(p.x + 10).toFixed(1)}" y="${(p.y + p.h - (compact ? 12 : 16)).toFixed(1)}" width="${barW.toFixed(1)}" height="${compact ? 4 : 5.5}" rx="3" fill="var(--bg-muted)"/>
-        <rect x="${(p.x + 10).toFixed(1)}" y="${(p.y + p.h - (compact ? 12 : 16)).toFixed(1)}" width="${barFillW.toFixed(1)}" height="${compact ? 4 : 5.5}" rx="3" fill="${st.fill}"/>
+        <text x="${lx.toFixed(1)}" y="${(p.y + (compact ? 39 : 41)).toFixed(1)}" fill="${isRed ? 'var(--crimson-ink)' : 'var(--ink-secondary)'}" font-size="${compact ? 10.6 : 10.8}" font-weight="600" class="tabular">${escapeHtml(info.text)}</text>
+        <rect x="${lx.toFixed(1)}" y="${(p.y + p.h - (compact ? 12 : 16)).toFixed(1)}" width="${barW.toFixed(1)}" height="${compact ? 5 : 6}" rx="3" fill="var(--ring-track)"/>
+        <rect x="${lx.toFixed(1)}" y="${(p.y + p.h - (compact ? 12 : 16)).toFixed(1)}" width="${barFillW.toFixed(1)}" height="${compact ? 5 : 6}" rx="3" fill="${st.fill}"/>
       </g>`;
   }).join('');
 
@@ -221,9 +293,9 @@ export function renderSupplyGraph(container, graph, options = {}) {
         <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
           ${redCount ? `<span class="badge badge-risk"><span class="status-dot is-pulse" aria-hidden="true"></span>${redCount} Bottleneck${redCount > 1 ? 's' : ''}</span>` : ''}
           ${amberCount ? `<span class="badge badge-warn">${amberCount} Tight</span>` : ''}
-          <span class="badge badge-good">${okCount} Balanced</span>
+          <span class="badge badge-good">${okCount} Balanced node${okCount === 1 ? '' : 's'}</span>
         </div>
-        <span class="card-subtitle">${compact ? 'Tap nodes to inspect' : 'Air lanes dashed cobalt · Edge width = flow volume'}</span>
+        <span class="card-subtitle">${compact ? 'Tap nodes to inspect' : 'Air dashed · Width = volume · Single % per node'}</span>
       </div>
       <div class="sg-frame">
         <svg class="sg-svg ${compact ? 'is-compact' : ''}" viewBox="0 0 ${W} ${H}" role="group" aria-label="4-tier supply chain control tower network">
