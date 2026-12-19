@@ -247,7 +247,7 @@ export function createIbpCockpit(rootEl, { onDepthChange } = {}) {
           </div>
           <div class="card">
             <div class="card-head" style="margin-bottom:8px">
-              <h2 class="card-title">${iconSvg('plane', 16)} 3. Air-Chase Expedite</h2>
+              <h2 class="card-title">${iconSvg('plane', 16)} 2. Air-Chase Expedite</h2>
               <span class="badge badge-neutral">€5.50/u · 9.1 kg</span>
             </div>
             <div class="lever-item">
@@ -261,7 +261,7 @@ export function createIbpCockpit(rootEl, { onDepthChange } = {}) {
           </div>
           <div class="card" style="grid-column:1 / -1">
             <div class="card-head" style="margin-bottom:8px">
-              <h2 class="card-title">${iconSvg('shield', 16)} 2. Ops Pushback 1-Click Response</h2>
+              <h2 class="card-title">${iconSvg('shield', 16)} 3. Ops Pushback 1-Click Response</h2>
               <span class="badge badge-good" id="exec-ops-badge">Balanced</span>
             </div>
             <div class="ops-cards-grid" id="exec-ops-grid"></div>

@@ -86,7 +86,7 @@ function renderStage1Arena(container, ctx) {
         <div id="s1-fan-chart"></div>
       </div>
 
-      <div class="card-subtle" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
+      <div class="card-subtle" style="grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
         <span style="font-size:0.84rem;color:var(--ink-secondary)">Baseline selected: <strong>${escapeHtml(sel.name)}</strong> · WAPE ${formatPct(sel.wapePct, 2)} · Model ID <code>${escapeHtml(decision.modelId)}</code></span>
         <button type="button" class="btn btn-primary" id="s1-next">Stage 2: Demand Consensus ${iconSvg('chevronRight', 16)}</button>
       </div>
@@ -126,7 +126,7 @@ function renderStage2Consensus(container, ctx) {
   const biasBadge = biasAbs >= 7 ? 'badge-risk' : biasAbs >= 3.5 ? 'badge-warn' : 'badge-good';
 
   container.innerHTML = `
-    <div class="ibp-stage-grid">
+    <div class="game-stack">
       <div class="card">
         <div class="card-head">
           <div>

@@ -60,7 +60,7 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
     </div>
 
     <div class="review-grid">
-      <div class="ibp-stage-grid">
+      <div class="game-stack">
         <div class="card" style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
           <div class="grade-orb ${gradeClass(r.rank)}" id="rev-grade" aria-label="Rank ${escapeHtml(r.rank)}">${escapeHtml(r.rank)}</div>
           <div style="flex:1 1 220px;min-width:0">
@@ -99,37 +99,6 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
         </div>
 
         <div class="card">
-          <div class="card-head">
-            <h2 class="card-title">${iconSvg('trending', 17)} Vintage Sailing FVA vs. Late-Churn &amp; Family Accountability</h2>
-            <span class="badge badge-neutral">On-target decisions: ${formatPct(r.realizedPct, 0)}</span>
-          </div>
-          <div id="rev-vintage-chart"></div>
-          <div class="table-scroll" style="margin-top:12px">
-            <table class="data-table">
-              <thead>
-                <tr><th>Product Family</th><th>Stat WAPE</th><th>Sales WAPE</th><th>Consensus WAPE</th><th>Bias</th><th>FVA</th><th>Churn Tax</th><th>Status</th></tr>
-              </thead>
-              <tbody>
-                ${vs.familyAccountability.map((f) => {
-                  const fs = FAM_STATUS[f.status] || FAM_STATUS.neutral;
-                  return `
-                    <tr>
-                      <td><strong>${escapeHtml(f.familyName)}</strong></td>
-                      <td>${formatPct(f.statWapePct, 1)}</td>
-                      <td>${formatPct(f.salesWapePct, 1)}</td>
-                      <td>${formatPct(f.consensusWapePct, 1)}</td>
-                      <td>${formatSignedPct(f.biasPct, 1)}</td>
-                      <td>${formatSignedPp(f.fvaPp)}</td>
-                      <td>${formatEur(f.churnTaxEur)}</td>
-                      <td><span class="badge ${fs.cls}">${fs.label}</span></td>
-                    </tr>`;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="card">
           <h2 class="card-title" style="margin-bottom:10px">${iconSvg('check', 17)} Top 3 Executive Coaching Insights</h2>
           <div style="display:flex;flex-direction:column;gap:9px">
             ${(r.insights || []).slice(0, 3).map((note, idx) => `
@@ -154,13 +123,44 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
 
     <div class="card">
       <div class="card-head">
+        <h2 class="card-title">${iconSvg('trending', 17)} Vintage Sailing FVA vs. Late-Churn &amp; Family Accountability</h2>
+        <span class="badge badge-neutral">On-target decisions: ${formatPct(r.realizedPct, 0)}</span>
+      </div>
+      <div id="rev-vintage-chart"></div>
+      <div class="table-scroll" style="margin-top:12px">
+        <table class="data-table">
+          <thead>
+            <tr><th>Product Family</th><th>Stat WAPE</th><th>Sales WAPE</th><th>Consensus WAPE</th><th>Bias</th><th>FVA</th><th>Churn Tax</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            ${vs.familyAccountability.map((f) => {
+              const fs = FAM_STATUS[f.status] || FAM_STATUS.neutral;
+              return `
+                <tr>
+                  <td><strong>${escapeHtml(f.familyName)}</strong></td>
+                  <td>${formatPct(f.statWapePct, 1)}</td>
+                  <td>${formatPct(f.salesWapePct, 1)}</td>
+                  <td>${formatPct(f.consensusWapePct, 1)}</td>
+                  <td>${formatSignedPct(f.biasPct, 1)}</td>
+                  <td>${formatSignedPp(f.fvaPp)}</td>
+                  <td>${formatEur(f.churnTaxEur)}</td>
+                  <td><span class="badge ${fs.cls}">${fs.label}</span></td>
+                </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
         <h2 class="card-title">${iconSvg('layers', 17)} Closed-Loop Decision Post-Mortem (DEC-01..12)</h2>
         <span class="badge badge-neutral">${r.decisionLog.length} logged cycles</span>
       </div>
       <div class="table-scroll">
         <table class="data-table" id="rev-dec-table">
           <thead>
-            <tr><th>ID</th><th>Mo</th><th>Model</th><th>Sales Wt</th><th>Debias</th><th>Plan EBT</th><th>Actual EBT</th><th>Δ EBT</th><th>Fill</th><th>Status</th><th>Outcome Note</th></tr>
+            <tr><th>ID</th><th>Mo</th><th>Model</th><th>Sales Wt</th><th>Debias</th><th>Plan EBT</th><th>Actual EBT</th><th>Δ EBT</th><th>Fill</th><th>Status</th><th style="text-align:left">Outcome Note</th></tr>
           </thead>
           <tbody>
             ${r.decisionLog.map((row) => `

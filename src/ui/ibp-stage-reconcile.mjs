@@ -37,7 +37,7 @@ function renderStage4Reconcile(container, ctx) {
   const { debate, bridge } = preview;
 
   container.innerHTML = `
-    <div class="ibp-stage-grid">
+    <div class="game-stack">
       <div class="card">
         <div class="card-head">
           <div>
@@ -137,7 +137,7 @@ function renderStage5Signoff(container, ctx) {
     : `Sign Off & Advance to ${MONTH_NAMES[game.monthIndex + 1]}`;
 
   container.innerHTML = `
-    <div class="ibp-stage-grid">
+    <div class="game-stack">
       <div class="card">
         <div class="card-head">
           <div>
@@ -192,7 +192,7 @@ function renderStage5Signoff(container, ctx) {
           : `<div class="table-scroll">
               <table class="data-table">
                 <thead>
-                  <tr><th>ID</th><th>Month</th><th>Model</th><th>Plan EBT</th><th>Realized EBT</th><th>Delta</th><th>Status</th><th>Note</th></tr>
+                  <tr><th>ID</th><th>Month</th><th>Model</th><th>Plan EBT</th><th>Realized EBT</th><th>Delta</th><th>Status</th><th style="text-align:left">Note</th></tr>
                 </thead>
                 <tbody>
                   ${[...decLog].reverse().map((d) => `

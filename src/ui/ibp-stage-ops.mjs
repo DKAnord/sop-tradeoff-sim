@@ -38,7 +38,7 @@ export function renderOpsStage(container, ctx) {
       : '<span class="badge badge-good">Network Balanced</span>';
 
   container.innerHTML = `
-    <div class="ibp-stage-grid">
+    <div class="game-stack">
       <div class="card">
         <div class="card-head">
           <div>
