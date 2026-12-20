@@ -20,8 +20,10 @@ import {
   reconcilePushbackOptions, resolveRealizedDemand,
 } from './ibp-helpers.mjs';
 import { evaluatePortfolioPolicy } from './portfolio-engine.mjs';
+import { buildScenarioRunSchedule } from './probabilistic-run.mjs';
 import { clamp, round } from './rng.mjs';
 import { getScenario, getShockForMonth } from './shocks.mjs';
+import { attributeTurnDecisions } from './turn-attribution.mjs';
 import { realizeMonthVintage, recordCycleVintage, summarizeVintageMetrics } from './vintage-fva.mjs';
 
 export { MARKDOWN_ACTIONS, MONTH_NAMES, FAMILY_BY_ID };
@@ -36,7 +38,7 @@ function getArenaAndShock(game) {
   const shock = getShockForMonth(game.scenario, m);
   const arena = game.currentArena || runForecastArena({
     historyByFamily: game.historyByFamily, promoSignals: game.promoSignals, macroSignals: game.macroSignals,
-    monthIdx: m, volatilityPct: game.scenario.baseVolatility, seed: game.seed,
+    monthIdx: m, volatilityPct: game.scenario.effectiveVolatility ?? game.scenario.baseVolatility, seed: game.seed,
   });
   return { shock, arena };
 }
@@ -106,19 +108,29 @@ function evalStagePreview(game, actor, arena, shock, rawDecision, includeDebate)
 
 /** Initialize a fresh 12-Month 6-Stage Enterprise IBP Control Tower session */
 export function createIbpGame({ scenarioId = 'balanced_year', seed = null } = {}) {
-  const scenario = getScenario(scenarioId);
-  const resolvedSeed = Number.isFinite(Number(seed)) && seed !== null ? Math.round(Number(seed)) : scenario.defaultSeed;
-  const historyByFamily = generateDemandHistory(resolvedSeed, scenario.baseVolatility);
+  const baseScenario = getScenario(scenarioId);
+  const resolvedSeed = Number.isFinite(Number(seed)) && seed !== null && seed !== ''
+    ? Math.round(Number(seed)) : baseScenario.defaultSeed;
+  const sched = buildScenarioRunSchedule(baseScenario, resolvedSeed);
+  const effVol = sched.isBenchmarkSeed
+    ? sched.baseVolatility
+    : clamp(sched.baseVolatility * (sched.marketRegime?.volMult ?? 1), 6, 55);
+  const scenario = { ...sched, effectiveVolatility: effVol };
+  const historyByFamily = generateDemandHistory(resolvedSeed, effVol);
   const { promoSignals, macroSignals } = buildSignals(resolvedSeed);
-  const actualByFamily = buildActualDemand({ scenario, promoSignals, macroSignals, seed: resolvedSeed, volPct: scenario.baseVolatility });
+  const rawActual = buildActualDemand({ scenario, promoSignals, macroSignals, seed: resolvedSeed, volPct: effVol });
+  const driftMult = scenario.isBenchmarkSeed ? 1 : 1 + (scenario.marketRegime?.demandDriftPct ?? 0) / 100;
+  const actualByFamily = driftMult !== 1
+    ? rawActual.map((row) => Object.fromEntries(FAMILY_IDS.map((fid) => [fid, Math.max(2_000, Math.round(row[fid] * driftMult))])))
+    : rawActual;
   const currentArena = runForecastArena({
-    historyByFamily, promoSignals, macroSignals, monthIdx: 0, volatilityPct: scenario.baseVolatility, seed: resolvedSeed,
+    historyByFamily, promoSignals, macroSignals, monthIdx: 0, volatilityPct: effVol, seed: resolvedSeed,
   });
   const initOnHand = Math.round((ANNUAL_BASE_UNITS / 12) * SEASONALITY_WEIGHTS[0] * 0.72);
   return {
     scenario, seed: resolvedSeed, monthIndex: 0, finished: false, historyByFamily, promoSignals, macroSignals,
     actualByFamily, budgetBaseline: buildBudgetBaseline(scenario), currentArena,
-    human: createActor(scenario, initOnHand), bot: createActor(scenario, initOnHand), review: null,
+    human: createActor(scenario, initOnHand), bot: createActor(scenario, initOnHand), monthResults: [], review: null,
   };
 }
 
@@ -274,7 +286,7 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     npiGate: decision.npiGate, prepackRatio: decision.prepackRatio, customerPolicy: decision.customerPolicy,
     topBottleneck, bindingCount: multiConstraints.bindingCount,
   };
-  return { actor, monthEntry, decEntry, meta };
+  return { actor, decision, monthEntry, decEntry, meta };
 }
 
 /** Commit one IBP month immutably alongside the Shadow Integrated OR Bot */
@@ -284,6 +296,20 @@ export function commitIbpMonth(game, decision = {}) {
   const { shock, arena } = getArenaAndShock(game);
   const humanRes = advanceActor(game, game.human, arena, shock, decision);
   const botRes = advanceActor(game, game.bot, arena, shock, pickBotDecision(game, game.bot, shock));
+  const attribution = attributeTurnDecisions({
+    game, monthIdx: m, actorBefore: game.human, arena, shock, decision: humanRes.decision,
+    realizedSummary: {
+      ebtEur: humanRes.monthEntry.ebtEur, serviceLevelPct: humanRes.monthEntry.serviceLevelPct,
+      stockoutUnits: humanRes.meta.stockoutUnits, liquidatedUnits: humanRes.meta.liquidatedUnits,
+      co2Tonnes: humanRes.monthEntry.co2Tonnes, slaChargebackEur: humanRes.monthEntry.slaChargebackEur,
+      policyAdvantageEur: humanRes.monthEntry.policyAdvantageEur, churnTaxEur: humanRes.monthEntry.churnTaxEur,
+      peakHubUtilPct: humanRes.monthEntry.peakHubUtilPct,
+    },
+  });
+  Object.assign(humanRes.decEntry, {
+    topPositive: attribution.topPositive, topNegative: attribution.topNegative,
+    headlineTakeaway: attribution.headlineTakeaway,
+  });
   const nextHistory = Object.fromEntries(FAMILY_IDS.map((fid) => [
     fid, [...game.historyByFamily[fid].slice(1), {
       t: 24 + m, monthIdx: m, label: `${MONTH_NAMES[m]} Y3`, units: game.actualByFamily[m][fid],
@@ -294,21 +320,24 @@ export function commitIbpMonth(game, decision = {}) {
   const finished = nextMonth >= 12;
   const nextArena = finished ? null : runForecastArena({
     historyByFamily: nextHistory, promoSignals: game.promoSignals, macroSignals: game.macroSignals,
-    monthIdx: nextMonth, volatilityPct: game.scenario.baseVolatility, seed: game.seed,
+    monthIdx: nextMonth, volatilityPct: game.scenario.effectiveVolatility ?? game.scenario.baseVolatility, seed: game.seed,
   });
-  const nextGame = { ...game, monthIndex: nextMonth, finished, historyByFamily: nextHistory, currentArena: nextArena, human: humanRes.actor, bot: botRes.actor, review: null };
-  if (finished) nextGame.review = evaluateIbpGame(nextGame);
   const cumSeries = (log) => log.reduce((arr, r) => (arr.push((arr.at(-1) ?? 0) + r.ebtEur), arr), []);
-  return {
-    game: nextGame,
-    monthResult: {
-      monthIdx: m, monthLabel: MONTH_NAMES[m], player: humanRes.monthEntry, bot: botRes.monthEntry,
-      decisionPostMortem: humanRes.decEntry, vintageSummary: summarizeVintageMetrics(humanRes.actor.vintage),
-      ...humanRes.meta, ebtDeltaVsBotEur: humanRes.monthEntry.ebtEur - botRes.monthEntry.ebtEur,
-      cumPlayerEbtSeries: cumSeries(humanRes.actor.monthlyLog), cumBotEbtSeries: cumSeries(botRes.actor.monthlyLog),
-      nextMonthLabel: finished ? null : MONTH_NAMES[nextMonth], isFinalMonth: finished,
-    },
+  const monthResult = {
+    monthIdx: m, monthLabel: MONTH_NAMES[m], player: humanRes.monthEntry, bot: botRes.monthEntry,
+    decisionPostMortem: humanRes.decEntry, vintageSummary: summarizeVintageMetrics(humanRes.actor.vintage),
+    ...humanRes.meta, attribution, shockProbabilityPct: shock?.probabilityPct ?? null,
+    marketRegimeLabel: game.scenario.marketRegime?.label ?? null,
+    ebtDeltaVsBotEur: humanRes.monthEntry.ebtEur - botRes.monthEntry.ebtEur,
+    cumPlayerEbtSeries: cumSeries(humanRes.actor.monthlyLog), cumBotEbtSeries: cumSeries(botRes.actor.monthlyLog),
+    nextMonthLabel: finished ? null : MONTH_NAMES[nextMonth], isFinalMonth: finished,
   };
+  const nextGame = {
+    ...game, monthIndex: nextMonth, finished, historyByFamily: nextHistory, currentArena: nextArena,
+    human: humanRes.actor, bot: botRes.actor, monthResults: [...(game.monthResults || []), monthResult], review: null,
+  };
+  if (finished) nextGame.review = evaluateIbpGame(nextGame);
+  return { game: nextGame, monthResult };
 }
 
 /** Evaluate full Boardroom Review after Month 12 (or current snapshot) */

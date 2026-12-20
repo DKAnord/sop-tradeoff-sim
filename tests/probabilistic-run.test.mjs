@@ -1,0 +1,260 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  BENCHMARK_REGIME,
+  MARKET_REGIMES,
+  SCENARIOS,
+  SHOCK_DECK,
+  buildScenarioRunSchedule,
+  getScenario,
+  getShockForMonth,
+  rollFreshRunSeed,
+  scaleShockInstance,
+} from '../src/engine/shocks.mjs';
+import {
+  commitIbpMonth,
+  createIbpGame,
+  evaluateIbpGame,
+  getDefaultMonthDecision,
+  previewMonthPlan,
+} from '../src/engine/ibp-cycle.mjs';
+import { buildActualDemand } from '../src/engine/ibp-helpers.mjs';
+
+const DEFAULT_SEEDS = new Set(SCENARIOS.map((s) => s.defaultSeed));
+const REGIME_IDS = new Set(MARKET_REGIMES.map((r) => r.id));
+
+function assertFiniteShock(shock, label = '') {
+  for (const key of ['leadTimeDelta', 'demandMult', 'factoryCapMult', 'hubCapMult', 'promoBoost']) {
+    assert.ok(Number.isFinite(shock[key]), `non-finite ${label}.${key}: ${shock[key]}`);
+  }
+  if (shock.carbonPriceEur !== null) {
+    assert.ok(Number.isFinite(shock.carbonPriceEur), `non-finite ${label}.carbonPriceEur`);
+  }
+  assert.ok(Array.isArray(shock.options) && shock.options.length >= 2);
+  for (const opt of shock.options) {
+    assert.ok(typeof opt.id === 'string' && opt.id.length > 0);
+    assert.ok(typeof opt.label === 'string' && opt.label.length > 0);
+    assert.ok(typeof opt.detail === 'string' && opt.detail.length > 0);
+    for (const [ek, ev] of Object.entries(opt.effects)) {
+      assert.ok(Number.isFinite(ev), `non-finite ${label}.${opt.id}.effects.${ek}: ${ev}`);
+    }
+  }
+}
+
+test('rollFreshRunSeed returns 5-digit integers excluding excludeSeed and all canonical defaultSeeds', () => {
+  const rolled = new Set();
+  for (let i = 0; i < 300; i += 1) {
+    const exclude = 10_000 + (i * 137);
+    const s = rollFreshRunSeed(exclude);
+    assert.equal(Number.isInteger(s), true);
+    assert.ok(s >= 10_000 && s <= 99_999, `out of [10000, 99999]: ${s}`);
+    assert.notEqual(s, exclude);
+    assert.equal(DEFAULT_SEEDS.has(s), false);
+    rolled.add(s);
+  }
+  assert.ok(rolled.size >= 250, `expected high entropy in fresh seeds, got ${rolled.size} distinct`);
+});
+
+test('canonical benchmark seeds preserve 100% unchanged SHOCK_DECK objects and populate Risk Radar', () => {
+  for (const sc of SCENARIOS) {
+    const sched = buildScenarioRunSchedule(sc, sc.defaultSeed);
+    assert.equal(sched.seed, sc.defaultSeed);
+    assert.equal(sched.isBenchmarkSeed, true);
+    assert.deepEqual(sched.marketRegime, BENCHMARK_REGIME);
+    assert.deepEqual(sched.shocksByMonth, sc.shocksByMonth);
+    assert.equal(sched.monthlyRiskProfile.length, 12);
+
+    for (let m = 0; m < 12; m += 1) {
+      const rp = sched.monthlyRiskProfile[m];
+      assert.equal(rp.monthIdx, m);
+      assert.ok(rp.riskPct >= 12 && rp.riskPct <= 68, `${sc.id} m${m} benchmark riskPct=${rp.riskPct}`);
+      const expectedLevel = rp.riskPct < 24 ? 'low' : rp.riskPct <= 44 ? 'elevated' : 'high';
+      assert.equal(rp.riskLevel, expectedLevel);
+      assert.ok(typeof rp.primaryThreat === 'string' && rp.primaryThreat.length > 5);
+      assert.ok(typeof rp.windowLabel === 'string' && rp.windowLabel.length > 3);
+
+      const expectedId = sc.shocksByMonth[m];
+      const resolved = getShockForMonth(sched, m);
+      if (expectedId) {
+        assert.equal(resolved, SHOCK_DECK[expectedId], `exact SHOCK_DECK identity required in ${sc.id} m${m}`);
+      } else {
+        assert.equal(resolved, null);
+      }
+    }
+
+    // Re-hydrating back to defaultSeed from an already dynamic scenario restores canonical shocks
+    const dyn = buildScenarioRunSchedule(sc, 10_999);
+    const restored = buildScenarioRunSchedule(dyn, sc.defaultSeed);
+    assert.equal(restored.isBenchmarkSeed, true);
+    assert.deepEqual(restored.shocksByMonth, sc.shocksByMonth);
+  }
+});
+
+test('40-seed sweep (10001..10040) across all 4 scenarios verifies variance, cooldowns, regimes & parity', () => {
+  const globalRegimesHit = new Set();
+
+  for (const sc of SCENARIOS) {
+    const canonicalIds = new Set(Object.values(sc.shocksByMonth));
+    const monthsHit = new Set();
+    const combosHit = new Set();
+    const intensitiesHit = new Set();
+    const regimesHit = new Set();
+    let wildcardSeen = false;
+
+    for (let seed = 10_001; seed <= 10_040; seed += 1) {
+      const s1 = buildScenarioRunSchedule(sc.shortId, seed);
+      const s2 = buildScenarioRunSchedule(sc, seed);
+      assert.deepEqual(s1, s2, `determinism failed for ${sc.id} seed=${seed}`);
+      assert.equal(s1.isBenchmarkSeed, false);
+      assert.ok(REGIME_IDS.has(s1.marketRegime.id));
+      assert.ok(Number.isFinite(s1.marketRegime.demandDriftPct));
+      assert.ok(Number.isFinite(s1.marketRegime.volMult) && s1.marketRegime.volMult >= 1.0);
+      regimesHit.add(s1.marketRegime.id);
+      globalRegimesHit.add(s1.marketRegime.id);
+
+      // Month 0 orientation guard
+      assert.equal(s1.shocksByMonth[0], undefined);
+      assert.equal(s1.resolvedShocksByMonth[0], undefined);
+      assert.equal(getShockForMonth(s1, 0), null);
+      const rp0 = s1.monthlyRiskProfile[0];
+      assert.ok(rp0.riskPct >= 8 && rp0.riskPct <= 14, `m0 riskPct=${rp0.riskPct}`);
+      assert.equal(rp0.riskLevel, 'low');
+
+      for (let m = 1; m < 12; m += 1) {
+        const rp = s1.monthlyRiskProfile[m];
+        assert.ok(rp.riskPct >= 12 && rp.riskPct <= 76, `m${m} riskPct=${rp.riskPct}`);
+        assert.equal(rp.riskLevel, rp.riskPct < 24 ? 'low' : rp.riskPct <= 44 ? 'elevated' : 'high');
+      }
+
+      const shockMonths = Object.keys(s1.shocksByMonth).map(Number).sort((a, b) => a - b);
+      const maxAllowed = sc.difficulty === 'Standard' ? 3 : 4;
+      assert.ok(
+        shockMonths.length >= 2 && shockMonths.length <= maxAllowed,
+        `${sc.id} seed=${seed} shock count ${shockMonths.length} outside [2, ${maxAllowed}]`,
+      );
+
+      const minExpectedGap = sc.difficulty === 'Standard' ? 3 : 2;
+      for (let i = 1; i < shockMonths.length; i += 1) {
+        assert.ok(
+          shockMonths[i] - shockMonths[i - 1] >= minExpectedGap,
+          `cooldown gap breach in ${sc.id} seed=${seed}: ${shockMonths}`,
+        );
+      }
+
+      const shockIds = shockMonths.map((m) => s1.shocksByMonth[m]);
+      assert.equal(new Set(shockIds).size, shockIds.length, `duplicate shock id in ${sc.id} seed=${seed}: ${shockIds}`);
+      combosHit.add(shockMonths.map((m) => `${m}:${s1.shocksByMonth[m]}`).join('|'));
+
+      for (const m of shockMonths) {
+        monthsHit.add(m);
+        const id = s1.shocksByMonth[m];
+        if (!canonicalIds.has(id)) wildcardSeen = true;
+        const hydrated = getShockForMonth(s1, m);
+        assert.ok(hydrated && hydrated === s1.resolvedShocksByMonth[m]);
+        assert.equal(hydrated.id, id);
+        assert.ok(hydrated.intensityMult >= 0.80 && hydrated.intensityMult <= 1.25);
+        assert.equal(hydrated.probabilityPct, s1.monthlyRiskProfile[m].riskPct);
+        intensitiesHit.add(hydrated.intensityMult);
+        assertFiniteShock(hydrated, `${sc.id}:${seed}:m${m}`);
+      }
+    }
+
+    assert.ok(monthsHit.size >= 8, `${sc.id} hit only ${monthsHit.size} distinct months across 40 seeds`);
+    assert.ok(combosHit.size >= 25, `${sc.id} produced only ${combosHit.size} distinct schedules across 40 seeds`);
+    assert.ok(intensitiesHit.size >= 15, `${sc.id} produced only ${intensitiesHit.size} distinct intensityMults`);
+    assert.ok(regimesHit.size >= 4, `${sc.id} hit only ${regimesHit.size} market regimes across 40 seeds`);
+    assert.equal(wildcardSeen, true, `${sc.id} never drew a non-canonical/wildcard shock across 40 seeds`);
+  }
+
+  assert.equal(globalRegimesHit.size, 5, `expected all 5 dynamic regimes hit, got ${[...globalRegimesHit]}`);
+});
+
+test('scaleShockInstance maintains 1:1 badge, summary, detail & physics parity across all 6 shocks', () => {
+  const viral = scaleShockInstance(SHOCK_DECK.viral_sku_spike, 1.20, { probabilityPct: 48 });
+  assert.equal(viral.intensityMult, 1.20);
+  assert.equal(viral.probabilityPct, 48);
+  assert.equal(viral.badge, '+42% Demand');
+  assert.equal(viral.demandMult, 1.42);
+  assert.match(viral.summary, /driving demand 42% above baseline/);
+  assert.equal(viral.options[0].effects.demandMult, 1.42);
+  assert.equal(viral.options[0].effects.instantAirUnits, 18_000);
+  assert.match(viral.options[0].detail, /18,000 units/);
+  assert.match(viral.options[1].detail, /\+24% effective/);
+  assert.equal(viral.options[1].effects.demandMult, 1.24);
+  assert.match(viral.options[2].detail, /\+29%/);
+  assert.equal(viral.options[2].effects.demandMult, 1.29);
+
+  const redSea = scaleShockInstance(SHOCK_DECK.red_sea_reroute, 0.85, { probabilityPct: 54 });
+  assert.equal(redSea.badge, '+14d Lead Time');
+  assert.equal(redSea.leadTimeDelta, 14);
+  assert.match(redSea.summary, /adding 14 transit days and 5,500 km/);
+  assert.equal(redSea.options[0].effects.leadTimeDelta, 14);
+  assert.match(redSea.options[0].detail, /\+14d ocean transit/);
+  assert.equal(redSea.options[1].effects.leadTimeDelta, 8);
+  assert.equal(redSea.options[1].effects.cashDeltaEur, -135_000);
+  assert.match(redSea.options[1].detail, /€135k.*?\+8d/);
+
+  for (const baseCarbonPriceEur of [85, 105]) {
+    for (const mult of [0.80, 1.00, 1.25]) {
+      const ets = scaleShockInstance(SHOCK_DECK.eu_carbon_tariff, mult, { baseCarbonPriceEur, probabilityPct: 60 });
+      assert.ok(ets.carbonPriceEur >= 120 && ets.carbonPriceEur <= 148);
+      assert.ok(ets.carbonPriceEur > baseCarbonPriceEur);
+      assert.equal(ets.badge, `€${ets.carbonPriceEur} / tCO₂e`);
+      assert.match(ets.summary, new RegExp(`from €${baseCarbonPriceEur} to €${ets.carbonPriceEur} per tonne CO₂e`));
+      assert.equal(ets.options[0].effects.carbonPriceSet, ets.carbonPriceEur);
+      assert.ok(ets.options[1].effects.carbonPriceSet < ets.carbonPriceEur);
+      assert.ok(ets.options[1].effects.carbonPriceSet > baseCarbonPriceEur);
+    }
+  }
+
+  const port = scaleShockInstance(SHOCK_DECK.port_congestion, 1.20);
+  assert.equal(port.badge, '+10d & Hub Cap -19%');
+  assert.equal(port.options[0].effects.leadTimeDelta, 10);
+  assert.equal(port.options[0].effects.hubCapMult, 0.81);
+  assert.match(port.options[0].detail, /\+10d transit, 0\.81× hub capacity/);
+
+  const moq = scaleShockInstance(SHOCK_DECK.supplier_moq_squeeze, 1.15);
+  assert.equal(moq.badge, 'Cap -16% / MOQ');
+  assert.equal(moq.options[0].effects.minOceanOrderPct, 113);
+  assert.match(moq.options[0].label, /113%/);
+
+  const q4 = scaleShockInstance(SHOCK_DECK.q4_forecast_miss, 1.15, { monthIdx: 10 });
+  assert.equal(q4.badge, '-25% Demand');
+  assert.equal(q4.demandMult, 0.75);
+  assert.match(q4.summary, /Q4 demand 25% below plan/);
+  assert.equal(q4.options[0].effects.demandMult, 0.75);
+});
+
+test('hydrated dynamic scenario is 100% drop-in compatible across a 12-month IBP season', () => {
+  const seed = 10_017;
+  const base = getScenario('eu_carbon_crunch');
+  const dynScenario = buildScenarioRunSchedule(base, seed);
+  let baseGame = createIbpGame({ scenarioId: 'eu_carbon_crunch', seed });
+  let game = {
+    ...baseGame,
+    scenario: dynScenario,
+    actualByFamily: buildActualDemand({
+      scenario: dynScenario,
+      promoSignals: baseGame.promoSignals,
+      macroSignals: baseGame.macroSignals,
+      seed,
+      volPct: dynScenario.baseVolatility * dynScenario.marketRegime.volMult,
+    }),
+  };
+
+  while (!game.finished) {
+    const prev = previewMonthPlan(game, getDefaultMonthDecision(game));
+    assert.ok(Math.abs(prev.bridge.residualEur) < 1e-6);
+    if (dynScenario.shocksByMonth[game.monthIndex]) {
+      assert.equal(prev.shock, dynScenario.resolvedShocksByMonth[game.monthIndex]);
+    } else {
+      assert.equal(prev.shock, null);
+    }
+    game = commitIbpMonth(game, getDefaultMonthDecision(game)).game;
+  }
+
+  const rev = evaluateIbpGame(game);
+  assert.ok(rev.conservation.residual < 1e-3);
+  assert.ok(Number.isFinite(rev.player.ebtEur) && Number.isFinite(rev.bot.ebtEur));
+});

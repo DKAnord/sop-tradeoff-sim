@@ -1,10 +1,12 @@
 /**
- * ChainCraft — Per-Scenario Saved Run Sessions & Mid-Run Reset Protection
- * Preserves independent scenario progress in memory + localStorage so switching
- * scenarios never silently resets an active 12-month IBP run.
+ * ChainCraft — Per-Scenario Saved Run Sessions, Risk Radar & Month History Helpers
+ * Preserves independent scenario progress in memory + localStorage, powers fresh
+ * probabilistic runs vs deterministic seed replays, and wires clickable closed-month recaps.
  */
 
 import { MONTH_NAMES } from '../engine/ibp-cycle.mjs';
+import { getShockForMonth, rollFreshRunSeed } from '../engine/shocks.mjs';
+import { summarizeVintageMetrics } from '../engine/vintage-fva.mjs';
 import { iconSvg } from './icons.mjs';
 import { escapeHtml } from './format.mjs';
 import { buildLastMonthChip } from './month-close.mjs';
@@ -150,12 +152,122 @@ export const parseValidSeed = (raw) => {
   return Number.isSafeInteger(n) && n >= 1 && n <= 99999 ? n : null;
 };
 
+/**
+ * Return ordered closed-month results (synthesizing legacy localStorage slots if needed).
+ */
+export function resolveClosedMonthResults(game, lastMonthResult = null) {
+  const byIdx = new Map();
+  if (Array.isArray(game?.monthResults)) {
+    for (const mr of game.monthResults) {
+      if (mr?.player && Number.isInteger(mr.monthIdx)) byIdx.set(mr.monthIdx, mr);
+    }
+  }
+  if (lastMonthResult?.player && Number.isInteger(lastMonthResult.monthIdx) && !byIdx.has(lastMonthResult.monthIdx)) {
+    byIdx.set(lastMonthResult.monthIdx, lastMonthResult);
+  }
+  const pLog = game?.human?.monthlyLog || [];
+  const bLog = game?.bot?.monthlyLog || [];
+  const dLog = game?.human?.decisionLog || [];
+  let pCum = 0;
+  let bCum = 0;
+  const pSeries = [];
+  const bSeries = [];
+  for (let m = 0; m < pLog.length; m += 1) {
+    const pRow = pLog[m];
+    const bRow = bLog[m] || pRow;
+    pCum += pRow.ebtEur || 0;
+    bCum += bRow.ebtEur || 0;
+    pSeries.push(pCum);
+    bSeries.push(bCum);
+    if (!byIdx.has(m)) {
+      const dec = dLog[m] || { id: pRow.decId || `DEC-${String(m + 1).padStart(2, '0')}`, status: pRow.status || 'ON_TARGET', note: '' };
+      byIdx.set(m, {
+        monthIdx: m, monthLabel: MONTH_NAMES[m], player: pRow, bot: bRow, decisionPostMortem: dec,
+        vintageSummary: game?.human?.vintage ? summarizeVintageMetrics(game.human.vintage) : null,
+        salesTotal: pRow.consensusTotal, planEbtEur: dec.projectedEbtEur ?? pRow.ebtEur,
+        ebtDeltaVsPlanEur: dec.deltaEbtEur ?? 0, ebtDeltaVsBotEur: pRow.ebtEur - bRow.ebtEur,
+        stockoutUnits: 0, liquidatedUnits: 0, trustBefore: pRow.trust ?? 72,
+        salesWeightPct: dec.salesWeightPct ?? 40, autoDebias: Boolean(pRow.autoDebias),
+        cumPlayerEbtSeries: [...pSeries], cumBotEbtSeries: [...bSeries],
+        nextMonthLabel: m >= 11 ? null : MONTH_NAMES[m + 1], isFinalMonth: m >= 11,
+      });
+    }
+  }
+  return [...byIdx.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+}
+
+/**
+ * Mount or tear down the Month-Close modal (supports both turn-end & historical inspection).
+ */
+export function syncMonthCloseModal(rootEl, ui, { renderMonthCloseModal, saveSkipRecapsPref }) {
+  const prevHost = rootEl.querySelector('#mc-modal-host');
+  prevHost?._mcCleanup?.();
+  prevHost?.remove();
+  if (!ui.showMonthClose) return;
+  const allMonthResults = resolveClosedMonthResults(ui.game, ui.lastMonthResult);
+  const activeRes = (Number.isInteger(ui.inspectMonthIdx) && allMonthResults.find((r) => r.monthIdx === ui.inspectMonthIdx))
+    || ui.lastMonthResult || allMonthResults.at(-1);
+  if (!activeRes) return;
+  const isHistoricalView = Boolean(
+    ui.isHistoricalModal || (Number.isInteger(ui.inspectMonthIdx) && ui.inspectMonthIdx !== ui.lastMonthResult?.monthIdx),
+  );
+  const host = Object.assign(document.createElement('div'), { id: 'mc-modal-host' });
+  rootEl.appendChild(host);
+  renderMonthCloseModal(host, activeRes, {
+    skipRecaps: ui.skipRecaps,
+    isHistoricalView,
+    allMonthResults,
+    onSelectMonth: (idx) => { ui.inspectMonthIdx = idx; syncMonthCloseModal(rootEl, ui, { renderMonthCloseModal, saveSkipRecapsPref }); },
+    onToggleSkip: (v) => { ui.skipRecaps = v; saveSkipRecapsPref(v); },
+    onContinue: () => {
+      const wasHist = ui.isHistoricalModal;
+      ui.showMonthClose = false;
+      ui.inspectMonthIdx = null;
+      ui.isHistoricalModal = false;
+      host._mcCleanup?.();
+      host.remove();
+      if (!wasHist) window.scrollTo(0, 0);
+    },
+  });
+}
+
+export function buildRiskRadarPillHtml(game) {
+  if (!game?.scenario || game.finished) return '';
+  const mIdx = Math.max(0, Math.min(11, Number(game.monthIndex) || 0));
+  const sc = game.scenario;
+  const risk = sc.monthlyRiskProfile?.[mIdx] || null;
+  const shock = getShockForMonth(sc, mIdx);
+  if (!risk && !shock) return '';
+  const regimeLbl = sc.marketRegime?.label || (sc.isBenchmarkSeed ? 'Benchmark Baseline' : 'Dynamic Macro');
+  const threat = risk?.primaryThreat || shock?.title || 'Baseline window';
+  const title = `${threat} · Regime: ${regimeLbl}`;
+  if (shock) {
+    const odds = Number.isFinite(Number(shock.probabilityPct))
+      ? Math.round(shock.probabilityPct) : (risk ? Math.round(risk.riskPct) : null);
+    const txt = odds !== null ? `Shock Hit (${odds}% odds)` : 'Shock Hit';
+    return `<span class="risk-radar-pill is-high" title="${escapeHtml(title)}" aria-label="Risk Radar: ${escapeHtml(txt)}. ${escapeHtml(title)}"><span class="status-dot" aria-hidden="true"></span><span>${escapeHtml(txt)}</span></span>`;
+  }
+  const pct = Math.round(Number(risk.riskPct) || 0);
+  const lvl = risk.riskLevel === 'high' ? 'is-high' : risk.riskLevel === 'elevated' ? 'is-elevated' : 'is-low';
+  const txt = `Odds: ${pct}% Risk`;
+  return `<span class="risk-radar-pill ${lvl}" title="${escapeHtml(title)}" aria-label="Risk Radar: ${escapeHtml(txt)}. ${escapeHtml(title)}"><span class="status-dot" aria-hidden="true"></span><span>${escapeHtml(txt)}</span></span>`;
+}
+
 export function buildMonthTrackHtml(game) {
   const pips = MONTH_NAMES.map((label, idx) => {
-    const isShock = Boolean(game.scenario.shocksByMonth?.[idx]);
-    const cls = idx < game.monthIndex ? 'is-done' : idx === game.monthIndex ? 'is-current' : '';
-    const st = idx < game.monthIndex ? 'completed' : idx === game.monthIndex ? 'current' : 'upcoming';
-    return `<div class="month-pip ${cls}${isShock ? ' is-shock' : ''}" title="${label}${isShock ? ' — Shock event' : ''}" aria-label="${label} (${st}${isShock ? ', shock event' : ''})">${label}</div>`;
+    if (idx < game.monthIndex) {
+      const hadShock = Boolean(game.scenario.shocksByMonth?.[idx]);
+      return `<button type="button" class="month-pip is-done${hadShock ? ' is-shock' : ''}" data-open-month="${idx}" title="Click to inspect ${label} closing breakdown" aria-label="Inspect ${label} closing recap">${label}</button>`;
+    }
+    if (idx === game.monthIndex) {
+      const hasShockNow = Boolean(game.scenario.shocksByMonth?.[idx]);
+      return `<div class="month-pip is-current${hasShockNow ? ' is-shock' : ''}" title="${label}${hasShockNow ? ' — Shock event' : ''}" aria-label="${label} (current${hasShockNow ? ', shock event' : ''})">${label}</div>`;
+    }
+    const rp = game.scenario.monthlyRiskProfile?.[idx];
+    const hiCls = rp?.riskLevel === 'high' ? ' is-high-risk' : '';
+    const title = rp ? `${label} — ${Math.round(rp.riskPct)}% disruption risk (${rp.primaryThreat})` : label;
+    const aria = rp ? `${label} (upcoming, ${Math.round(rp.riskPct)}% disruption risk)` : `${label} (upcoming)`;
+    return `<div class="month-pip${hiCls}" title="${escapeHtml(title)}" aria-label="${escapeHtml(aria)}">${label}</div>`;
   }).join('');
   return `<div class="month-track" aria-label="12 month progress">${pips}</div>`;
 }
@@ -163,13 +275,17 @@ export function buildMonthTrackHtml(game) {
 export function buildShockBannerHtml(shock, activeOptId) {
   if (!shock) return '';
   const opts = shock.options.map((o) => `<button type="button" class="shock-option ${o.id === activeOptId ? 'is-selected' : ''}" data-shock-opt="${escapeHtml(o.id)}" aria-pressed="${o.id === activeOptId}"><strong style="font-size:0.82rem">${escapeHtml(o.label)}</strong><span style="font-size:0.8rem;color:var(--ink-secondary)">${escapeHtml(o.detail)}</span></button>`).join('');
-  return `<div class="shock-banner ${shock.severity === 'risk' ? 'is-risk' : ''}" role="region" aria-label="Active supply chain shock"><div class="lever-top" style="flex-wrap:wrap;gap:8px"><strong style="font-size:0.96rem;display:inline-flex;align-items:center;gap:7px">${iconSvg('alert', 17)} ${escapeHtml(shock.title)}</strong><span class="badge ${shock.severity === 'risk' ? 'badge-risk' : 'badge-warn'}">${escapeHtml(shock.badge)}</span></div><p style="font-size:0.84rem;line-height:1.45">${escapeHtml(shock.summary)}</p><div class="shock-options">${opts}</div></div>`;
+  const probBadge = typeof shock.probabilityPct === 'number' && Number.isFinite(shock.probabilityPct)
+    ? `<span class="badge badge-neutral" title="Probabilistic disruption draw">${Math.round(shock.probabilityPct)}% risk roll</span>`
+    : '';
+  return `<div class="shock-banner ${shock.severity === 'risk' ? 'is-risk' : ''}" role="region" aria-label="Active supply chain shock"><div class="lever-top" style="flex-wrap:wrap;gap:8px"><strong style="font-size:0.96rem;display:inline-flex;align-items:center;gap:7px">${iconSvg('alert', 17)} ${escapeHtml(shock.title)}</strong><span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap"><span class="badge ${shock.severity === 'risk' ? 'badge-risk' : 'badge-warn'}">${escapeHtml(shock.badge)}</span>${probBadge}</span></div><p style="font-size:0.84rem;line-height:1.45">${escapeHtml(shock.summary)}</p><div class="shock-options">${opts}</div></div>`;
 }
 
 export function bindMetaBarEvents(rootEl, ui, {
-  hasMidRunProgress, armConfirm, switchScenario, startRun, onReopenLast,
+  hasMidRunProgress, armConfirm, switchScenario, startRun, onReopenLast, onInspectMonth,
 }) {
   rootEl.querySelectorAll('[data-scenario]').forEach((btn) => btn.addEventListener('click', () => switchScenario(btn.dataset.scenario)));
+  rootEl.querySelectorAll('[data-open-month]').forEach((btn) => btn.addEventListener('click', () => onInspectMonth?.(Number(btn.dataset.openMonth))));
   const seedInput = rootEl.querySelector('#gm-seed-input');
   const seedErr = rootEl.querySelector('#gm-seed-error');
   const setSeedErr = (msg) => {
@@ -192,7 +308,7 @@ export function bindMetaBarEvents(rootEl, ui, {
   });
   rootEl.querySelector('#gm-shuffle')?.addEventListener('click', () => {
     if (hasMidRunProgress() && ui.confirmAction !== 'shuffle') { armConfirm('shuffle'); return; }
-    startRun(ui.scenarioId, Math.floor(1000 + Math.random() * 8999));
+    startRun(ui.scenarioId, rollFreshRunSeed(ui.seed));
   });
   rootEl.querySelector('#gm-restart')?.addEventListener('click', () => {
     if (hasMidRunProgress() && ui.confirmAction !== 'restart') { armConfirm('restart'); return; }
@@ -206,8 +322,8 @@ export function bindMetaBarEvents(rootEl, ui, {
 }
 
 /**
- * Build the scenario/seed meta bar HTML with saved-run badges, 2-step mid-run
- * reset confirmation, last-month re-open chip, and optional switch notice.
+ * Build the scenario/seed meta bar HTML with Risk Radar pill, saved-run badges,
+ * 2-step mid-run confirmation, last-month re-open chip, and optional switch notice.
  */
 export function buildMetaBarHtml(ui, scenarios, sessionStore, { confirmAction = null } = {}) {
   const scBtns = scenarios.map((sc) => {
@@ -220,10 +336,11 @@ export function buildMetaBarHtml(ui, scenarios, sessionStore, { confirmAction = 
 
   const shuffleArmed = confirmAction === 'shuffle';
   const restartArmed = confirmAction === 'restart';
+  const radarPill = buildRiskRadarPillHtml(ui.game);
   const lastChip = buildLastMonthChip(ui.lastMonthResult);
   const noticeHtml = ui.sessionNotice
     ? `<div class="mc-session-notice" id="gm-session-notice" role="status" aria-live="polite"><span>${escapeHtml(ui.sessionNotice)}</span><button type="button" class="mc-notice-dismiss" id="gm-notice-dismiss" aria-label="Dismiss notice">×</button></div>`
     : '';
 
-  return `<div class="exec-meta-bar"><div class="scenario-picker-row" role="group" aria-label="Game scenarios">${scBtns}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${lastChip}<label for="gm-seed-input" style="font-size:0.8rem;font-weight:620;color:var(--ink-muted)">Seed</label><input id="gm-seed-input" type="number" min="1" max="99999" step="1" inputmode="numeric" value="${ui.seed}" class="field-input field-input-seed tabular${ui.seedError ? ' is-invalid' : ''}" aria-describedby="gm-seed-error" aria-invalid="${Boolean(ui.seedError)}" /><button type="button" class="btn btn-sm${shuffleArmed ? ' btn-confirm' : ''}" id="gm-shuffle" title="${shuffleArmed ? 'Click again to discard active run and shuffle seed' : 'Shuffle deterministic seed'}">${shuffleArmed ? 'Confirm Shuffle?' : 'Shuffle'}</button><button type="button" class="btn btn-sm${restartArmed ? ' btn-confirm' : ''}" id="gm-restart" title="${restartArmed ? 'Click again to reset this scenario to Jan' : 'Restart this scenario'}">${iconSvg('reset', 14)} ${restartArmed ? 'Confirm Restart?' : 'Restart'}</button><span id="gm-seed-error" class="field-error" role="alert"${ui.seedError ? '' : ' hidden'}>${escapeHtml(ui.seedError || '')}</span></div></div>${noticeHtml}`;
+  return `<div class="exec-meta-bar"><div class="scenario-picker-row" role="group" aria-label="Game scenarios">${scBtns}</div><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${radarPill}${lastChip}<label for="gm-seed-input" style="font-size:0.8rem;font-weight:620;color:var(--ink-muted)">Seed</label><input id="gm-seed-input" type="number" min="1" max="99999" step="1" inputmode="numeric" value="${ui.seed}" class="field-input field-input-seed tabular${ui.seedError ? ' is-invalid' : ''}" aria-describedby="gm-seed-error" aria-invalid="${Boolean(ui.seedError)}" /><button type="button" class="btn btn-sm${shuffleArmed ? ' btn-confirm' : ''}" id="gm-shuffle" title="${shuffleArmed ? 'Click again to discard active run and start a fresh probabilistic run' : 'Start a fresh probabilistic run with new disruption odds and demand'}">${shuffleArmed ? 'Confirm New Run?' : 'New Run'}</button><button type="button" class="btn btn-sm${restartArmed ? ' btn-confirm' : ''}" id="gm-restart" title="${restartArmed ? 'Click again to reset and replay this exact seed from Jan' : 'Replay this exact deterministic seed from Jan'}">${iconSvg('reset', 14)} ${restartArmed ? 'Confirm Replay?' : 'Replay Seed'}</button><span id="gm-seed-error" class="field-error" role="alert"${ui.seedError ? '' : ' hidden'}>${escapeHtml(ui.seedError || '')}</span></div></div>${noticeHtml}`;
 }

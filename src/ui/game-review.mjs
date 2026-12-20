@@ -42,11 +42,31 @@ function humanizeModelId(modelId) {
   return MODEL_CATALOG?.[modelId]?.shortName || MODEL_CATALOG?.[modelId]?.name || String(modelId || 'Ensemble');
 }
 
+function buildDriverChipsHtml(row, fallbackAttr = null) {
+  const pos = row?.topPositive || fallbackAttr?.topPositive || null;
+  const neg = row?.topNegative || fallbackAttr?.topNegative || null;
+  if (!pos && !neg) return '<span style="color:var(--ink-muted)">—</span>';
+  const chips = [];
+  if (pos) {
+    chips.push(`<span class="dec-chip-pos" title="${escapeHtml(pos.title || '')}">+${escapeHtml(pos.lever)} ${formatSignedEur(pos.ebtImpactEur)}</span>`);
+  }
+  if (neg) {
+    chips.push(`<span class="dec-chip-neg" title="${escapeHtml(neg.title || '')}">-${escapeHtml(neg.lever)} ${formatSignedEur(neg.ebtImpactEur)}</span>`);
+  }
+  return `<div class="dec-driver-chips">${chips.join('')}</div>`;
+}
+
 /**
  * Render complete Boardroom End-of-Year Review after Month 12 sign-off.
  */
-export function renderBoardroomReview(container, gameState, { cardTheme, onThemeChange, onReplay, onSwitchScenario }) {
+export function renderBoardroomReview(
+  container,
+  gameState,
+  { cardTheme, onThemeChange, onNewRun, onReplay, onSwitchScenario, onInspectMonth } = {},
+) {
   const r = gameState.review;
+  const canInspect = typeof onInspectMonth === 'function';
+  const regimeLbl = gameState.scenario?.marketRegime?.label;
   const p = r.player;
   const b = r.bot;
   const d = r.deltas;
@@ -68,10 +88,11 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
     <div class="section-header">
       <div class="section-title-group">
         <h1 class="page-title">Boardroom End-of-Year Review</h1>
-        <p class="page-lead">${escapeHtml(r.scenarioName)} · Seed ${r.seed} · Closed-loop 12-month IBP review benchmarked directly against the Shadow OR Optimizer Bot.</p>
+        <p class="page-lead">${escapeHtml(r.scenarioName)} · Seed ${r.seed}${regimeLbl ? ` (${escapeHtml(regimeLbl)})` : ''} · Closed-loop 12-month IBP review benchmarked directly against the Shadow OR Optimizer Bot.</p>
       </div>
       <div class="preset-row">
-        <button type="button" class="btn" id="rev-replay">${iconSvg('reset', 15)} Replay Scenario</button>
+        <button type="button" class="btn" id="rev-new-run">${iconSvg('spark', 15)} New Run (Fresh Odds)</button>
+        <button type="button" class="btn" id="rev-replay">${iconSvg('reset', 15)} Replay Same Seed</button>
         <button type="button" class="btn btn-primary" id="rev-switch">${iconSvg('play', 15)} Next Scenario</button>
       </div>
     </div>
@@ -180,16 +201,21 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
     <div class="card">
       <div class="card-head">
         <h2 class="card-title">${iconSvg('layers', 17)} Closed-Loop Decision Post-Mortem (DEC-01..12)</h2>
-        <span class="badge badge-neutral">${r.decisionLog.length} logged cycles</span>
+        <span class="badge badge-neutral">${r.decisionLog.length} logged cycles${canInspect ? ' · Click any row to inspect month recap' : ''}</span>
       </div>
       <div class="table-scroll">
         <table class="data-table" id="rev-dec-table">
           <thead>
-            <tr><th>ID</th><th>Mo</th><th>Model</th><th>Sales Wt</th><th>Debias</th><th>Plan EBT</th><th>Actual EBT</th><th>Δ EBT</th><th>Fill</th><th>Status</th><th style="text-align:left">Outcome Note</th></tr>
+            <tr><th>ID</th><th>Mo</th><th>Model</th><th>Sales Wt</th><th>Debias</th><th>Plan EBT</th><th>Actual EBT</th><th>Δ EBT</th><th>Fill</th><th>Status</th><th style="text-align:left">Decision Impact (+ / -)</th><th style="text-align:left">Outcome Note</th></tr>
           </thead>
           <tbody>
-            ${r.decisionLog.map((row) => `
-              <tr>
+            ${r.decisionLog.map((row, idx) => {
+              const mIdx = Number.isInteger(row.monthIdx) ? row.monthIdx : idx;
+              const rowAttrs = canInspect
+                ? ` class="is-clickable-row" data-inspect-month="${mIdx}" tabindex="0" title="Click or press Enter to inspect ${escapeHtml(row.month)} closing breakdown"`
+                : '';
+              return `
+              <tr${rowAttrs}>
                 <td><strong>${escapeHtml(row.id)}</strong></td>
                 <td>${escapeHtml(row.month)}</td>
                 <td title="${escapeHtml(MODEL_CATALOG?.[row.modelId]?.name || row.modelId)}">${escapeHtml(humanizeModelId(row.modelId))}</td>
@@ -200,8 +226,10 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
                 <td>${formatSignedEur(row.deltaEbtEur)}</td>
                 <td>${formatPct(row.realizedFillPct, 1)}</td>
                 <td><span class="badge ${STATUS_BADGE[row.status] || 'badge-neutral'}">${escapeHtml(row.status.replace('_', ' '))}</span></td>
+                <td style="text-align:left">${buildDriverChipsHtml(row, gameState.monthResults?.[mIdx]?.attribution)}</td>
                 <td style="white-space:normal;min-width:200px;text-align:left;color:var(--ink-secondary)">${escapeHtml(row.note)}</td>
-              </tr>`).join('')}
+              </tr>`;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -230,8 +258,21 @@ export function renderBoardroomReview(container, gameState, { cardTheme, onTheme
   container.querySelector('#rev-download').addEventListener('click', () => {
     downloadScoreCardPng(canvas, r.scenarioName);
   });
-  container.querySelector('#rev-replay').addEventListener('click', onReplay);
-  container.querySelector('#rev-switch').addEventListener('click', onSwitchScenario);
+  container.querySelector('#rev-new-run')?.addEventListener('click', () => (onNewRun || onReplay)?.());
+  container.querySelector('#rev-replay')?.addEventListener('click', () => onReplay?.());
+  container.querySelector('#rev-switch')?.addEventListener('click', () => onSwitchScenario?.());
+  if (canInspect) {
+    container.querySelectorAll('#rev-dec-table [data-inspect-month]').forEach((tr) => {
+      const openRow = () => onInspectMonth(Number(tr.dataset.inspectMonth));
+      tr.addEventListener('click', openRow);
+      tr.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openRow();
+        }
+      });
+    });
+  }
   container.querySelectorAll('[data-card-theme]').forEach((btn) => {
     btn.addEventListener('click', () => onThemeChange(btn.dataset.cardTheme));
   });

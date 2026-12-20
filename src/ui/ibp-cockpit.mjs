@@ -3,7 +3,7 @@
  * Progressive Disclosure: 1-Screen Executive (Simple) on top, Deep 6-Stage IBP Workbench underneath.
  */
 
-import { SCENARIOS } from '../engine/shocks.mjs';
+import { SCENARIOS, rollFreshRunSeed } from '../engine/shocks.mjs';
 import {
   MARKDOWN_ACTIONS, MONTH_NAMES, createIbpGame, getDefaultMonthDecision,
   previewMonthPlan, commitIbpMonth,
@@ -22,7 +22,7 @@ import { renderReconcileStage } from './ibp-stage-reconcile.mjs';
 import { renderBoardroomReview } from './game-review.mjs';
 import { readSkipRecapsPref, renderMonthCloseModal, saveSkipRecapsPref } from './month-close.mjs';
 import {
-  createSessionStore, formatRunMonthLabel, buildMetaBarHtml,
+  createSessionStore, formatRunMonthLabel, buildMetaBarHtml, syncMonthCloseModal,
   parseValidSeed, buildMonthTrackHtml, buildShockBannerHtml, bindMetaBarEvents,
 } from './run-sessions.mjs';
 
@@ -69,14 +69,16 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
   const savedActiveId = sessions.getActiveScenarioId();
   const savedSlot = savedActiveId ? sessions.load(savedActiveId) : null;
   const fallbackSc = SCENARIOS.find((s) => s.id === savedActiveId) || SCENARIOS[0];
-  const initGame = savedSlot?.game || createIbpGame({ scenarioId: fallbackSc.id, seed: fallbackSc.defaultSeed });
+  const initSeed = savedSlot?.seed ?? rollFreshRunSeed(fallbackSc.defaultSeed);
+  const initGame = savedSlot?.game || createIbpGame({ scenarioId: fallbackSc.id, seed: initSeed });
   const ui = {
-    scenarioId: savedSlot?.scenarioId || fallbackSc.id, seed: savedSlot?.seed || fallbackSc.defaultSeed, seedError: '',
+    scenarioId: savedSlot?.scenarioId || fallbackSc.id, seed: initSeed, seedError: '',
     game: initGame, decision: { ...getDefaultMonthDecision(initGame), ...(savedSlot?.decision || {}) },
     adoptedPackageId: savedSlot?.adoptedPackageId || null, depth: savedSlot?.depth === 'deep' ? 'deep' : 'simple',
     stage: savedSlot?.stage || 1, dirty: Boolean(savedSlot),
     selectedNodeId: savedSlot?.selectedNodeId || null, lastMonthResult: savedSlot?.lastMonthResult || null,
-    showMonthClose: false, skipRecaps: readSkipRecapsPref(), confirmAction: null, sessionNotice: '',
+    showMonthClose: false, inspectMonthIdx: null, isHistoricalModal: false,
+    skipRecaps: readSkipRecapsPref(), confirmAction: null, sessionNotice: '',
     cardTheme: document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light',
   };
   let confirmTimer = 0;
@@ -99,17 +101,8 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
   const resetAdopted = () => { ui.adoptedPackageId = null; };
   const goStage = (num) => { clearConfirm(); ui.stage = Math.max(1, Math.min(6, num)); snapshotActive(); renderDeep(); window.scrollTo(0, 0); };
   const clearModal = () => { const h = rootEl.querySelector('#mc-modal-host'); h?._mcCleanup?.(); h?.remove(); };
-  function syncModal() {
-    clearModal();
-    if (!ui.showMonthClose || !ui.lastMonthResult) return;
-    const host = Object.assign(document.createElement('div'), { id: 'mc-modal-host' });
-    rootEl.appendChild(host);
-    renderMonthCloseModal(host, ui.lastMonthResult, {
-      skipRecaps: ui.skipRecaps,
-      onToggleSkip: (v) => { ui.skipRecaps = v; saveSkipRecapsPref(v); },
-      onContinue: () => { ui.showMonthClose = false; clearModal(); window.scrollTo(0, 0); },
-    });
-  }
+  const syncModal = () => syncMonthCloseModal(rootEl, ui, { renderMonthCloseModal, saveSkipRecapsPref });
+  const openInspectModal = (idx = null) => { ui.inspectMonthIdx = idx; ui.isHistoricalModal = true; ui.showMonthClose = true; syncModal(); };
 
   function setDepth(next) {
     const mode = next === 'deep' ? 'deep' : 'simple';
@@ -126,7 +119,8 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
     if (clearSaved) sessions.clear(sc.id);
     Object.assign(ui, {
       scenarioId: sc.id, seed: cleanSeed, seedError: '', game: createIbpGame({ scenarioId: sc.id, seed: cleanSeed }),
-      adoptedPackageId: null, stage: 1, dirty: false, selectedNodeId: null, lastMonthResult: null, showMonthClose: false, sessionNotice: notice,
+      adoptedPackageId: null, stage: 1, dirty: false, selectedNodeId: null, lastMonthResult: null,
+      showMonthClose: false, inspectMonthIdx: null, isHistoricalModal: false, sessionNotice: notice,
     });
     ui.decision = getDefaultMonthDecision(ui.game);
     snapshotActive(); render(); window.scrollTo(0, 0);
@@ -148,20 +142,23 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
         decision: { ...getDefaultMonthDecision(saved.game), ...(saved.decision || {}) },
         depth: saved.depth === 'deep' ? 'deep' : 'simple', stage: saved.stage || 1, dirty: true,
         adoptedPackageId: saved.adoptedPackageId || null, selectedNodeId: saved.selectedNodeId || null,
-        lastMonthResult: saved.lastMonthResult || null, showMonthClose: false,
+        lastMonthResult: saved.lastMonthResult || null, showMonthClose: false, inspectMonthIdx: null, isHistoricalModal: false,
         sessionNotice: prevHadProgress ? `Saved ${prevLbl} · Resumed ${targetSc.name} (${formatRunMonthLabel(saved.game)}).` : `Resumed ${targetSc.name} (${formatRunMonthLabel(saved.game)}).`,
       });
       sessions.setActiveScenarioId(targetId); render(); window.scrollTo(0, 0);
       return;
     }
-    startRun(targetSc.id, targetSc.defaultSeed, { clearSaved: false, notice: prevHadProgress ? `Saved ${prevLbl} — click it anytime to resume.` : '' });
+    startRun(targetSc.id, rollFreshRunSeed(targetSc.defaultSeed), { clearSaved: false, notice: prevHadProgress ? `Saved ${prevLbl} — click it anytime to resume.` : '' });
   }
 
   function commitTurn() {
     clearConfirm(); ui.sessionNotice = '';
     const { tailCutPct, npiGate, prepackRatio, customerPolicy, customerPriorities } = ui.decision;
     const res = commitIbpMonth(ui.game, ui.decision);
-    Object.assign(ui, { game: res.game, adoptedPackageId: null, dirty: false, lastMonthResult: res.monthResult, showMonthClose: Boolean(!ui.skipRecaps && res.monthResult) });
+    Object.assign(ui, {
+      game: res.game, adoptedPackageId: null, dirty: false, lastMonthResult: res.monthResult,
+      inspectMonthIdx: null, isHistoricalModal: false, showMonthClose: Boolean(!ui.skipRecaps && res.monthResult),
+    });
     if (!ui.game.finished) {
       ui.decision = { ...getDefaultMonthDecision(ui.game), tailCutPct, npiGate, prepackRatio, customerPolicy, customerPriorities };
       ui.stage = 1; ui.selectedNodeId = null;
@@ -171,7 +168,8 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
 
   const bindMetaBar = () => bindMetaBarEvents(rootEl, ui, {
     hasMidRunProgress, armConfirm, switchScenario, startRun,
-    onReopenLast: () => { ui.showMonthClose = true; syncModal(); },
+    onReopenLast: () => openInspectModal(ui.lastMonthResult?.monthIdx ?? null),
+    onInspectMonth: (idx) => openInspectModal(idx),
   });
 
   function updateExecDynamic() {
@@ -369,8 +367,10 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
     if (ui.game.finished) {
       renderBoardroomReview(rootEl, ui.game, {
         cardTheme: ui.cardTheme, onThemeChange: (next) => { ui.cardTheme = next; render(); },
+        onNewRun: () => startRun(ui.scenarioId, rollFreshRunSeed(ui.seed)),
         onReplay: () => startRun(ui.scenarioId, ui.seed),
         onSwitchScenario: () => switchScenario(SCENARIOS[(SCENARIOS.findIndex((s) => s.id === ui.scenarioId) + 1) % SCENARIOS.length].id),
+        onInspectMonth: (idx) => openInspectModal(idx),
       });
     } else if (ui.depth === 'deep') renderDeep();
     else renderSimple();

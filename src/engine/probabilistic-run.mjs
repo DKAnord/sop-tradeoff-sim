@@ -1,0 +1,349 @@
+/**
+ * ChainCraft — Seeded Monte Carlo / Probabilistic Run Schedule & Risk Radar Engine
+ * Generates dynamic macro regimes, 12-month disruption risk profiles, cooldown-spaced
+ * scenario-weighted + wildcard shock rolls, and 1:1 intensity-scaled shock cards while
+ * preserving 100% deterministic parity on canonical benchmark seeds.
+ */
+
+import { MONTH_NAMES } from './catalog.mjs';
+import { clamp, createRng, round } from './rng.mjs';
+import { SCENARIOS, SHOCK_DECK, getScenario } from './shocks.mjs';
+
+export const BENCHMARK_REGIME = Object.freeze({
+  id: 'benchmark', label: 'Benchmark Baseline', demandDriftPct: 0, volMult: 1.0,
+  summary: 'Canonical benchmark demand & disruption schedule.',
+});
+
+export const MARKET_REGIMES = Object.freeze([
+  Object.freeze({ id: 'steady_macro', label: 'Steady Macro', demandDriftPct: 0, volMult: 1.0, weight: 0.24, summary: 'Balanced baseline consumer demand with normal seasonal variance.' }),
+  Object.freeze({ id: 'consumer_tailwind', label: 'Consumer Tailwind (+4%)', demandDriftPct: 4, volMult: 1.04, weight: 0.20, summary: 'Resilient retail sell-through lifts baseline demand +4% across channels.' }),
+  Object.freeze({ id: 'choppy_whipsaw', label: 'High-Noise Whipsaw', demandDriftPct: 1, volMult: 1.18, weight: 0.19, summary: 'Erratic order swings amplify forecast noise and safety-stock stress.' }),
+  Object.freeze({ id: 'margin_headwind', label: 'Soft Retail Demand (-4%)', demandDriftPct: -4, volMult: 1.08, weight: 0.18, summary: 'Cautious consumer spending pulls demand -4% and heightens overstock risk.' }),
+  Object.freeze({ id: 'early_peak_pull', label: 'Volatile Peak Surge', demandDriftPct: 2.5, volMult: 1.14, weight: 0.19, summary: 'Accelerated promotional pull-forward drives +2.5% drift with sharper peaks.' }),
+]);
+
+const WINDOW_LABELS = Object.freeze([
+  'Post-Holiday Reset', 'Post-Lunar Factory Restart', 'Spring Ocean Replenishment', 'Q2 Retail Capsule Launch',
+  'Mid-Year Container Allocation', 'Pre-Peak Factory Booking', 'Summer Port & Drayage Wave', 'Peak-Season Ocean Departure',
+  'Autumn Back-to-Season Surge', 'Golden-Week & Q4 Ramp', 'Black Friday Peak Execution', 'Holiday Sell-Through Close',
+]);
+
+const THREAT_BY_SHOCK = Object.freeze({
+  red_sea_reroute: 'Maritime transit & feeder capacity',
+  viral_sku_spike: 'Viral retail demand breakout',
+  port_congestion: 'Port terminal & drayage queue',
+  eu_carbon_tariff: 'EU ETS carbon & bunker pricing',
+  supplier_moq_squeeze: 'Tier-1 supplier MOQ & line squeeze',
+  q4_forecast_miss: 'Q4 weather & consumer sentiment',
+});
+
+const SHOCK_BY_THREAT = Object.freeze(Object.fromEntries(Object.entries(THREAT_BY_SHOCK).map(([k, v]) => [v, k])));
+
+const BASE_RISK_CURVES = Object.freeze({
+  balanced_year: Object.freeze([12, 18, 24, 30, 48, 32, 26, 38, 52, 36, 42, 28]),
+  red_sea_crisis: Object.freeze([14, 32, 58, 36, 30, 42, 62, 44, 38, 48, 56, 34]),
+  boom_bust_peak: Object.freeze([12, 22, 36, 56, 40, 44, 58, 38, 46, 64, 50, 36]),
+  eu_carbon_crunch: Object.freeze([14, 34, 62, 40, 46, 60, 42, 48, 68, 52, 46, 32]),
+});
+
+const SCENARIO_SHOCK_WEIGHTS = Object.freeze({
+  balanced_year: Object.freeze({ viral_sku_spike: 22, port_congestion: 22, red_sea_reroute: 15, supplier_moq_squeeze: 15, eu_carbon_tariff: 13, q4_forecast_miss: 15 }),
+  red_sea_crisis: Object.freeze({ red_sea_reroute: 34, port_congestion: 30, q4_forecast_miss: 16, supplier_moq_squeeze: 10, eu_carbon_tariff: 5, viral_sku_spike: 5 }),
+  boom_bust_peak: Object.freeze({ viral_sku_spike: 32, supplier_moq_squeeze: 28, q4_forecast_miss: 26, port_congestion: 6, red_sea_reroute: 4, eu_carbon_tariff: 4 }),
+  eu_carbon_crunch: Object.freeze({ eu_carbon_tariff: 36, red_sea_reroute: 28, viral_sku_spike: 16, port_congestion: 10, supplier_moq_squeeze: 6, q4_forecast_miss: 4 }),
+});
+
+function hashScenarioSeed(scenarioId, seed) {
+  let h = 2166136261;
+  const key = `${scenarioId}:${seed}`;
+  for (let i = 0; i < key.length; i += 1) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+  h ^= Math.imul(Math.trunc(seed) >>> 0, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  return (h ^ (h >>> 13)) >>> 0;
+}
+
+const classifyRiskLevel = (pct) => (pct < 24 ? 'low' : pct <= 44 ? 'elevated' : 'high');
+
+function monthShockAffinity(shockId, m) {
+  if (shockId === 'q4_forecast_miss') return m >= 8 ? 1.65 : m >= 6 ? 0.65 : 0.15;
+  if (shockId === 'viral_sku_spike') return m >= 2 && m <= 9 ? 1.25 : 0.85;
+  if (shockId === 'port_congestion') return m >= 4 && m <= 10 ? 1.25 : 0.85;
+  if (shockId === 'supplier_moq_squeeze') return m >= 3 && m <= 9 ? 1.25 : 0.85;
+  if (shockId === 'eu_carbon_tariff') return m <= 7 ? 1.25 : 0.90;
+  return m <= 8 ? 1.20 : 0.90;
+}
+
+function weightedPick(items, weightFn, rng) {
+  const weights = items.map((it) => Math.max(0.001, Number(weightFn(it)) || 0.001));
+  let r = rng() * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < items.length; i += 1) {
+    r -= weights[i];
+    if (r <= 0) return items[i];
+  }
+  return items[items.length - 1];
+}
+
+function freezeShock(baseShock, meta, patch, optionPatches) {
+  const options = Object.freeze(baseShock.options.map((baseOpt, idx) => {
+    const p = optionPatches[idx] || {};
+    return Object.freeze({ ...baseOpt, ...p, effects: Object.freeze({ ...baseOpt.effects, ...(p.effects || {}) }) });
+  }));
+  return Object.freeze({ ...baseShock, ...meta, ...patch, options });
+}
+
+/** Roll a fresh 5-digit run seed in [10000, 99999] excluding excludeSeed and all defaultSeeds. */
+export function rollFreshRunSeed(excludeSeed = null) {
+  const blocked = new Set(SCENARIOS.map((s) => Number(s.defaultSeed)));
+  if (excludeSeed !== null && excludeSeed !== undefined && excludeSeed !== '' && Number.isFinite(Number(excludeSeed))) {
+    blocked.add(Math.round(Number(excludeSeed)));
+  }
+  const randUnit = () => {
+    const c = globalThis.crypto;
+    if (c && typeof c.getRandomValues === 'function') {
+      const arr = new Uint32Array(1);
+      c.getRandomValues(arr);
+      return arr[0] / 4294967296;
+    }
+    return Math.random();
+  };
+  for (let i = 0; i < 32; i += 1) {
+    const candidate = 10_000 + Math.floor(randUnit() * 90_000);
+    if (!blocked.has(candidate)) return candidate;
+  }
+  let fb = 10_000 + Math.floor(Math.random() * 90_000);
+  while (blocked.has(fb)) fb = 10_000 + ((fb - 10_000 + 1) % 90_000);
+  return fb;
+}
+
+/** Scale a shock instance quantitatively with 1:1 badge, summary, detail & effects parity. */
+export function scaleShockInstance(baseShock, intensityMult = 1.0, context = {}) {
+  const m = round(clamp(Number(intensityMult) || 1.0, 0.80, 1.25), 2);
+  const baseCarbon = Math.round(Number(context?.baseCarbonPriceEur) || 105);
+  const probPct = context?.probabilityPct !== null && context?.probabilityPct !== undefined && Number.isFinite(Number(context.probabilityPct))
+    ? Math.round(Number(context.probabilityPct)) : null;
+  const monthIdx = Number.isFinite(Number(context?.monthIdx)) ? Number(context.monthIdx) : null;
+  const meta = { intensityMult: m, probabilityPct: probPct };
+
+  if (baseShock.id === 'red_sea_reroute') {
+    const capeDays = Math.max(10, Math.round(16 * m));
+    const feederDays = Math.max(5, Math.min(capeDays - 3, Math.round(9 * m)));
+    const airDays = clamp(Math.round(14 * m), feederDays + 1, capeDays - 1);
+    const kmDelta = Math.round((6500 * m) / 100) * 100;
+    const feederKm = Math.round((4200 * m) / 100) * 100;
+    const feederFeeK = Math.round((160 * m) / 5) * 5;
+    const airUnits = Math.round((12_000 * m) / 500) * 500;
+    const factoryCapMult = round(clamp(1 - 0.04 * m, 0.90, 0.98), 2);
+    const hubCapMult = round(clamp(1 - 0.06 * m, 0.88, 0.97), 2);
+    const kmFmt = kmDelta.toLocaleString('en-US');
+    return freezeShock(baseShock, meta, {
+      badge: `+${capeDays}d Lead Time`, leadTimeDelta: capeDays, factoryCapMult, hubCapMult,
+      summary: `Maritime security advisories divert Asia–Europe vessels around the Cape of Good Hope, adding ${capeDays} transit days and ${kmFmt} km per voyage.`,
+    }, [
+      { detail: `Accept +${capeDays}d ocean transit and +${kmFmt} km. Zero upfront fee, higher pipeline capital.`, effects: { leadTimeDelta: capeDays, oceanDistanceDelta: kmDelta, cashDeltaEur: 0, airRateDelta: 0, factoryCapMult, hubCapMult } },
+      { detail: `Pay €${feederFeeK}k slot reservation to trim delay to +${feederDays}d and protect upcoming ocean arrivals.`, effects: { leadTimeDelta: feederDays, oceanDistanceDelta: feederKm, cashDeltaEur: -feederFeeK * 1000, airRateDelta: 0, factoryCapMult: 0.98, hubCapMult: 0.98 } },
+      { detail: `Inject ${airUnits.toLocaleString('en-US')} expedited air units immediately at -15% contract rate, +${airDays}d ocean.`, effects: { leadTimeDelta: airDays, oceanDistanceDelta: kmDelta, instantAirUnits: airUnits, airRateDelta: -0.60, factoryCapMult: round(clamp(1 - 0.03 * m, 0.92, 0.99), 2), hubCapMult: round(clamp(1 - 0.05 * m, 0.90, 0.98), 2) } },
+    ]);
+  }
+
+  if (baseShock.id === 'viral_sku_spike') {
+    const spikePct = Math.max(20, Math.round(35 * m));
+    const demandMult = round(1 + spikePct / 100, 2);
+    const taperPct = Math.max(12, Math.min(spikePct - 8, Math.round(20 * m)));
+    const pricedPct = clamp(Math.round(24 * m), taperPct + 2, spikePct - 4);
+    const priceLiftPct = Math.max(4, Math.round(6 * m));
+    const priceBonusEur = round(priceLiftPct * 0.40, 2);
+    const airUnits = Math.round((15_000 * m) / 500) * 500;
+    const airCo2 = Math.round((airUnits * 9.12) / 1000);
+    const safCo2 = Math.round((airUnits * 9.12 * 0.75) / 1000);
+    const promoBoost = round(0.22 * m, 2);
+    const factoryCapMult = round(clamp(1 - 0.05 * m, 0.91, 0.97), 2);
+    const hubCapMult = round(clamp(1 - 0.04 * m, 0.92, 0.98), 2);
+    return freezeShock(baseShock, meta, {
+      badge: `+${spikePct}% Demand`, demandMult, factoryCapMult, hubCapMult, promoBoost,
+      summary: `A flagship seasonal product breaks out across regional retail chains, driving demand ${spikePct}% above baseline for this month.`,
+    }, [
+      { detail: `Immediately fly in ${airUnits.toLocaleString('en-US')} units to protect retail SLAs (+${airCo2} tCO₂e air impact; ${safCo2} t with SAF).`, effects: { demandMult, instantAirUnits: airUnits, airRateDelta: 0, promoBoost, hubCapMult } },
+      { detail: `Keep full price and accept moderate spillover; demand tapers to +${taperPct}% effective.`, effects: { demandMult: round(1 + taperPct / 100, 2), cashDeltaEur: 0, promoBoost: round(0.14 * m, 2), hubCapMult: 1.0 } },
+      { label: `Lift Price +${priceLiftPct}%`, detail: `Temper peak demand to +${pricedPct}% and expand unit selling price by €${priceBonusEur.toFixed(2)} this month.`, effects: { demandMult: round(1 + pricedPct / 100, 2), priceBonusEur, promoBoost: round(0.16 * m, 2), hubCapMult: 0.98 } },
+    ]);
+  }
+
+  if (baseShock.id === 'port_congestion') {
+    const delayDays = Math.max(5, Math.round(8 * m));
+    const hubCutPct = Math.max(10, Math.round(16 * m));
+    const hubCapMult = round(1 - hubCutPct / 100, 2);
+    const holdLiftPct = Math.max(25, Math.round(45 * m));
+    const whFactor = round(1 + holdLiftPct / 100, 2);
+    const altDelayDays = clamp(Math.round(3 * m), 2, delayDays - 3);
+    const drayageFeeK = Math.round((110 * m) / 5) * 5;
+    const altHubCap = round(clamp(1 - 0.04 * m, 0.94, 0.98), 2);
+    const altWhFactor = round(1 + Math.round(15 * m) / 100, 2);
+    return freezeShock(baseShock, meta, {
+      badge: `+${delayDays}d & Hub Cap -${hubCutPct}%`, leadTimeDelta: delayDays, hubCapMult,
+      summary: `Terminal backlog and drayage bottlenecks add ${delayDays} transit days, lift storage costs ${holdLiftPct}%, and tighten hub throughput by ${hubCutPct}%.`,
+    }, [
+      { detail: `Accept +${delayDays}d transit, ${hubCapMult.toFixed(2)}× hub capacity, and ${whFactor.toFixed(2)}× warehouse holding costs.`, effects: { leadTimeDelta: delayDays, warehouseFactorSet: whFactor, hubCapMult } },
+      { detail: `Spend €${drayageFeeK}k drayage to keep lead time at +${altDelayDays}d, hub cap ${altHubCap.toFixed(2)}×, and holding ${altWhFactor.toFixed(2)}×.`, effects: { leadTimeDelta: altDelayDays, warehouseFactorSet: altWhFactor, hubCapMult: altHubCap, cashDeltaEur: -drayageFeeK * 1000 } },
+    ]);
+  }
+
+  if (baseShock.id === 'eu_carbon_tariff') {
+    const rawTariff = m <= 1.0 ? Math.round(120 + ((m - 0.80) / 0.20) * 10) : Math.round(130 + ((m - 1.00) / 0.25) * 18);
+    const newTariff = Math.max(baseCarbon + 10, clamp(rawTariff, 120, 148));
+    const safTariff = clamp(newTariff - 15, baseCarbon + 3, newTariff - 8);
+    const safFeeK = Math.round((95 * m) / 5) * 5;
+    return freezeShock(baseShock, meta, {
+      badge: `€${newTariff} / tCO₂e`, carbonPriceEur: newTariff,
+      summary: `Tighter maritime and aviation allowances push the effective carbon price from €${baseCarbon} to €${newTariff} per tonne CO₂e.`,
+    }, [
+      { detail: `Absorb €${newTariff}/tCO₂e immediately on all ocean and air freight shipments.`, effects: { carbonPriceSet: newTariff, carbonPriceEur: newTariff } },
+      { detail: `Pre-buy €${safFeeK}k green certificates to lower air emission factor by 25% at €${safTariff}/t.`, effects: { carbonPriceSet: safTariff, carbonPriceEur: safTariff, airDistanceScale: 0.75, cashDeltaEur: -safFeeK * 1000 } },
+    ]);
+  }
+
+  if (baseShock.id === 'supplier_moq_squeeze') {
+    const capCutPct = Math.max(9, Math.round(14 * m));
+    const factoryCapMult = round(1 - capCutPct / 100, 2);
+    const moqPct = clamp(Math.round(90 + 20 * m), 104, 118);
+    const ltDelta = Math.max(1, Math.round(2 * m));
+    const toolingFeeK = Math.round((125 * m) / 5) * 5;
+    return freezeShock(baseShock, meta, {
+      badge: `Cap -${capCutPct}% / MOQ`, leadTimeDelta: ltDelta, factoryCapMult,
+      summary: `Tier-1 factories trim flexible capacity by ${capCutPct}% and raise minimum ocean commitments to ${moqPct}% of baseline unless tooling is co-funded.`,
+    }, [
+      { label: `Accept ${moqPct}% Ocean Floor`, detail: `Lock at least ${moqPct}% ocean order; avoids upfront fee but raises stock & hub risk.`, effects: { minOceanOrderPct: moqPct, factoryCapMult, leadTimeDelta: ltDelta } },
+      { detail: `Pay €${toolingFeeK}k one-time fee to preserve 0.98× capacity and 60% ordering freedom.`, effects: { cashDeltaEur: -toolingFeeK * 1000, minOceanOrderPct: 60, factoryCapMult: 0.98 } },
+    ]);
+  }
+
+  if (baseShock.id === 'q4_forecast_miss') {
+    const dropPct = clamp(Math.round(22 * m), 15, 30);
+    const demandMult = round(1 - dropPct / 100, 2);
+    const promoRecovPct = clamp(100 - Math.max(6, Math.round(dropPct * 0.45)), 84, 94);
+    const promoFeeK = Math.round((80 * m) / 5) * 5;
+    const cancelFeeK = Math.round((70 * m) / 5) * 5;
+    const trimUnits = Math.round((14_000 * m) / 500) * 500;
+    const negPromo = round(-0.10 * m, 2);
+    const seasonWord = monthIdx !== null && monthIdx < 8 ? 'seasonal' : 'Q4';
+    return freezeShock(baseShock, meta, {
+      badge: `-${dropPct}% Demand`, demandMult, promoBoost: negPromo,
+      summary: `Unseasonably warm weather and weaker consumer sentiment pull realized ${seasonWord} demand ${dropPct}% below plan.`,
+    }, [
+      { effects: { demandMult, promoBoost: negPromo } },
+      { detail: `Spend €${promoFeeK}k marketing push to lift demand back to ${promoRecovPct}% of baseline forecast.`, effects: { demandMult: round(promoRecovPct / 100, 2), cashDeltaEur: -promoFeeK * 1000, promoBoost: 0.08 } },
+      { detail: `Pay €${cancelFeeK}k reschedule fee to remove ${trimUnits.toLocaleString('en-US')} units from the next ocean arrival.`, effects: { demandMult, cashDeltaEur: -cancelFeeK * 1000, trimPipelineUnits: trimUnits, promoBoost: negPromo } },
+    ]);
+  }
+
+  return Object.freeze({ ...baseShock, ...meta });
+}
+
+function buildRiskProfile(scenario, isBenchmarkSeed, marketRegime, rng) {
+  const baseCurve = BASE_RISK_CURVES[scenario.id] || BASE_RISK_CURVES.balanced_year;
+  const weights = SCENARIO_SHOCK_WEIGHTS[scenario.id] || SCENARIO_SHOCK_WEIGHTS.balanced_year;
+  const shockIds = Object.keys(SHOCK_DECK);
+  const phase1 = isBenchmarkSeed ? 0 : rng() * Math.PI * 2;
+  const phase2 = isBenchmarkSeed ? 0 : rng() * Math.PI * 2;
+  const diffBase = scenario.difficulty === 'Expert' ? 39 : scenario.difficulty === 'Hard' ? 35 : 29;
+
+  return Array.from({ length: 12 }, (_, m) => {
+    let riskPct;
+    let topId;
+    if (isBenchmarkSeed) {
+      riskPct = clamp(Math.round(baseCurve[m]), 12, 68);
+      topId = scenario.shocksByMonth?.[m] || [...shockIds].sort(
+        (a, b) => (weights[b] || 10) * monthShockAffinity(b, m) - (weights[a] || 10) * monthShockAffinity(a, m),
+      )[0];
+    } else if (m === 0) {
+      riskPct = clamp(Math.round(9 + rng() * 5), 8, 14);
+      topId = weightedPick(shockIds, (id) => (weights[id] || 10) * monthShockAffinity(id, 0), rng);
+    } else {
+      const wave = Math.sin((m / 11) * Math.PI * 2 + phase1) * 14 + Math.cos((m / 5.5) * Math.PI * 2 + phase2) * 6;
+      const volBump = ((marketRegime.volMult || 1.0) - 1.0) * 32;
+      const raw = diffBase + (m >= 4 && m <= 10 ? 5 : 0) + (baseCurve[m] - 36) * 0.25 + wave + (rng() - 0.5) * 14 + volBump;
+      riskPct = clamp(Math.round(raw), 12, 76);
+      topId = weightedPick(shockIds, (id) => (weights[id] || 10) * monthShockAffinity(id, m), rng);
+    }
+    return Object.freeze({
+      monthIdx: m, month: MONTH_NAMES[m], riskPct, riskLevel: classifyRiskLevel(riskPct),
+      primaryThreat: THREAT_BY_SHOCK[topId], windowLabel: WINDOW_LABELS[m],
+    });
+  });
+}
+
+/** Build a deterministic benchmark or dynamic probabilistic run schedule for (baseScenario, seed). */
+export function buildScenarioRunSchedule(baseScenario, seed = null) {
+  const inputObj = typeof baseScenario === 'string' ? getScenario(baseScenario) : (baseScenario || SCENARIOS[0]);
+  const canonical = SCENARIOS.find((s) => s.id === inputObj.id) || inputObj;
+  const resolvedSeed = seed !== null && seed !== undefined && seed !== '' && Number.isFinite(Number(seed))
+    ? Math.round(Number(seed)) : Number(canonical.defaultSeed);
+  const isBenchmarkSeed = resolvedSeed === Number(canonical.defaultSeed);
+  const rng = createRng(hashScenarioSeed(canonical.id, resolvedSeed));
+
+  if (isBenchmarkSeed) {
+    const shocksByMonth = { ...canonical.shocksByMonth };
+    const resolvedShocksByMonth = {};
+    for (const [mKey, shockId] of Object.entries(shocksByMonth)) {
+      if (SHOCK_DECK[shockId]) resolvedShocksByMonth[mKey] = SHOCK_DECK[shockId];
+    }
+    return {
+      ...canonical, seed: resolvedSeed, isBenchmarkSeed: true, marketRegime: BENCHMARK_REGIME,
+      monthlyRiskProfile: buildRiskProfile(canonical, true, BENCHMARK_REGIME, rng),
+      shocksByMonth, resolvedShocksByMonth,
+    };
+  }
+
+  const picked = weightedPick(MARKET_REGIMES, (r) => r.weight, rng);
+  const marketRegime = Object.freeze({
+    id: picked.id, label: picked.label, demandDriftPct: picked.demandDriftPct,
+    volMult: picked.volMult, summary: picked.summary,
+  });
+  const monthlyRiskProfile = buildRiskProfile(canonical, false, marketRegime, rng);
+
+  const isHardOrExpert = canonical.difficulty === 'Hard' || canonical.difficulty === 'Expert';
+  const minGap = isHardOrExpert ? 2 : 3;
+  const maxShocks = isHardOrExpert ? 4 : 3;
+  const candidates = [];
+  for (let m = 1; m <= 11; m += 1) {
+    const p = monthlyRiskProfile[m].riskPct / 100;
+    if (rng() < p) candidates.push({ m, score: p * (0.65 + 0.70 * rng()) });
+  }
+  candidates.sort((a, b) => b.score - a.score);
+
+  const selectedMonths = [];
+  for (const c of candidates) {
+    if (selectedMonths.length >= maxShocks) break;
+    if (selectedMonths.every((prev) => Math.abs(c.m - prev) >= minGap)) selectedMonths.push(c.m);
+  }
+  while (selectedMonths.length < 2) {
+    let pool = Array.from({ length: 11 }, (_, i) => i + 1).filter((m) => selectedMonths.every((prev) => Math.abs(m - prev) >= minGap));
+    if (!pool.length) pool = Array.from({ length: 11 }, (_, i) => i + 1).filter((m) => selectedMonths.every((prev) => Math.abs(m - prev) >= 2));
+    selectedMonths.push(weightedPick(pool, (m) => monthlyRiskProfile[m].riskPct, rng));
+  }
+  selectedMonths.sort((a, b) => a - b);
+
+  const weights = SCENARIO_SHOCK_WEIGHTS[canonical.id] || SCENARIO_SHOCK_WEIGHTS.balanced_year;
+  const allShockIds = Object.keys(SHOCK_DECK);
+  const usedIds = new Set();
+  const shocksByMonth = {};
+  const resolvedShocksByMonth = {};
+
+  for (const m of selectedMonths) {
+    const avail = allShockIds.filter((id) => !usedIds.has(id));
+    const radarHintId = SHOCK_BY_THREAT[monthlyRiskProfile[m].primaryThreat];
+    const shockId = rng() < 0.22
+      ? avail[Math.floor(rng() * avail.length)]
+      : weightedPick(avail, (id) => (weights[id] || 10) * monthShockAffinity(id, m) * (id === radarHintId ? 1.35 : 1.0), rng);
+    usedIds.add(shockId);
+    const intensityMult = round(0.80 + rng() * 0.45, 2);
+    shocksByMonth[m] = shockId;
+    resolvedShocksByMonth[m] = scaleShockInstance(SHOCK_DECK[shockId], intensityMult, {
+      baseCarbonPriceEur: canonical.baseCarbonPriceEur, probabilityPct: monthlyRiskProfile[m].riskPct, monthIdx: m,
+    });
+  }
+
+  return {
+    ...canonical, seed: resolvedSeed, isBenchmarkSeed: false, marketRegime,
+    monthlyRiskProfile, shocksByMonth, resolvedShocksByMonth,
+  };
+}

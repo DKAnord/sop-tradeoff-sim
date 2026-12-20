@@ -265,9 +265,19 @@ export function getScenario(id) {
 }
 
 export function getShockForMonth(scenario, monthIndex) {
+  const resolved = scenario?.resolvedShocksByMonth?.[monthIndex];
+  if (resolved) return resolved;
   const shockId = scenario?.shocksByMonth?.[monthIndex];
   return shockId ? SHOCK_DECK[shockId] || null : null;
 }
+
+export {
+  BENCHMARK_REGIME,
+  MARKET_REGIMES,
+  buildScenarioRunSchedule,
+  rollFreshRunSeed,
+  scaleShockInstance,
+} from './probabilistic-run.mjs';
 
 /** Sandbox preset configurations */
 export const SANDBOX_PRESETS = Object.freeze([
