@@ -4,7 +4,7 @@ An interactive, zero-dependency, browser-first **Integrated Business Planning (I
 
 - **Live Demo:** [https://dkanord.github.io/sop-tradeoff-sim/](https://dkanord.github.io/sop-tradeoff-sim/)
 - **Source Repository:** [https://github.com/DKAnord/sop-tradeoff-sim](https://github.com/DKAnord/sop-tradeoff-sim)
-- **100% Offline & Zero External Dependencies:** Pure ESM JavaScript, semantic HTML, CSS custom properties, inline SVG visualizations, and native Canvas2D export. Zero CDNs, zero trackers, zero backend, zero build step.
+- **Offline-First & Zero External Dependencies:** Pure ESM JavaScript, semantic HTML, CSS custom properties, inline SVG visualizations (including native ISO/IEC 18004 QR generation), and Canvas2D export. Zero CDNs, zero trackers, zero npm dependencies, zero build step — with real-time multiplayer across Cloudflare Durable Objects, offline `BroadcastChannel`, or zero-dependency Node LAN relay.
 
 ---
 
@@ -28,6 +28,11 @@ ChainCraft boots directly into the **12-Month IBP Game** in **1-Screen Executive
    - Full **You vs. Shadow OR Optimizer Bot** scorecard (`S+` to `D` rank, executive archetype, Annual EBT, Working Capital, Fill Rate, Customer OTIF Chargebacks, Active Portfolio SKUs, Freight CO₂e, Net Vintage FVA, Org Alignment), Vintage FVA family accountability, clickable `DEC-01..12` closed-loop decision post-mortem rows with **Decision Impact (+ / -)** driver chips (drilling straight into any month's full closing breakdown), Top 3 Coaching Insights, **New Run (Fresh Odds)** vs. **Replay Same Seed** actions, and a local `1200×675` Canvas PNG export.
 4. **Sandbox Explorable (with Collapsible Advanced Accordion):**
    - Sweep core operational levers plus **Sales Bias %** and **Auto-Debias** across 4 shock presets, and expand **Advanced: Portfolio, Constraints & Customer Mix** (*Long-Tail SKU Cut*, *Customer Allocation Rule*, *Tier-2 Material Quota*) to watch policies map live onto **EBT vs. CO₂e** and **EBT vs. Working Capital** Pareto frontiers with a 12-month trajectory chart.
+5. **Real-Time Multiplayer Seed Arena (`Host / Join Live`):**
+   - **Shared-Seed Rooms & Solo Isolation:** Up to 32 players compete head-to-head alongside the **Shadow OR Optimizer Bot** on an identical scenario and deterministic disruption/demand seed, while solo `localStorage` sessions remain paused and automatically restore on `Leave Room`.
+   - **Scannable Inline SVG QR & Invite Links:** Connected rooms render a zero-dependency ISO/IEC 18004 QR code and one-click `?room=XXXXXX` invite URL that opens directly into the prefilled Join dialog on mobile or desktop.
+   - **Sync Turn-by-Turn vs. Free-Pace Race:** Play **Sync Turn-by-Turn** (anti-spoiler lock-in with live `X/Y Locked In` pips, optional `60s`/`90s`/`120s` turn countdown with auto-commit, Host `Reveal Month Now` control, and simultaneous **Live Round Standings** in every Month-Close reveal) or **Free-Pace Race** (race all 12 months asynchronously onto the live **Championship Podium** with one-click Host **Rematch Group on Fresh Seed**). Hosts can allow free Simple/6-Stage switching or lock rooms to **Executive Simple Only** for rapid 10-minute workshops.
+   - **Triple-Transport Architecture:** Connects by default to the Cloudflare Worker + SQLite Durable Object WebSocket Hibernation relay (`wss://chaincraft-live.dkanord.workers.dev/ws`, 4-hour ephemeral auto-purge), falls back automatically to browser `BroadcastChannel` (`Local Multi-Tab`) when offline, and supports self-hosted LAN rooms via `npm run relay`.
 
 ---
 
@@ -86,7 +91,7 @@ Air-chase expedite freight emits **20.5× more CO₂e per unit** than baseline o
 
 ---
 
-## Running Locally
+## Running Locally & Self-Hosted LAN Multiplayer Relay
 
 Serve the repository with any static HTTP server (required for native ES modules):
 
@@ -95,6 +100,14 @@ python3 -m http.server 8093
 ```
 
 Open `http://localhost:8093`.
+
+To run the zero-dependency Node.js (>= 20) RFC-6455 WebSocket multiplayer relay for offline workshops or local-network self-hosting:
+
+```bash
+PORT=8787 npm run relay
+```
+
+Then open `http://localhost:8093/?relay=ws://localhost:8787/ws` (or replace `localhost` with your workstation's LAN hostname/IP; generated QR codes and invite links automatically carry the `?relay=` parameter).
 
 Keyboard shortcuts: `1` 12-Month IBP Game · `2` Sandbox Explorable · `D` Toggle Executive / Deep 6-Stage Workbench · `T` Toggle Light / Dark theme.
 

@@ -8,8 +8,17 @@ import {
   escapeHtml, formatCompactEur, formatCompactUnits, formatEur,
   formatPct, formatSignedEur, formatSignedPct, formatUnits,
 } from './format.mjs';
+import { buildMpRoundStandingsHtml } from './mp-hud.mjs';
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+export function buildMpStandingsSection(r) {
+  if (!Array.isArray(r?.mpRoundStandings) || r.mpRoundStandings.length === 0) return '';
+  const botEntry = r.bot
+    ? { ...r.bot, cumEbtEur: r.bot.cumEbtEur ?? r.cumBotEbtSeries?.at(-1) ?? r.bot.ebtEur }
+    : null;
+  return buildMpRoundStandingsHtml(r.mpRoundStandings, r.mpSelfId || '', botEntry);
+}
 
 export function buildWinnerRibbon(r) {
   const pEbtVal = Number(r.player?.ebtEur) || 0;
@@ -17,13 +26,14 @@ export function buildWinnerRibbon(r) {
   const delta = Math.round(r.ebtDeltaVsBotEur ?? (pEbtVal - bEbtVal));
   const pEbt = formatCompactEur(pEbtVal, 2);
   const bEbt = formatCompactEur(bEbtVal, 2);
+  const mpHtml = buildMpStandingsSection(r);
   if (Math.abs(delta) < 500) {
-    return `<div class="mc-winner-ribbon is-tie"><span>Dead heat with OR Bot this month</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>`;
+    return `<div class="mc-winner-ribbon is-tie"><span>Dead heat with OR Bot this month</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>${mpHtml}`;
   }
   if (delta > 0) {
-    return `<div class="mc-winner-ribbon"><span>You beat OR Bot by +${formatEur(delta, 0)}</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>`;
+    return `<div class="mc-winner-ribbon"><span>You beat OR Bot by +${formatEur(delta, 0)}</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>${mpHtml}`;
   }
-  return `<div class="mc-winner-ribbon is-loss"><span>OR Bot edged ahead by ${formatEur(Math.abs(delta), 0)}</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>`;
+  return `<div class="mc-winner-ribbon is-loss"><span>OR Bot edged ahead by ${formatEur(Math.abs(delta), 0)}</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>${mpHtml}`;
 }
 
 export function buildRaceSection(r) {

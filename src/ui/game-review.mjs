@@ -17,6 +17,24 @@ import {
 } from './format.mjs';
 import { renderVintageFvaChart } from './charts.mjs';
 import { renderScoreCardCanvas, downloadScoreCardPng } from './scorecard.mjs';
+import { buildMpChampionshipPodiumHtml } from './mp-hud.mjs';
+
+export function syncReviewMpPodium(
+  container,
+  { mpRoom = null, mpSelfId = '', botSummary = null, mpIsHost = false, onMpRematch = null, onMpOpenRoom = null } = {},
+) {
+  const host = container?.querySelector?.('#mp-podium-host');
+  if (!host) return;
+  const html = mpRoom && mpRoom.phase !== 'lobby'
+    ? buildMpChampionshipPodiumHtml(mpRoom, mpSelfId, botSummary, { isHost: mpIsHost })
+    : '';
+  host.innerHTML = html;
+  host.hidden = !html;
+  if (html) {
+    host.querySelector('#mp-rematch-btn')?.addEventListener('click', () => onMpRematch?.());
+    host.querySelector('#mp-review-room-btn')?.addEventListener('click', () => onMpOpenRoom?.());
+  }
+}
 
 const STATUS_BADGE = {
   ON_TARGET: 'badge-good',
@@ -62,11 +80,18 @@ function buildDriverChipsHtml(row, fallbackAttr = null) {
 export function renderBoardroomReview(
   container,
   gameState,
-  { cardTheme, onThemeChange, onNewRun, onReplay, onSwitchScenario, onInspectMonth } = {},
+  {
+    cardTheme, onThemeChange, onNewRun, onReplay, onSwitchScenario, onInspectMonth,
+    mpRoom = null, mpSelfId = '', mpIsHost = false, onMpRematch = null, onMpOpenRoom = null,
+  } = {},
 ) {
   const r = gameState.review;
   const canInspect = typeof onInspectMonth === 'function';
   const regimeLbl = gameState.scenario?.marketRegime?.label;
+  const mpLocked = Boolean(mpRoom && mpRoom.phase !== 'lobby');
+  const mpLockAttr = mpLocked
+    ? ` disabled title="Locked to Live Room ${escapeHtml(mpRoom.roomCode)} (Seed ${escapeHtml(String(mpRoom.config?.seed ?? r.seed))})"`
+    : '';
   const p = r.player;
   const b = r.bot;
   const d = r.deltas;
@@ -91,13 +116,14 @@ export function renderBoardroomReview(
         <p class="page-lead">${escapeHtml(r.scenarioName)} · Seed ${r.seed}${regimeLbl ? ` (${escapeHtml(regimeLbl)})` : ''} · Closed-loop 12-month IBP review benchmarked directly against the Shadow OR Optimizer Bot.</p>
       </div>
       <div class="preset-row">
-        <button type="button" class="btn" id="rev-new-run">${iconSvg('spark', 15)} New Run (Fresh Odds)</button>
-        <button type="button" class="btn" id="rev-replay">${iconSvg('reset', 15)} Replay Same Seed</button>
-        <button type="button" class="btn btn-primary" id="rev-switch">${iconSvg('play', 15)} Next Scenario</button>
+        <button type="button" class="btn" id="rev-new-run"${mpLockAttr}>${iconSvg('spark', 15)} New Run (Fresh Odds)</button>
+        <button type="button" class="btn" id="rev-replay"${mpLockAttr}>${iconSvg('reset', 15)} Replay Same Seed</button>
+        <button type="button" class="btn btn-primary" id="rev-switch"${mpLockAttr}>${iconSvg('play', 15)} Next Scenario</button>
       </div>
     </div>
 
     <div class="game-stack">
+      <div id="mp-podium-host" hidden></div>
       <div class="card" style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
         <div class="grade-orb ${gradeClass(r.rank)}" id="rev-grade" aria-label="Rank ${escapeHtml(r.rank)}">${escapeHtml(r.rank)}</div>
         <div style="flex:1 1 220px;min-width:0">
@@ -237,6 +263,7 @@ export function renderBoardroomReview(
   `;
 
   renderVintageFvaChart(container.querySelector('#rev-vintage-chart'), vs);
+  syncReviewMpPodium(container, { mpRoom, mpSelfId, botSummary: r.bot, mpIsHost, onMpRematch, onMpOpenRoom });
 
   const canvas = container.querySelector('#scorecard-canvas');
   const zoomBtn = container.querySelector('#rev-zoom-card');

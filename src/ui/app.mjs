@@ -7,6 +7,7 @@
 import { iconSvg } from './icons.mjs';
 import { createSandboxView } from './sandbox-view.mjs';
 import { createIbpCockpit } from './ibp-cockpit.mjs';
+import { createMpController } from './mp-controller.mjs';
 
 const THEME_KEY = 'chaincraft-theme';
 
@@ -40,15 +41,21 @@ function boot() {
   const depthSwitch = document.getElementById('depth-switch');
   const depthSimple = document.getElementById('depth-simple');
   const depthDeep = document.getElementById('depth-deep');
+  const mpOpenBtn = document.getElementById('mp-open-btn');
+  const mpModalHost = document.getElementById('mp-modal-host');
 
   let currentMode = 'game';
   let currentDepth = 'simple';
   let isGameFinished = false;
+  let isDepthLockedSimple = false;
   let sandbox = null;
   let cockpit = null;
 
   function syncDepthVisibility() {
     depthSwitch.hidden = currentMode !== 'game' || isGameFinished;
+    depthDeep.disabled = isDepthLockedSimple;
+    depthDeep.hidden = isDepthLockedSimple;
+    depthDeep.title = isDepthLockedSimple ? 'Room locked to Executive Simple Only' : '';
   }
 
   function syncDepthButtons(depth) {
@@ -88,7 +95,7 @@ function boot() {
   }
 
   function setDepth(depth) {
-    if (isGameFinished) return;
+    if (isGameFinished || (isDepthLockedSimple && depth === 'deep')) return;
     const next = depth === 'deep' ? 'deep' : 'simple';
     syncDepthButtons(next);
     cockpit?.setDepth(next);
@@ -110,9 +117,10 @@ function boot() {
   window.addEventListener('keydown', (e) => {
     const tag = (e.target?.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (document.querySelector('[role="dialog"]')) return;
     if (e.key === '1') setMode('game');
     else if (e.key === '2') setMode('sandbox');
-    else if ((e.key === 'd' || e.key === 'D') && currentMode === 'game' && !isGameFinished) {
+    else if ((e.key === 'd' || e.key === 'D') && currentMode === 'game' && !isGameFinished && !isDepthLockedSimple) {
       setDepth(currentDepth === 'deep' ? 'simple' : 'deep');
     } else if (e.key === 't' || e.key === 'T') {
       const cur = html.getAttribute('data-theme');
@@ -129,6 +137,17 @@ function boot() {
   });
   syncDepthButtons(cockpit.getDepth());
   setMode('game', { scroll: false });
+  createMpController({
+    cockpit,
+    openBtnEl: mpOpenBtn,
+    modalHostEl: mpModalHost,
+    setAppMode: (mode) => setMode(mode),
+    onMpRuleChange: ({ depthLockedSimple }) => {
+      isDepthLockedSimple = Boolean(depthLockedSimple);
+      if (isDepthLockedSimple && currentDepth !== 'simple') syncDepthButtons('simple');
+      syncDepthVisibility();
+    },
+  });
 }
 
 if (document.readyState === 'loading') {

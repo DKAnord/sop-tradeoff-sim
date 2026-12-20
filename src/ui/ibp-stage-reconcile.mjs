@@ -90,7 +90,8 @@ export function renderReconcileStage(host, ctx) {
   const vintageSummary = summarizeVintageMetrics(game.human.vintage);
   const decLog = game.human.decisionLog || [];
   const hasPriorMonths = game.monthIndex >= 1 || decLog.length > 0;
-  const commitLabel = `Sign Off & Commit ${mName}`;
+  const turnLocked = Boolean(ctx.turnLocked);
+  const commitLabel = turnLocked ? '✓ Locked In — Waiting for Peers...' : `Sign Off & Commit ${mName}`;
 
   host.innerHTML = `
     <div class="game-stack">
@@ -154,7 +155,7 @@ export function renderReconcileStage(host, ctx) {
                   <div>CO₂e: <strong>${formatTons(pkg.projectedCo2Tonnes, 1)}</strong></div>
                 </div>
                 <div class="package-foot">
-                  <button type="button" class="btn${btnCls}" style="width:100%" data-adopt-pkg="${escapeHtml(pkg.id)}" aria-pressed="${isAdopted}" aria-label="${isAdopted ? `${pkg.name} adopted` : `Adopt ${pkg.name} package`}, projected score ${pkg.projectedScore.toFixed(1)}">
+                  <button type="button" class="btn${btnCls}" style="width:100%" data-adopt-pkg="${escapeHtml(pkg.id)}" aria-pressed="${isAdopted}" aria-label="${isAdopted ? `${pkg.name} adopted` : `Adopt ${pkg.name} package`}, projected score ${pkg.projectedScore.toFixed(1)}"${turnLocked ? ' disabled' : ''}>
                     ${iconSvg('check', 15)} ${isAdopted ? `Adopted · Score ${pkg.projectedScore.toFixed(1)}` : `Adopt Package (Score ${pkg.projectedScore.toFixed(1)})`}
                   </button>
                 </div>
@@ -243,7 +244,7 @@ export function renderReconcileStage(host, ctx) {
 
       <div class="card-subtle" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
         <button type="button" class="btn" id="s6-prev">← Stage 5: Customer &amp; CTS</button>
-        <button type="button" class="btn btn-primary btn-lg" id="s6-commit">${escapeHtml(commitLabel)} ${iconSvg('arrowRight', 17)}</button>
+        <button type="button" class="btn btn-primary btn-lg" id="s6-commit"${turnLocked ? ' disabled' : ''}>${escapeHtml(commitLabel)}${turnLocked ? '' : ` ${iconSvg('arrowRight', 17)}`}</button>
       </div>
     </div>
   `;

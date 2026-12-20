@@ -8,7 +8,7 @@ import { MONTH_NAMES } from '../engine/ibp-cycle.mjs';
 import { getShockForMonth, rollFreshRunSeed } from '../engine/shocks.mjs';
 import { summarizeVintageMetrics } from '../engine/vintage-fva.mjs';
 import { iconSvg } from './icons.mjs';
-import { escapeHtml } from './format.mjs';
+import { escapeHtml, formatCompactEur, formatPct, formatTons } from './format.mjs';
 import { buildLastMonthChip } from './month-close.mjs';
 
 const STORAGE_KEY = 'chaincraft_ibp_sessions_v1';
@@ -54,7 +54,7 @@ function readPersistedState(storage, scenarioIds) {
   }
 }
 
-function cloneJson(value) {
+export function cloneJson(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
@@ -321,26 +321,56 @@ export function bindMetaBarEvents(rootEl, ui, {
   });
 }
 
+const CTS_PILL_LABELS = { pocket_margin_lp: 'CTS LP', sla_shield: 'SLA Shield', d2c_cash_first: 'D2C First', custom: 'CTS Custom' };
+
+export function buildAdvActivePill(d = {}) {
+  const tags = [];
+  if ((Number(d.tailCutPct) || 0) > 0) tags.push(`-${Math.round(d.tailCutPct)}% SKUs`);
+  if (d.npiGate && d.npiGate !== 'full_launch') tags.push(d.npiGate === 'phased_focus' ? 'NPI Phased' : 'NPI Deferred');
+  if (d.prepackRatio && d.prepackRatio !== 'balanced_packs') tags.push(d.prepackRatio === 'strict_prepack' ? 'Pre-Pack' : 'Flex Eaches');
+  if (d.customerPolicy && d.customerPolicy !== 'fair_share') tags.push(CTS_PILL_LABELS[d.customerPolicy] || 'CTS Rule');
+  return tags.length ? `<span class="adv-active-pill" id="exec-adv-pill" title="Active 6-Stage IBP rules">${escapeHtml(tags.join(' · '))}</span>` : '';
+}
+
+export function buildScoreboardRows(game, preview) {
+  const { projectedMetrics: pm, botPreview: bp } = preview;
+  const rows = [
+    ['Proj. YTD EBT', formatCompactEur(game.human.cumEbtEur + pm.ebtEur, 2), formatCompactEur(bp.cumEbtEur, 2)],
+    ['Month Fill Rate', formatPct(pm.serviceLevelPct, 1), formatPct(bp.serviceLevelPct, 1)],
+    ['Peak Hub Util', formatPct(preview.constraints.peakHubUtilPct, 0), formatPct(bp.peakHubUtilPct, 0)],
+    ['YTD Freight CO₂e', formatTons(game.human.cumCo2Kg / 1000 + pm.co2Tonnes, 0), formatTons(game.bot.cumCo2Kg / 1000 + bp.co2Tonnes, 0)],
+    ['Comm. Trust', `${Math.round(preview.consensus.projectedTrust ?? preview.consensus.nextTrust)} / 100`, `${Math.round(game.bot.trust)} / 100`],
+    ['Month Score', pm.balancedScore.toFixed(1), bp.balancedScore.toFixed(1)],
+  ];
+  return rows.map(([k, y, b]) => `<div class="scoreboard-row"><span>${k}</span><strong>${y}</strong><span style="color:var(--ink-muted)">${b}</span></div>`).join('');
+}
+
 /**
  * Build the scenario/seed meta bar HTML with Risk Radar pill, saved-run badges,
- * 2-step mid-run confirmation, last-month re-open chip, and optional switch notice.
+ * 2-step mid-run confirmation, last-month re-open chip, and optional multiplayer lock.
  */
-export function buildMetaBarHtml(ui, scenarios, sessionStore, { confirmAction = null } = {}) {
+export function buildMetaBarHtml(ui, scenarios, sessionStore, { confirmAction = null, mpLock = null } = {}) {
+  const lockTitle = mpLock ? `Locked to Live Room ${mpLock.roomCode} (Seed ${mpLock.seed})` : '';
   const scBtns = scenarios.map((sc) => {
     const act = ui.scenarioId === sc.id;
-    const badge = sessionStore.getBadge(sc.id, ui.scenarioId);
+    const badge = mpLock ? '' : sessionStore.getBadge(sc.id, ui.scenarioId);
     const badgeHtml = badge ? `<span class="pill-progress" aria-hidden="true">${escapeHtml(badge)}</span>` : '';
     const ariaExtra = act ? ' (active)' : badge === '✓' ? ' (completed run saved)' : badge ? ` (saved at Month ${badge.slice(1)})` : '';
-    return `<button type="button" class="pill-btn ${act ? 'is-active' : ''}" data-scenario="${escapeHtml(sc.id)}" aria-pressed="${act}" aria-label="${escapeHtml(sc.name)}${ariaExtra}" title="${escapeHtml(sc.subtitle)}${ariaExtra}">${escapeHtml(sc.name)}${badgeHtml}</button>`;
+    const titleTxt = mpLock ? lockTitle : `${sc.subtitle}${ariaExtra}`;
+    const disAttr = mpLock ? ' disabled style="opacity:0.6;cursor:not-allowed"' : '';
+    return `<button type="button" class="pill-btn ${act ? 'is-active' : ''}" data-scenario="${escapeHtml(sc.id)}" aria-pressed="${act}" aria-label="${escapeHtml(sc.name)}${ariaExtra}" title="${escapeHtml(titleTxt)}"${disAttr}>${escapeHtml(sc.name)}${badgeHtml}</button>`;
   }).join('');
 
-  const shuffleArmed = confirmAction === 'shuffle';
-  const restartArmed = confirmAction === 'restart';
+  const shuffleArmed = !mpLock && confirmAction === 'shuffle';
+  const restartArmed = !mpLock && confirmAction === 'restart';
   const radarPill = buildRiskRadarPillHtml(ui.game);
   const lastChip = buildLastMonthChip(ui.lastMonthResult);
   const noticeHtml = ui.sessionNotice
     ? `<div class="mc-session-notice" id="gm-session-notice" role="status" aria-live="polite"><span>${escapeHtml(ui.sessionNotice)}</span><button type="button" class="mc-notice-dismiss" id="gm-notice-dismiss" aria-label="Dismiss notice">×</button></div>`
     : '';
+  const seedLockAttr = mpLock ? ` disabled title="${escapeHtml(lockTitle)}" style="opacity:0.6;cursor:not-allowed"` : '';
+  const shuffleTitle = mpLock ? lockTitle : (shuffleArmed ? 'Click again to discard active run and start a fresh probabilistic run' : 'Start a fresh probabilistic run with new disruption odds and demand');
+  const restartTitle = mpLock ? lockTitle : (restartArmed ? 'Click again to reset and replay this exact seed from Jan' : 'Replay this exact deterministic seed from Jan');
 
-  return `<div class="exec-meta-bar"><div class="scenario-picker-row" role="group" aria-label="Game scenarios">${scBtns}</div><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${radarPill}${lastChip}<label for="gm-seed-input" style="font-size:0.8rem;font-weight:620;color:var(--ink-muted)">Seed</label><input id="gm-seed-input" type="number" min="1" max="99999" step="1" inputmode="numeric" value="${ui.seed}" class="field-input field-input-seed tabular${ui.seedError ? ' is-invalid' : ''}" aria-describedby="gm-seed-error" aria-invalid="${Boolean(ui.seedError)}" /><button type="button" class="btn btn-sm${shuffleArmed ? ' btn-confirm' : ''}" id="gm-shuffle" title="${shuffleArmed ? 'Click again to discard active run and start a fresh probabilistic run' : 'Start a fresh probabilistic run with new disruption odds and demand'}">${shuffleArmed ? 'Confirm New Run?' : 'New Run'}</button><button type="button" class="btn btn-sm${restartArmed ? ' btn-confirm' : ''}" id="gm-restart" title="${restartArmed ? 'Click again to reset and replay this exact seed from Jan' : 'Replay this exact deterministic seed from Jan'}">${iconSvg('reset', 14)} ${restartArmed ? 'Confirm Replay?' : 'Replay Seed'}</button><span id="gm-seed-error" class="field-error" role="alert"${ui.seedError ? '' : ' hidden'}>${escapeHtml(ui.seedError || '')}</span></div></div>${noticeHtml}`;
+  return `<div class="exec-meta-bar"><div class="scenario-picker-row" role="group" aria-label="Game scenarios">${scBtns}</div><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${radarPill}${lastChip}<label for="gm-seed-input" style="font-size:0.8rem;font-weight:620;color:var(--ink-muted)">Seed</label><input id="gm-seed-input" type="number" min="1" max="99999" step="1" inputmode="numeric" value="${ui.seed}" class="field-input field-input-seed tabular${ui.seedError ? ' is-invalid' : ''}" aria-describedby="gm-seed-error" aria-invalid="${Boolean(ui.seedError)}"${seedLockAttr} /><button type="button" class="btn btn-sm${shuffleArmed ? ' btn-confirm' : ''}" id="gm-shuffle" title="${escapeHtml(shuffleTitle)}"${mpLock ? ' disabled' : ''}>${shuffleArmed ? 'Confirm New Run?' : 'New Run'}</button><button type="button" class="btn btn-sm${restartArmed ? ' btn-confirm' : ''}" id="gm-restart" title="${escapeHtml(restartTitle)}"${mpLock ? ' disabled' : ''}>${iconSvg('reset', 14)} ${restartArmed ? 'Confirm Replay?' : 'Replay Seed'}</button><span id="gm-seed-error" class="field-error" role="alert"${ui.seedError ? '' : ' hidden'}>${escapeHtml(ui.seedError || '')}</span></div></div>${noticeHtml}`;
 }

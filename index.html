@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="./styles/ibp.css" />
   <link rel="stylesheet" href="./styles/month-close.css" />
   <link rel="stylesheet" href="./styles/advanced-ibp.css" />
+  <link rel="stylesheet" href="./styles/multiplayer.css" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to workspace</a>
@@ -50,6 +51,7 @@
       </div>
 
       <div class="topbar-actions">
+        <button id="mp-open-btn" class="icon-btn mp-open-btn" type="button" aria-label="Host or join live multiplayer room" title="Host or Join Live Multiplayer Game"><span>Host / Join Live</span></button>
         <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch color theme" title="Toggle Light / Dark (T)">
           <span id="theme-icon" aria-hidden="true"></span>
           <span class="theme-label">Dark</span>
@@ -70,6 +72,7 @@
     </div>
   </footer>
 
+  <div id="mp-modal-host"></div>
   <script type="module" src="./src/ui/app.mjs"></script>
 </body>
 </html>
