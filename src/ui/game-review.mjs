@@ -3,29 +3,41 @@
  */
 
 import { MODEL_CATALOG } from '../engine/forecast-models.mjs';
+import { summarizeRoleplayYear } from '../engine/roleplay-silos.mjs';
 import { iconSvg } from './icons.mjs';
 import {
-  escapeHtml,
-  formatCompactEur,
-  formatEur,
-  formatPct,
-  formatSignedEur,
-  formatSignedPct,
-  formatSignedPp,
-  formatSignedTons,
-  formatTons,
+  escapeHtml, formatCompactEur, formatEur, formatPct,
+  formatSignedEur, formatSignedPct, formatSignedPp, formatSignedTons, formatTons,
 } from './format.mjs';
 import { renderVintageFvaChart } from './charts.mjs';
 import { renderScoreCardCanvas, downloadScoreCardPng } from './scorecard.mjs';
 import { buildMpChampionshipPodiumHtml } from './mp-hud.mjs';
+import { buildRoleplayYearDebriefHtml } from './roleplay-reveal.mjs';
 
 export function syncReviewMpPodium(
   container,
-  { mpRoom = null, mpSelfId = '', botSummary = null, mpIsHost = false, onMpRematch = null, onMpOpenRoom = null } = {},
+  {
+    mpRoom = null, mpSelfId = '', botSummary = null, mpIsHost = false, onMpRematch = null, onMpOpenRoom = null,
+    rpSummary = null, rpSelfSeatIds = [], onRpRematch = null,
+  } = {},
 ) {
+  const isRoleplayRoom = Boolean(mpRoom && mpRoom.config?.matchType === 'roleplay');
+  const rpHost = container?.querySelector?.('#rp-debrief-host');
+  if (rpHost) {
+    const rpHtml = rpSummary
+      ? buildRoleplayYearDebriefHtml(rpSummary, {
+        isHost: mpRoom ? mpIsHost : true,
+        isMultiplayer: Boolean(mpRoom),
+        selfSeatIds: rpSelfSeatIds,
+      })
+      : '';
+    rpHost.innerHTML = rpHtml;
+    rpHost.hidden = !rpHtml;
+    if (rpHtml) rpHost.querySelector('#rp-rematch-btn')?.addEventListener('click', () => (onRpRematch || onMpRematch)?.());
+  }
   const host = container?.querySelector?.('#mp-podium-host');
   if (!host) return;
-  const html = mpRoom && mpRoom.phase !== 'lobby'
+  const html = mpRoom && mpRoom.phase !== 'lobby' && !isRoleplayRoom
     ? buildMpChampionshipPodiumHtml(mpRoom, mpSelfId, botSummary, { isHost: mpIsHost })
     : '';
   host.innerHTML = html;
@@ -83,9 +95,12 @@ export function renderBoardroomReview(
   {
     cardTheme, onThemeChange, onNewRun, onReplay, onSwitchScenario, onInspectMonth,
     mpRoom = null, mpSelfId = '', mpIsHost = false, onMpRematch = null, onMpOpenRoom = null,
+    rpSelfSeatIds = [], onRpRematch = null, onRpExit = null,
   } = {},
 ) {
   const r = gameState.review;
+  const hasRoleplay = Array.isArray(gameState.roleplayLog) && gameState.roleplayLog.length > 0;
+  const rpSummary = hasRoleplay ? (gameState.roleplaySummary || summarizeRoleplayYear(gameState)) : null;
   const canInspect = typeof onInspectMonth === 'function';
   const regimeLbl = gameState.scenario?.marketRegime?.label;
   const mpLocked = Boolean(mpRoom && mpRoom.phase !== 'lobby');
@@ -108,6 +123,7 @@ export function renderBoardroomReview(
   const dSkus = pSkus - bSkus;
   const fmtSlaVal = (sla) => (sla === 0 ? '€0' : formatCompactEur(sla, 2));
   const fmtSkuDelta = (diff) => (diff === 0 ? '0 SKUs' : `${diff > 0 ? '+' : ''}${diff.toLocaleString('en-US')} SKUs`);
+  const rpActionsHtml = `${mpLocked && hasRoleplay ? `<button type="button" class="btn" id="rp-review-room-btn">${iconSvg('users', 15)} Invite / Seats</button>` : ''}${hasRoleplay && onRpExit ? `<button type="button" class="btn mp-btn-danger" id="rp-review-exit">${mpLocked ? 'Leave Room' : 'Exit Role-Play'}</button>` : ''}`;
 
   container.innerHTML = `
     <div class="section-header">
@@ -116,6 +132,7 @@ export function renderBoardroomReview(
         <p class="page-lead">${escapeHtml(r.scenarioName)} · Seed ${r.seed}${regimeLbl ? ` (${escapeHtml(regimeLbl)})` : ''} · Closed-loop 12-month IBP review benchmarked directly against the Shadow OR Optimizer Bot.</p>
       </div>
       <div class="preset-row">
+        ${rpActionsHtml}
         <button type="button" class="btn" id="rev-new-run"${mpLockAttr}>${iconSvg('spark', 15)} New Run (Fresh Odds)</button>
         <button type="button" class="btn" id="rev-replay"${mpLockAttr}>${iconSvg('reset', 15)} Replay Same Seed</button>
         <button type="button" class="btn btn-primary" id="rev-switch"${mpLockAttr}>${iconSvg('play', 15)} Next Scenario</button>
@@ -123,6 +140,7 @@ export function renderBoardroomReview(
     </div>
 
     <div class="game-stack">
+      <div id="rp-debrief-host" hidden></div>
       <div id="mp-podium-host" hidden></div>
       <div class="card" style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
         <div class="grade-orb ${gradeClass(r.rank)}" id="rev-grade" aria-label="Rank ${escapeHtml(r.rank)}">${escapeHtml(r.rank)}</div>
@@ -263,7 +281,10 @@ export function renderBoardroomReview(
   `;
 
   renderVintageFvaChart(container.querySelector('#rev-vintage-chart'), vs);
-  syncReviewMpPodium(container, { mpRoom, mpSelfId, botSummary: r.bot, mpIsHost, onMpRematch, onMpOpenRoom });
+  syncReviewMpPodium(container, {
+    mpRoom, mpSelfId, botSummary: r.bot, mpIsHost, onMpRematch, onMpOpenRoom,
+    rpSummary, rpSelfSeatIds, onRpRematch,
+  });
 
   const canvas = container.querySelector('#scorecard-canvas');
   const zoomBtn = container.querySelector('#rev-zoom-card');
@@ -285,6 +306,8 @@ export function renderBoardroomReview(
   container.querySelector('#rev-download').addEventListener('click', () => {
     downloadScoreCardPng(canvas, r.scenarioName);
   });
+  container.querySelector('#rp-review-room-btn')?.addEventListener('click', () => onMpOpenRoom?.());
+  container.querySelector('#rp-review-exit')?.addEventListener('click', () => onRpExit?.());
   container.querySelector('#rev-new-run')?.addEventListener('click', () => (onNewRun || onReplay)?.());
   container.querySelector('#rev-replay')?.addEventListener('click', () => onReplay?.());
   container.querySelector('#rev-switch')?.addEventListener('click', () => onSwitchScenario?.());

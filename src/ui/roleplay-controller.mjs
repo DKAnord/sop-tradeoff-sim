@@ -1,0 +1,333 @@
+/**
+ * ChainCraft — 5-Seat Functional Role-Play Turn & Lifecycle Controller
+ * Coordinates Solo Role-Play (+ 4 AI Silo Peers) and Live Multi-Device Role-Play Tables:
+ * per-seat policy carry-forward, 120ms Control Tower draft streaming, lock-in, and simultaneous reveal.
+ */
+
+import { SCENARIOS, getShockForMonth, rollFreshRunSeed } from '../engine/shocks.mjs';
+import { summarizeIbpActor } from '../engine/game-eval.mjs';
+import { createIbpGame, getDefaultMonthDecision } from '../engine/ibp-cycle.mjs';
+import {
+  ROLEPLAY_SEATS, SEAT_IDS, buildSiloVisibleSignals, isFogActiveForMonth, resolveRoleplayMonth,
+} from '../engine/roleplay-silos.mjs';
+import { parseValidSeed } from './run-sessions.mjs';
+import { patchRoleplayTelemetry, renderRoleplayWorkbench } from './roleplay-workbench.mjs';
+
+const PERSISTENT_KEYS = new Set([
+  'tailCutPct', 'npiGate', 'prepackRatio', 'customerPolicy',
+  'customerPriorities', 'autoDebias', 'salesWeightPct', 'airChasePct',
+]);
+const DRAFT_THROTTLE_MS = 120;
+const emptySeatMap = () => ({ portfolio: {}, sales: {}, operations: {}, logistics: {}, customer: {} });
+
+function attachSelfSeats(res, selfSeatIds) {
+  if (!res?.monthResult) return;
+  res.monthResult.rpSelfSeatIds = Array.isArray(selfSeatIds) ? [...selfSeatIds] : [];
+  const lastIdx = (res.game?.monthResults?.length || 0) - 1;
+  if (lastIdx >= 0) res.game.monthResults[lastIdx] = res.monthResult;
+}
+
+function buildTeamSummary(res) {
+  const act = summarizeIbpActor(res.game.human);
+  return {
+    monthEbtEur: res.monthResult?.player?.ebtEur ?? 0, cumEbtEur: res.game.human.cumEbtEur,
+    serviceLevelPct: act.serviceLevelPct, co2Tonnes: act.co2Tonnes, trust: res.game.human.trust,
+    balancedScore: act.balancedScore, lastCollisionTitle: res.roleplayReport?.collision?.title || '',
+  };
+}
+
+export function createRoleplayController({
+  cockpit, mpClient, getCountdownSec, openModal, closeModal, leaveRoom, setAppMode, syncRules, syncTopbar,
+} = {}) {
+  let soloRp = null, activeSeatId = 'sales', draftMonthIdx = -1;
+  let seatDrafts = emptySeatMap(), carryBySeat = emptySeatMap();
+  let soloTouchedSeats = new Set(), soloPlayedSeats = new Set(), optimisticLocked = new Set();
+  let autoSubmittedMonth = -1, draftTimer = 0, pendingWireDraft = null, lastRenderSig = '';
+
+  const clearDraftTimer = () => { if (draftTimer) { clearTimeout(draftTimer); draftTimer = 0; } pendingWireDraft = null; };
+  const isSoloActive = () => Boolean(soloRp);
+  const isMultiplayerRoleplay = (inMpMatch = true) => {
+    const room = mpClient.getState().room;
+    return Boolean(inMpMatch && !soloRp && room && room.phase !== 'lobby' && room.config?.matchType === 'roleplay');
+  };
+  const isActive = (inMpMatch = true) => isSoloActive() || isMultiplayerRoleplay(inMpMatch);
+  const getMpSelfSeats = (room, selfId) => (room?.seats && selfId ? SEAT_IDS.filter((s) => room.seats[s] === selfId) : []);
+  const getSoloSelfSeats = () => (soloRp ? [...new Set([...soloTouchedSeats, soloRp.primarySeatId, activeSeatId])].filter((s) => SEAT_IDS.includes(s)) : []);
+
+  function recordPersistentCarry(seatId, patch = {}) {
+    if (!ROLEPLAY_SEATS[seatId] || !patch || typeof patch !== 'object') return;
+    const next = { ...(carryBySeat[seatId] || {}) };
+    for (const k of ROLEPLAY_SEATS[seatId].ownedKeys) {
+      if (PERSISTENT_KEYS.has(k) && patch[k] !== undefined) {
+        next[k] = k === 'customerPriorities' && patch[k] && typeof patch[k] === 'object' ? { ...patch[k] } : patch[k];
+      }
+    }
+    carryBySeat[seatId] = next;
+  }
+
+  function initMonthDrafts(game) {
+    if (!game || game.finished) return;
+    const m = Math.max(0, Math.min(11, Number(game.monthIndex) || 0));
+    const base = getDefaultMonthDecision(game), shockOpt0 = getShockForMonth(game.scenario, m)?.options?.[0]?.id ?? null;
+    const nextDrafts = {};
+    for (const sid of SEAT_IDS) {
+      const seat = ROLEPLAY_SEATS[sid], carried = carryBySeat[sid] || {};
+      const patch = Object.fromEntries(seat.ownedKeys.map((k) => [k, base[k]]));
+      for (const k of seat.ownedKeys) {
+        if (PERSISTENT_KEYS.has(k) && carried[k] !== undefined) patch[k] = k === 'customerPriorities' ? { ...carried[k] } : carried[k];
+      }
+      if (seat.ownedKeys.includes('opsResponseId')) patch.opsResponseId = null;
+      if (seat.ownedKeys.includes('shockOptionId')) patch.shockOptionId = shockOpt0;
+      const rat0 = seat.rationales[0];
+      nextDrafts[sid] = { seatId: sid, patch, rationaleId: rat0.id, rationaleText: rat0.text };
+    }
+    seatDrafts = nextDrafts; draftMonthIdx = m;
+    soloTouchedSeats.clear(); optimisticLocked.clear();
+  }
+
+  const ensureDrafts = (game) => { if (game && !game.finished && draftMonthIdx !== game.monthIndex) initMonthDrafts(game); };
+
+  function resetMatchState(initialSeat = 'sales') {
+    clearDraftTimer();
+    activeSeatId = SEAT_IDS.includes(initialSeat) ? initialSeat : 'sales';
+    draftMonthIdx = -1; seatDrafts = emptySeatMap(); carryBySeat = emptySeatMap();
+    soloTouchedSeats.clear(); soloPlayedSeats = new Set([activeSeatId]);
+    optimisticLocked.clear(); autoSubmittedMonth = -1; lastRenderSig = '';
+  }
+
+  function scheduleWireDraft(monthIndex, seatId, draftPayload) {
+    pendingWireDraft = { monthIndex, seatId, draftPayload };
+    if (draftTimer) return;
+    draftTimer = setTimeout(() => {
+      draftTimer = 0;
+      const item = pendingWireDraft; pendingWireDraft = null;
+      const st = mpClient.getState();
+      if (item && st.room?.phase === 'playing' && !st.room.fogActive && Number(st.room.currentMonth) === item.monthIndex) {
+        mpClient.sendRoleDraft(item.monthIndex, item.seatId, item.draftPayload);
+      }
+    }, DRAFT_THROTTLE_MS);
+  }
+
+  function storeSeatDraft(payload, markSoloTouched = false) {
+    const sid = SEAT_IDS.includes(payload?.seatId) ? payload.seatId : activeSeatId;
+    const prev = seatDrafts[sid] || { seatId: sid, patch: {} }, seat = ROLEPLAY_SEATS[sid];
+    const patch = { ...(prev.patch || {}), ...(payload?.patch || {}) };
+    const rationaleId = payload?.rationaleId ?? prev.rationaleId ?? seat.rationales[0].id;
+    const rationaleText = payload?.rationaleText ?? prev.rationaleText ?? seat.rationales[0].text;
+    seatDrafts[sid] = { seatId: sid, patch, rationaleId, rationaleText };
+    recordPersistentCarry(sid, patch);
+    if (markSoloTouched && soloRp) soloTouchedSeats.add(sid);
+    return seatDrafts[sid];
+  }
+
+  function startSoloMatch({ scenarioId, seed, fogMode = 'workshop_arc', initialSeatId = 'sales' } = {}) {
+    const sc = SCENARIOS.find((s) => s.id === scenarioId) || SCENARIOS[0];
+    const cleanSeed = parseValidSeed(seed) ?? sc.defaultSeed;
+    const seatId = SEAT_IDS.includes(initialSeatId) ? initialSeatId : 'sales';
+    cockpit.backupSoloSession();
+    soloRp = {
+      scenarioId: sc.id, seed: cleanSeed, fogOverride: null, primarySeatId: seatId,
+      fogMode: ['workshop_arc', 'siloed', 'integrated'].includes(fogMode) ? fogMode : 'workshop_arc',
+    };
+    resetMatchState(seatId);
+    closeModal?.(); syncRules?.(); setAppMode?.('game');
+    cockpit.enterMpMatch({ scenarioId: sc.id, seed: cleanSeed, targetMonth: 0, forceSimple: false });
+    syncTopbar?.();
+  }
+
+  function exitSoloMatch({ restoreBackup = true } = {}) {
+    if (!soloRp) return;
+    soloRp = null; clearDraftTimer(); resetMatchState('sales'); syncRules?.();
+    if (restoreBackup) cockpit.exitMpMatch();
+    syncTopbar?.();
+  }
+
+  function swapSoloSeat(seatId) {
+    if (!soloRp || !SEAT_IDS.includes(seatId)) return;
+    soloTouchedSeats.clear(); soloRp.primarySeatId = seatId; activeSeatId = seatId; soloPlayedSeats.add(seatId);
+    if (!cockpit.getRunInfo().finished) cockpit.rerender();
+  }
+
+  function enterMultiplayerRoom(room, selfId, { targetMonth = 0 } = {}) {
+    soloRp = null;
+    resetMatchState(getMpSelfSeats(room, selfId)[0] || 'sales');
+    if (!(targetMonth > 0)) return null;
+    const cfg = room?.config || {}, sc = SCENARIOS.find((s) => s.id === cfg.scenarioId) || SCENARIOS[0];
+    let g = createIbpGame({ scenarioId: sc.id, seed: parseValidSeed(cfg.seed) ?? sc.defaultSeed });
+    while (g.monthIndex < Math.min(12, Math.max(0, Number(targetMonth) || 0)) && !g.finished) {
+      g = resolveRoleplayMonth(g, {}, { fogActive: isFogActiveForMonth(cfg, g.monthIndex) }).game;
+    }
+    return g;
+  }
+
+  function handleLockSeat(payload, game) {
+    ensureDrafts(game);
+    const saved = storeSeatDraft(payload, Boolean(soloRp)), mIdx = game.monthIndex;
+    if (soloRp) {
+      const owned = [...new Set([...soloTouchedSeats, saved.seatId])];
+      owned.forEach((s) => soloPlayedSeats.add(s));
+      const res = resolveRoleplayMonth(game, Object.fromEntries(owned.map((s) => [s, seatDrafts[s]])), {
+        fogActive: isFogActiveForMonth(soloRp, mIdx),
+        seatHolders: Object.fromEntries(owned.map((s) => [s, 'You'])),
+      });
+      attachSelfSeats(res, owned);
+      soloRp.primarySeatId = saved.seatId; activeSeatId = saved.seatId;
+      if (!res.game.finished) initMonthDrafts(res.game);
+      cockpit.applyMpCommittedTurn(res, {}, { openModal: true });
+      return;
+    }
+    const st = mpClient.getState(), room = st.room;
+    if (!room || room.phase !== 'playing') return;
+    clearDraftTimer(); optimisticLocked.add(saved.seatId);
+    const mySeats = getMpSelfSeats(room, st.playerId);
+    const lockedSet = new Set([...(room.lockedSeats || []), ...optimisticLocked]);
+    mpClient.submitRoleTurn(mIdx, { [saved.seatId]: saved });
+    if (cockpit.getRunInfo().monthIndex !== mIdx) return;
+    if (mySeats.length > 1) {
+      const nextSeat = mySeats.find((id) => id !== saved.seatId && !lockedSet.has(id));
+      if (nextSeat) activeSeatId = nextSeat;
+    }
+    cockpit.rerender();
+  }
+
+  function handleRoleMonthRevealed({ monthIndex, seatSubmissions, fogWasActive, room }) {
+    const info = cockpit.getRunInfo();
+    if (soloRp || info.finished || info.monthIndex !== monthIndex) return;
+    clearDraftTimer(); optimisticLocked.clear(); autoSubmittedMonth = -1;
+    const st = mpClient.getState(), byId = new Map((room?.players || []).map((p) => [p.playerId, p])), seatHolders = {};
+    for (const sid of SEAT_IDS) {
+      const pid = room?.seats?.[sid], pl = pid ? byId.get(pid) : null;
+      if (pl) seatHolders[sid] = { name: pl.name || 'Planner', playerId: pid };
+    }
+    const res = resolveRoleplayMonth(info.game, seatSubmissions || {}, { fogActive: Boolean(fogWasActive), seatHolders });
+    for (const sr of res.roleplayReport?.seatReports || []) if (!sr.isAi && sr.patch) recordPersistentCarry(sr.seatId, sr.patch);
+    const mySeats = getMpSelfSeats(room, st.playerId);
+    attachSelfSeats(res, mySeats);
+    if (mySeats.length > 0) activeSeatId = mySeats[0];
+    if (!res.game.finished) initMonthDrafts(res.game);
+    cockpit.applyMpCommittedTurn(res, {}, { openModal: true });
+    if (st.isHost) mpClient.sendTeamMetrics(monthIndex, buildTeamSummary(res));
+  }
+
+  function autoLockExpiredTurn(curMonth) {
+    const st = mpClient.getState(), room = st.room, info = cockpit.getRunInfo();
+    if (!room || room.phase !== 'playing' || info.finished || info.monthIndex !== curMonth || autoSubmittedMonth === curMonth) return;
+    ensureDrafts(info.game);
+    const lockedSet = new Set([...(room.lockedSeats || []), ...optimisticLocked]);
+    const unlocked = getMpSelfSeats(room, st.playerId).filter((s) => !lockedSet.has(s));
+    if (unlocked.length > 0) {
+      autoSubmittedMonth = curMonth; clearDraftTimer();
+      unlocked.forEach((s) => optimisticLocked.add(s));
+      mpClient.submitRoleTurn(curMonth, Object.fromEntries(unlocked.map((s) => [s, seatDrafts[s]])));
+    } else if (st.isHost && !SEAT_IDS.some((s) => Boolean(room.seats?.[s]))) {
+      autoSubmittedMonth = curMonth; mpClient.forceReveal(curMonth);
+    }
+  }
+
+  function onRoomStateUpdated(rootEl) {
+    const st = mpClient.getState(), room = st.room, info = cockpit.getRunInfo();
+    if (!room || info.finished || room.phase !== 'playing') return;
+    const mySeats = getMpSelfSeats(room, st.playerId);
+    if (mySeats.length > 0 && !mySeats.includes(activeSeatId)) activeSeatId = mySeats[0];
+    const sig = `${room.currentMonth}|${room.fogActive}|${JSON.stringify(room.seats)}|${(room.lockedSeats || []).join(',')}`;
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (activeEl && rootEl?.contains(activeEl) && activeEl.matches?.('input[type="range"], #rp-rationale-note') && sig === lastRenderSig) {
+      ensureDrafts(info.game);
+      const fogActive = typeof room.fogActive === 'boolean' ? room.fogActive : isFogActiveForMonth(room.config, info.game.monthIndex);
+      patchRoleplayTelemetry(rootEl, {
+        game: info.game, activeSeatId, localPatch: seatDrafts[activeSeatId]?.patch || {},
+        fogActive, peerDrafts: fogActive ? {} : (room.roleDrafts || {}),
+      });
+      return;
+    }
+    cockpit.rerender();
+  }
+
+  function renderWorkbench(rootEl, ui, openInspectModal, inMpMatch) {
+    if (!isActive(inMpMatch) || ui.game.finished) return false;
+    ensureDrafts(ui.game);
+    const st = mpClient.getState(), isSolo = Boolean(soloRp), room = isSolo ? null : st.room;
+    const mySeats = isSolo ? getSoloSelfSeats() : getMpSelfSeats(room, st.playerId);
+    if (!isSolo && mySeats.length > 0 && !mySeats.includes(activeSeatId)) {
+      const lockedNow = new Set([...(room?.lockedSeats || []), ...optimisticLocked]);
+      activeSeatId = mySeats.find((s) => !lockedNow.has(s)) || mySeats[0];
+    }
+    const fogCfg = isSolo ? soloRp : (room?.config || {});
+    const fogActive = !isSolo && typeof room?.fogActive === 'boolean' ? room.fogActive : isFogActiveForMonth(fogCfg, ui.game.monthIndex);
+    const lockedSeats = isSolo ? [] : [...new Set([...(room?.lockedSeats || []), ...optimisticLocked])];
+    const peerDrafts = isSolo || fogActive ? {} : (room?.roleDrafts || {});
+    const seatDraft = seatDrafts[activeSeatId];
+    const signals = buildSiloVisibleSignals(activeSeatId, ui.game, seatDraft?.patch || {}, { fogActive, peerDrafts });
+    if (room) lastRenderSig = `${room.currentMonth}|${fogActive}|${JSON.stringify(room.seats)}|${(room.lockedSeats || []).join(',')}`;
+
+    renderRoleplayWorkbench(rootEl, {
+      game: ui.game, room, isSolo, selfId: st.playerId, isHost: isSolo || st.isHost,
+      activeSeatId, selfSeatIds: mySeats, fogMode: fogCfg.fogMode, fogOverride: fogCfg.fogOverride, fogActive,
+      lockedSeats, seatDraft, seatDrafts, peerDrafts, signals,
+      countdownSec: isSolo ? null : getCountdownSec?.(room), lastMonthResult: ui.lastMonthResult, allowDirectSeatSwitch: isSolo,
+      onSelectSeat: (nextSeat) => {
+        if (!SEAT_IDS.includes(nextSeat)) return;
+        if (isSolo && !soloTouchedSeats.has(soloRp.primarySeatId)) soloRp.primarySeatId = nextSeat;
+        activeSeatId = nextSeat; cockpit.rerender();
+      },
+      onDraftChange: (payload) => {
+        const saved = storeSeatDraft(payload, isSolo);
+        if (!isSolo && !fogActive && mySeats.includes(saved.seatId) && !lockedSeats.includes(saved.seatId)) {
+          scheduleWireDraft(ui.game.monthIndex, saved.seatId, saved);
+        }
+      },
+      onLockSeat: (payload) => handleLockSeat(payload, ui.game),
+      onToggleFog: (nextOverride) => {
+        if (isSolo) { soloRp.fogOverride = nextOverride; cockpit.rerender(); }
+        else if (st.isHost) {
+          mpClient.toggleFog(nextOverride);
+          if (nextOverride === 'clear' && mySeats.includes(activeSeatId)) mpClient.sendRoleDraft(ui.game.monthIndex, activeSeatId, seatDrafts[activeSeatId]);
+        }
+      },
+      onOpenLobby: () => openModal?.({ tab: 'host', matchType: 'roleplay' }),
+      onForceReveal: () => {
+        if (isSolo || !st.isHost || !room) return;
+        const curM = room.currentMonth, unlocked = mySeats.filter((s) => !lockedSeats.includes(s));
+        if (unlocked.length > 0) mpClient.submitRoleTurn(curM, Object.fromEntries(unlocked.map((s) => [s, seatDrafts[s]])));
+        mpClient.forceReveal(curM);
+      },
+      onExitRoleplay: () => (isSolo ? exitSoloMatch({ restoreBackup: true }) : leaveRoom?.()),
+      onInspectMonth: (idx) => openInspectModal?.(idx),
+    });
+    return true;
+  }
+
+  const getLobbyDraftConfig = () => (soloRp ? {
+    matchType: 'roleplay', scenarioId: soloRp.scenarioId, seed: soloRp.seed, fogMode: soloRp.fogMode, initialSeatId: activeSeatId,
+  } : null);
+
+  function getReviewProps(inMpMatch) {
+    if (soloRp) {
+      const nextSc = SCENARIOS[(SCENARIOS.findIndex((s) => s.id === soloRp.scenarioId) + 1) % SCENARIOS.length];
+      const nextSeat = SEAT_IDS[(SEAT_IDS.indexOf(activeSeatId) + 1) % SEAT_IDS.length];
+      return {
+        rpSelfSeatIds: [...soloPlayedSeats], onRpExit: () => exitSoloMatch({ restoreBackup: true }),
+        onRpRematch: () => startSoloMatch({ ...soloRp, seed: rollFreshRunSeed(soloRp.seed), initialSeatId: nextSeat }),
+        onNewRun: () => startSoloMatch({ ...soloRp, seed: rollFreshRunSeed(soloRp.seed), initialSeatId: activeSeatId }),
+        onReplay: () => startSoloMatch({ ...soloRp, initialSeatId: activeSeatId }),
+        onSwitchScenario: () => startSoloMatch({ ...soloRp, scenarioId: nextSc.id, seed: rollFreshRunSeed(nextSc.defaultSeed), initialSeatId: activeSeatId }),
+      };
+    }
+    if (!isMultiplayerRoleplay(inMpMatch)) return null;
+    const st = mpClient.getState(), cfg = st.room?.config || {};
+    return {
+      mpRoom: st.room, mpSelfId: st.playerId, mpIsHost: st.isHost, onMpOpenRoom: () => openModal?.(),
+      rpSelfSeatIds: getMpSelfSeats(st.room, st.playerId), onRpExit: () => leaveRoom?.(),
+      onRpRematch: () => (st.isHost ? mpClient.rematch({
+        matchType: 'roleplay', fogMode: cfg.fogMode, scenarioId: cfg.scenarioId,
+        seed: rollFreshRunSeed(cockpit.getRunInfo().seed || cfg.seed || 2026), paceMode: 'sync', timerSec: cfg.timerSec,
+      }) : openModal?.()),
+    };
+  }
+
+  return {
+    isSoloActive, isMultiplayerRoleplay, isActive, startSoloMatch, exitSoloMatch, swapSoloSeat,
+    enterMultiplayerRoom, handleRoleMonthRevealed, autoLockExpiredTurn, onRoomStateUpdated,
+    renderWorkbench, getLobbyDraftConfig, getReviewProps, reset: () => { soloRp = null; resetMatchState('sales'); },
+  };
+}

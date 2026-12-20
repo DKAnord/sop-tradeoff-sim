@@ -9,6 +9,7 @@ import {
   formatPct, formatSignedEur, formatSignedPct, formatUnits,
 } from './format.mjs';
 import { buildMpRoundStandingsHtml } from './mp-hud.mjs';
+import { buildRoleplayMonthRevealHtml } from './roleplay-reveal.mjs';
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 
@@ -26,14 +27,14 @@ export function buildWinnerRibbon(r) {
   const delta = Math.round(r.ebtDeltaVsBotEur ?? (pEbtVal - bEbtVal));
   const pEbt = formatCompactEur(pEbtVal, 2);
   const bEbt = formatCompactEur(bEbtVal, 2);
-  const mpHtml = buildMpStandingsSection(r);
+  const extraHtml = `${buildMpStandingsSection(r)}${r?.roleplayReport ? buildRoleplayMonthRevealHtml(r.roleplayReport, r.rpSelfSeatIds || []) : ''}`;
   if (Math.abs(delta) < 500) {
-    return `<div class="mc-winner-ribbon is-tie"><span>Dead heat with OR Bot this month</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>${mpHtml}`;
+    return `<div class="mc-winner-ribbon is-tie"><span>Dead heat with OR Bot this month</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>${extraHtml}`;
   }
   if (delta > 0) {
-    return `<div class="mc-winner-ribbon"><span>You beat OR Bot by +${formatEur(delta, 0)}</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>${mpHtml}`;
+    return `<div class="mc-winner-ribbon"><span>You beat OR Bot by +${formatEur(delta, 0)}</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>${extraHtml}`;
   }
-  return `<div class="mc-winner-ribbon is-loss"><span>OR Bot edged ahead by ${formatEur(Math.abs(delta), 0)}</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>${mpHtml}`;
+  return `<div class="mc-winner-ribbon is-loss"><span>OR Bot edged ahead by ${formatEur(Math.abs(delta), 0)}</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>${extraHtml}`;
 }
 
 export function buildRaceSection(r) {

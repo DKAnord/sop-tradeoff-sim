@@ -48,11 +48,12 @@ function boot() {
   let currentDepth = 'simple';
   let isGameFinished = false;
   let isDepthLockedSimple = false;
+  let isRoleplayActive = false;
   let sandbox = null;
   let cockpit = null;
 
   function syncDepthVisibility() {
-    depthSwitch.hidden = currentMode !== 'game' || isGameFinished;
+    depthSwitch.hidden = currentMode !== 'game' || isGameFinished || isRoleplayActive;
     depthDeep.disabled = isDepthLockedSimple;
     depthDeep.hidden = isDepthLockedSimple;
     depthDeep.title = isDepthLockedSimple ? 'Room locked to Executive Simple Only' : '';
@@ -95,7 +96,7 @@ function boot() {
   }
 
   function setDepth(depth) {
-    if (isGameFinished || (isDepthLockedSimple && depth === 'deep')) return;
+    if (isGameFinished || isRoleplayActive || (isDepthLockedSimple && depth === 'deep')) return;
     const next = depth === 'deep' ? 'deep' : 'simple';
     syncDepthButtons(next);
     cockpit?.setDepth(next);
@@ -120,7 +121,7 @@ function boot() {
     if (document.querySelector('[role="dialog"]')) return;
     if (e.key === '1') setMode('game');
     else if (e.key === '2') setMode('sandbox');
-    else if ((e.key === 'd' || e.key === 'D') && currentMode === 'game' && !isGameFinished && !isDepthLockedSimple) {
+    else if ((e.key === 'd' || e.key === 'D') && currentMode === 'game' && !isGameFinished && !isRoleplayActive && !isDepthLockedSimple) {
       setDepth(currentDepth === 'deep' ? 'simple' : 'deep');
     } else if (e.key === 't' || e.key === 'T') {
       const cur = html.getAttribute('data-theme');
@@ -142,8 +143,9 @@ function boot() {
     openBtnEl: mpOpenBtn,
     modalHostEl: mpModalHost,
     setAppMode: (mode) => setMode(mode),
-    onMpRuleChange: ({ depthLockedSimple }) => {
+    onMpRuleChange: ({ depthLockedSimple, roleplayActive }) => {
       isDepthLockedSimple = Boolean(depthLockedSimple);
+      isRoleplayActive = Boolean(roleplayActive);
       if (isDepthLockedSimple && currentDepth !== 'simple') syncDepthButtons('simple');
       syncDepthVisibility();
     },

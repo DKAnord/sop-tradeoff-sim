@@ -1,16 +1,18 @@
 /**
- * ChainCraft — Dual-Transport Real-Time Multiplayer Client
+ * ChainCraft — Dual-Transport Real-Time Multiplayer Client (Arena + 5-Seat Role-Play)
  * Connects to the Cloudflare Worker + Durable Object WebSocket relay (or custom LAN relay)
  * with automatic exponential reconnect and zero-config BroadcastChannel multi-tab fallback.
  */
+import {
+  PLAYER_ID_RE, VALID_SEATS, cleanText, isRoomFogActive, normalizeConfig, createLocalRoomEngine,
+} from './mp-local-bus.mjs';
 
+export { VALID_SEATS, isRoomFogActive };
 export const DEFAULT_RELAY_URL = 'wss://chaincraft-live.dkanord.workers.dev/ws';
 export const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const STORAGE_KEY = 'chaincraft_mp_identity_v1';
 const ROOM_CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
-const PLAYER_ID_RE = /^[a-zA-Z0-9_-]{6,40}$/;
-const VALID_TIMERS = new Set([0, 60, 90, 120]);
 const DEFAULT_BACKOFF_MS = [600, 1400, 3000];
 
 function randomBytes(len) {
@@ -20,8 +22,6 @@ function randomBytes(len) {
   return buf;
 }
 const randomHex = (byteLen) => Array.from(randomBytes(byteLen), (b) => b.toString(16).padStart(2, '0')).join('');
-const cleanText = (raw, maxLen = 24, fb = '') => String(raw ?? '').replace(/[\u0000-\u001F\u007F-\u009F]/g, '').trim().slice(0, maxLen) || fb;
-const clampNum = (val, fb = 0, min = -1e12, max = 1e12) => (Number.isFinite(Number(val)) ? Math.min(max, Math.max(min, Number(val))) : fb);
 
 export const generateRoomCode = () => Array.from(randomBytes(6), (b) => ROOM_CODE_CHARS[b & 31]).join('');
 export function normalizeRoomCode(raw) {
@@ -33,7 +33,9 @@ export function parseMultiplayerUrl(locationHrefOrSearch) {
   const raw = String(locationHrefOrSearch ?? '').trim();
   if (!raw) return { roomCode: null, relayUrl: null };
   try {
-    const params = raw.includes('://') || raw.startsWith('/') ? new URL(raw, 'http://localhost').searchParams : new URLSearchParams((raw.includes('?') ? raw.slice(raw.indexOf('?') + 1) : raw).split('#')[0]);
+    const params = raw.includes('://') || raw.startsWith('/')
+      ? new URL(raw, 'http://localhost').searchParams
+      : new URLSearchParams((raw.includes('?') ? raw.slice(raw.indexOf('?') + 1) : raw).split('#')[0]);
     const rel = String(params.get('relay') ?? '').trim();
     return { roomCode: normalizeRoomCode(params.get('room')), relayUrl: /^wss?:\/\/\S+$/i.test(rel) ? rel : null };
   } catch { return { roomCode: null, relayUrl: null }; }
@@ -50,117 +52,10 @@ export function buildInviteUrl(baseHref, roomCode, relayOverride = null) {
   return url.toString();
 }
 
-const normalizeConfig = (raw = {}, prev = {}) => ({
-  scenarioId: cleanText(raw?.scenarioId, 40, prev.scenarioId || 'balanced_year'),
-  seed: Math.trunc(clampNum(raw?.seed, prev.seed ?? 2026, 1, 2147483647)),
-  paceMode: raw?.paceMode === 'race' ? 'race' : raw?.paceMode === 'sync' ? 'sync' : (prev.paceMode || 'sync'),
-  depthRule: raw?.depthRule === 'simple' ? 'simple' : raw?.depthRule === 'any' ? 'any' : (prev.depthRule || 'any'),
-  timerSec: VALID_TIMERS.has(Number(raw?.timerSec)) ? Number(raw.timerSec) : (prev.timerSec ?? 0),
-});
-
-function createLocalRoomEngine(roomCode, hostSecret, initialConfig) {
-  const room = { roomCode, hostSecret, hostPlayerId: '', phase: 'lobby', currentMonth: 0, turnDeadlineMs: null, config: normalizeConfig(initialConfig), lastReveal: null, players: [], nextJoinOrder: 0 };
-  const resetPlayer = (p, mIdx = 0) => Object.assign(p, {
-    monthIndex: mIdx, readyForCurrentMonth: false, finished: false, cumEbtEur: 0, lastMonthEbtEur: 0,
-    serviceLevelPct: 0, peakWcEur: 0, co2Tonnes: 0, trust: 0, balancedScore: 0, rank: '', archetype: '', topPositive: '', topNegative: '', submissions: {},
-  });
-  const snapshot = () => {
-    const ordered = [...room.players].sort((a, b) => (room.phase === 'lobby' ? a.joinOrder - b.joinOrder : (b.balancedScore - a.balancedScore) || (b.cumEbtEur - a.cumEbtEur) || (a.joinOrder - b.joinOrder)));
-    return {
-      roomCode: room.roomCode, phase: room.phase, currentMonth: room.currentMonth, turnDeadlineMs: room.turnDeadlineMs,
-      hostPlayerId: room.hostPlayerId, config: { ...room.config }, lastReveal: room.lastReveal,
-      players: ordered.map(({ joinOrder, submissions, ...pub }) => ({ ...pub, isHost: pub.playerId === room.hostPlayerId })),
-    };
-  };
-  const applySub = (p, mIdx, sub) => {
-    if (sub) {
-      Object.assign(p, {
-        lastMonthEbtEur: sub.monthEbtEur, cumEbtEur: sub.cumEbtEur, serviceLevelPct: sub.serviceLevelPct, peakWcEur: sub.peakWcEur,
-        co2Tonnes: sub.co2Tonnes, trust: sub.trust, balancedScore: sub.balancedScore, topPositive: sub.topPositive, topNegative: sub.topNegative,
-        rank: sub.rank || p.rank, archetype: sub.archetype || p.archetype,
-      });
-    }
-    Object.assign(p, { monthIndex: Math.max(p.monthIndex, mIdx + 1), readyForCurrentMonth: false, finished: Boolean((sub && sub.finished) || Math.max(p.monthIndex, mIdx + 1) >= 12) });
-  };
-  const standings = (mIdx, includeSkipped) => room.players
-    .filter((p) => includeSkipped || p.submissions[mIdx])
-    .map((p) => {
-      const s = p.submissions[mIdx] || null;
-      return {
-        playerId: p.playerId, name: p.name, colorIdx: p.colorIdx, isHost: p.playerId === room.hostPlayerId, monthIndex: mIdx, skipped: !s,
-        monthEbtEur: s ? s.monthEbtEur : 0, lastMonthEbtEur: s ? s.monthEbtEur : 0, cumEbtEur: p.cumEbtEur, serviceLevelPct: p.serviceLevelPct,
-        peakWcEur: p.peakWcEur, co2Tonnes: p.co2Tonnes, trust: p.trust, balancedScore: p.balancedScore,
-        status: s ? s.status : 'skipped', topPositive: s ? s.topPositive : '', topNegative: s ? s.topNegative : '', rank: p.rank, archetype: p.archetype,
-      };
-    })
-    .sort((a, b) => (a.skipped !== b.skipped ? (a.skipped ? 1 : -1) : (b.monthEbtEur - a.monthEbtEur) || (b.balancedScore - a.balancedScore)))
-    .map((e, i) => ({ ...e, roundRank: i + 1 }));
-  const revealSync = (mIdx) => {
-    for (const p of room.players) applySub(p, mIdx, p.submissions[mIdx] || null);
-    const roundStandings = standings(mIdx, true);
-    const nextMonth = mIdx + 1;
-    const phase = nextMonth >= 12 ? 'finished' : 'playing';
-    Object.assign(room, { currentMonth: nextMonth, phase, turnDeadlineMs: phase === 'playing' && room.config.timerSec > 0 ? Date.now() + room.config.timerSec * 1000 : null, lastReveal: { monthIndex: mIdx, roundStandings } });
-    return [{ payload: { type: 'month_revealed', monthIndex: mIdx, roundStandings, room: snapshot() } }];
-  };
-  return function dispatch(senderId, msg) {
-    if (msg.type === 'create_room' || msg.type === 'join_room') {
-      const pid = String(msg.playerId || senderId || '').trim();
-      if (!PLAYER_ID_RE.test(pid)) return [];
-      let p = room.players.find((x) => x.playerId === pid);
-      if (!p) {
-        const joinOrder = room.nextJoinOrder++;
-        room.players.push(resetPlayer({ playerId: pid, name: cleanText(msg.name, 24, 'Planner'), colorIdx: joinOrder % 8, joinOrder, connected: true }, room.phase === 'playing' && room.config.paceMode === 'sync' ? room.currentMonth : 0));
-      } else { p.connected = true; if (msg.name) p.name = cleanText(msg.name, 24, p.name); }
-      if (msg.hostSecret === room.hostSecret) room.hostPlayerId = pid;
-      return [{ payload: { type: 'room_state', room: snapshot() } }];
-    }
-    if (msg.type === 'leave_room') {
-      const p = room.players.find((x) => x.playerId === senderId);
-      if (!p) return [];
-      p.connected = false;
-      const conn = room.players.filter((x) => x.connected);
-      return room.phase === 'playing' && room.config.paceMode === 'sync' && conn.length >= 1 && conn.every((x) => x.readyForCurrentMonth) ? revealSync(room.currentMonth) : [{ payload: { type: 'room_state', room: snapshot() } }];
-    }
-    if (['update_config', 'start_game', 'force_reveal', 'rematch'].includes(msg.type)) {
-      if (msg.hostSecret !== room.hostSecret) return [{ target: senderId, payload: { type: 'error', code: 'forbidden', message: 'Host authorization failed.' } }];
-      if (msg.type === 'update_config' && room.phase === 'lobby') { room.config = normalizeConfig(msg.config, room.config); return [{ payload: { type: 'room_state', room: snapshot() } }]; }
-      if (msg.type === 'start_game' || msg.type === 'rematch') {
-        room.config = normalizeConfig(msg.type === 'start_game' ? (msg.config || {}) : msg, room.config);
-        Object.assign(room, { phase: 'playing', currentMonth: 0, lastReveal: null, turnDeadlineMs: room.config.paceMode === 'sync' && room.config.timerSec > 0 ? Date.now() + room.config.timerSec * 1000 : null });
-        for (const p of room.players) resetPlayer(p, 0);
-        return [{ payload: { type: msg.type === 'start_game' ? 'game_started' : 'rematch_started', room: snapshot() } }];
-      }
-      return msg.type === 'force_reveal' && room.phase === 'playing' && room.config.paceMode === 'sync' && (msg.monthIndex === undefined || Number(msg.monthIndex) === room.currentMonth) ? revealSync(room.currentMonth) : [];
-    }
-    if (msg.type === 'submit_month') {
-      const p = room.players.find((x) => x.playerId === senderId);
-      const mIdx = Math.trunc(Number(msg.monthIndex));
-      if (!p || room.phase !== 'playing' || !Number.isInteger(mIdx) || mIdx < 0 || mIdx > 11) return [];
-      const s = msg.summary || {};
-      const sub = {
-        monthEbtEur: clampNum(s.monthEbtEur), cumEbtEur: clampNum(s.cumEbtEur), serviceLevelPct: clampNum(s.serviceLevelPct, 0, 0, 100),
-        peakWcEur: clampNum(s.peakWcEur), co2Tonnes: clampNum(s.co2Tonnes, 0, 0, 1e9), trust: clampNum(s.trust, 0, 0, 100),
-        balancedScore: clampNum(s.balancedScore, 0, -1000, 1000), status: cleanText(s.status, 32, 'ok'),
-        topPositive: cleanText(s.topPositive, 140), topNegative: cleanText(s.topNegative, 140),
-        rank: cleanText(s.rank, 16), archetype: cleanText(s.archetype, 48), finished: Boolean(s.finished),
-      };
-      if (room.config.paceMode === 'sync') {
-        if (mIdx !== room.currentMonth || p.readyForCurrentMonth) return [];
-        p.submissions[mIdx] = sub; p.readyForCurrentMonth = true;
-        const conn = room.players.filter((x) => x.connected);
-        return conn.length >= 1 && conn.every((x) => x.readyForCurrentMonth) ? revealSync(room.currentMonth) : [{ payload: { type: 'room_state', room: snapshot() } }];
-      }
-      p.submissions[mIdx] = sub; applySub(p, mIdx, sub);
-      room.currentMonth = Math.max(room.currentMonth, ...room.players.map((x) => x.monthIndex));
-      const conn = room.players.filter((x) => x.connected);
-      if (conn.length >= 1 && conn.every((x) => x.finished)) room.phase = 'finished';
-      const snap = snapshot();
-      return [{ payload: { type: 'room_state', room: snap } }, { target: senderId, payload: { type: 'month_revealed', monthIndex: mIdx, roundStandings: standings(mIdx, false), room: snap } }];
-    }
-    return [];
-  };
-}
+const buildWireConfig = (raw) => {
+  const norm = normalizeConfig(raw);
+  return VALID_SEATS.includes(raw?.initialSeatId) ? { ...norm, initialSeatId: raw.initialSeatId } : norm;
+};
 
 export function createMultiplayerClient(options = {}) {
   const baseRelayUrl = String(options.relayUrl || DEFAULT_RELAY_URL).trim();
@@ -223,7 +118,9 @@ export function createMultiplayerClient(options = {}) {
       emitState();
       if (msg.type === 'game_started') options.onGameStarted?.(msg.room, msg);
       else if (msg.type === 'month_revealed') options.onMonthRevealed?.({ monthIndex: msg.monthIndex, roundStandings: msg.roundStandings || [], room: msg.room });
-      else if (msg.type === 'rematch_started') options.onRematchStarted?.(msg.room, msg);
+      else if (msg.type === 'role_month_revealed') {
+        options.onRoleMonthRevealed?.({ monthIndex: msg.monthIndex, seatSubmissions: msg.seatSubmissions || {}, fogWasActive: Boolean(msg.fogWasActive), room: msg.room });
+      } else if (msg.type === 'rematch_started') options.onRematchStarted?.(msg.room, msg);
       settlePending();
     }
   }
@@ -339,7 +236,7 @@ export function createMultiplayerClient(options = {}) {
     emitState();
     const effectiveName = identity.playerName || cleanText(name, 24, 'Planner');
     const initialMsg = mode === 'host'
-      ? { type: 'create_room', roomCode: code, playerId: identity.playerId, reconnectToken: identity.reconnectToken, hostSecret, name: effectiveName, config: normalizeConfig(config) }
+      ? { type: 'create_room', roomCode: code, playerId: identity.playerId, reconnectToken: identity.reconnectToken, hostSecret, name: effectiveName, config: buildWireConfig(config) }
       : { type: 'join_room', roomCode: code, playerId: identity.playerId, reconnectToken: identity.reconnectToken, ...(hostSecret ? { hostSecret } : {}), name: effectiveName };
     const promise = new Promise((resolve) => { pendingResolve = resolve; });
     if (WsCtor) openWebSocketSession(seq, mode, code, initialMsg, 0, false);
@@ -360,6 +257,21 @@ export function createMultiplayerClient(options = {}) {
     submitMonth: (monthIndex, summary) => sendCommand({ type: 'submit_month', monthIndex, summary }),
     forceReveal: (monthIndex) => sendCommand(withHostSecret({ type: 'force_reveal', ...(monthIndex !== undefined ? { monthIndex } : {}) })),
     rematch: (opts = {}) => sendCommand(withHostSecret({ type: 'rematch', ...opts })),
+    claimSeat: (seatId, action = 'claim', targetPlayerId = null) => {
+      const hs = identity.hostSecrets[state.roomCode];
+      return sendCommand({
+        type: 'claim_seat', seatId, action: action === 'release' ? 'release' : 'claim',
+        ...(targetPlayerId ? { targetPlayerId } : {}), ...(hs ? { hostSecret: hs } : {}),
+      });
+    },
+    toggleFog: (fogOverride = null) => sendCommand(withHostSecret({
+      type: 'toggle_fog', fogOverride: fogOverride === 'fog' || fogOverride === 'clear' ? fogOverride : null,
+    })),
+    sendRoleDraft: (monthIndex, seatId, decision) => sendCommand({ type: 'draft_role', monthIndex, seatId, decision: decision || {} }),
+    submitRoleTurn: (monthIndex, seatDecisions = {}, teamSummary = null) => sendCommand({
+      type: 'submit_role_turn', monthIndex, seatDecisions: seatDecisions || {}, ...(teamSummary ? { summary: teamSummary } : {}),
+    }),
+    sendTeamMetrics: (monthIndex, summary = {}) => sendCommand({ type: 'team_metrics', monthIndex, summary }),
     leaveRoom() {
       closeTransports(true);
       state = { status: 'idle', transport: null, roomCode: null, isHost: false, playerId: identity.playerId, room: null, error: null };

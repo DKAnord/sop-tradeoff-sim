@@ -1,7 +1,7 @@
 /**
- * ChainCraft — Real-Time Multiplayer Match Coordinator
+ * ChainCraft — Real-Time Multiplayer & Role-Play Match Coordinator
  * Bridges createMultiplayerClient, Lobby/QR Invite Modal, Topbar Trigger,
- * Live Arena HUD, 250ms Turn Timer, Sync Anti-Spoiler Lock-In, and Solo Isolation.
+ * Live Arena HUD, 5-Seat Role-Play Controller, 250ms Turn Timer, and Solo Isolation.
  */
 
 import { commitIbpMonth } from '../engine/ibp-cycle.mjs';
@@ -11,6 +11,7 @@ import { buildInviteUrl, createMultiplayerClient, parseMultiplayerUrl } from '..
 import { closeMpLobbyModal, renderMpLobbyModal } from './mp-lobby-modal.mjs';
 import { buildMpArenaBarHtml, syncTopbarMpButton } from './mp-hud.mjs';
 import { buildMpStandingsSection } from './month-close-cards.mjs';
+import { createRoleplayController } from './roleplay-controller.mjs';
 
 function patchOpenMonthStandings(cockpit, monthIdx, roundStandings, selfId) {
   const { rootEl, ui } = cockpit.getHandles?.() || {};
@@ -29,15 +30,12 @@ function patchOpenMonthStandings(cockpit, monthIdx, roundStandings, selfId) {
   else modalEl.querySelector('.mc-winner-ribbon')?.insertAdjacentHTML('afterend', html);
 }
 
-function formatTimerText(secRaw) {
+const formatTimerText = (secRaw) => {
   const sec = Math.max(0, Math.ceil(Number(secRaw) || 0));
   return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
-}
+};
 
-function formatDriverSummary(drv) {
-  if (!drv) return '';
-  return typeof drv === 'object' ? `${drv.lever || 'Driver'}: ${drv.title || ''}`.trim().slice(0, 140) : String(drv).slice(0, 140);
-}
+const formatDriverSummary = (drv) => (!drv ? '' : (typeof drv === 'object' ? `${drv.lever || 'Driver'}: ${drv.title || ''}`.trim().slice(0, 140) : String(drv).slice(0, 140)));
 
 function enrichMonthResultBot(res) {
   if (!res?.monthResult?.bot || !res?.game?.bot) return;
@@ -46,8 +44,7 @@ function enrichMonthResultBot(res) {
 }
 
 function buildSubmitSummary(res) {
-  const act = summarizeIbpActor(res.game.human);
-  const p = res.monthResult?.player || {};
+  const act = summarizeIbpActor(res.game.human), p = res.monthResult?.player || {};
   const attr = res.monthResult?.attribution || res.monthResult?.decisionPostMortem || {};
   return {
     monthEbtEur: p.ebtEur ?? 0, cumEbtEur: res.game.human.cumEbtEur, serviceLevelPct: act.serviceLevelPct,
@@ -78,13 +75,12 @@ function buildInitialRaceStandings(room, selfId, monthIdx, summary) {
 
 export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode, onMpRuleChange } = {}) {
   const bootHref = typeof window !== 'undefined' ? window.location.href : '';
-  const initialUrl = parseMultiplayerUrl(bootHref);
-  const relayOverride = initialUrl.relayUrl || null;
+  const initialUrl = parseMultiplayerUrl(bootHref), relayOverride = initialUrl.relayUrl || null;
 
   let prefillCode = initialUrl.roomCode || '';
-  let modalOpen = false, modalTab = prefillCode ? 'join' : 'host';
+  let modalOpen = false, modalTab = prefillCode ? 'join' : 'host', modalMatchType = null;
   let inMpMatch = false, standingsExpanded = false, pendingSyncTurn = null;
-  let timerIntervalId = 0, autoCommittedMonth = -1;
+  let timerIntervalId = 0, autoCommittedMonth = -1, rpController = null;
 
   function syncUrlRoom(roomCode) {
     if (typeof window === 'undefined' || !window.history?.replaceState) return;
@@ -95,18 +91,19 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
     } catch { /* ignore history restrictions */ }
   }
 
-  function getCountdownSec(room) {
-    if (!room || room.phase !== 'playing' || !Number.isFinite(Number(room.turnDeadlineMs)) || !room.turnDeadlineMs) return null;
-    return Math.max(0, Math.ceil((Number(room.turnDeadlineMs) - Date.now()) / 1000));
-  }
+  const getCountdownSec = (room) => (!room || room.phase !== 'playing' || !Number.isFinite(Number(room.turnDeadlineMs)) || !room.turnDeadlineMs
+    ? null : Math.max(0, Math.ceil((Number(room.turnDeadlineMs) - Date.now()) / 1000)));
 
-  function isDepthLockedSimple() {
+  const isDepthLockedSimple = () => {
     const room = mpClient.getState().room;
-    return Boolean(inMpMatch && room && room.phase !== 'lobby' && room.config?.depthRule === 'simple');
-  }
+    return Boolean(inMpMatch && room && room.phase !== 'lobby' && room.config?.matchType !== 'roleplay' && room.config?.depthRule === 'simple');
+  };
+
+  const syncRules = () => onMpRuleChange?.({ depthLockedSimple: isDepthLockedSimple(), roleplayActive: Boolean(rpController?.isActive(inMpMatch)) });
+  const syncTopbar = () => syncTopbarMpButton(openBtnEl, { ...mpClient.getState(), soloRoleplay: Boolean(rpController?.isSoloActive()) });
 
   function isTurnLocked() {
-    if (!inMpMatch) return false;
+    if (!inMpMatch || rpController?.isActive(inMpMatch)) return false;
     const st = mpClient.getState(), room = st.room;
     if (!room || room.phase !== 'playing' || room.config?.paceMode === 'race') return false;
     const curM = cockpit.getRunInfo().monthIndex;
@@ -135,7 +132,8 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
       }
       if (sec <= 0) {
         const info = cockpit.getRunInfo(), curMonth = Number(rm.currentMonth) || 0;
-        if (!info.finished && info.monthIndex === curMonth && !isTurnLocked() && autoCommittedMonth !== curMonth) {
+        if (rm.config?.matchType === 'roleplay') rpController?.autoLockExpiredTurn(curMonth);
+        else if (!info.finished && info.monthIndex === curMonth && !isTurnLocked() && autoCommittedMonth !== curMonth) {
           autoCommittedMonth = curMonth;
           cockpit.commitCurrentTurn();
         }
@@ -143,100 +141,95 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
     }, 250);
   }
 
-  function getLiveBotSummary(game) {
-    if (!game?.bot) return null;
-    if ((game.monthIndex || 0) <= 0 && !game.finished) {
-      return { name: 'Shadow OR Bot', cumEbtEur: 0, serviceLevelPct: 0, co2Tonnes: 0, trust: Math.round(game.bot.trust || 72), balancedScore: 0 };
-    }
-    return summarizeIbpActor(game.bot);
-  }
+  const getLiveBotSummary = (game) => (!game?.bot ? null : ((game.monthIndex || 0) <= 0 && !game.finished
+    ? { name: 'Shadow OR Bot', cumEbtEur: 0, serviceLevelPct: 0, co2Tonnes: 0, trust: Math.round(game.bot.trust || 72), balancedScore: 0 }
+    : summarizeIbpActor(game.bot)));
 
   function renderModal() {
     if (!modalOpen || !modalHostEl) return;
-    const st = mpClient.getState(), runInfo = cockpit.getRunInfo();
+    const st = mpClient.getState(), runInfo = cockpit.getRunInfo(), soloDraft = rpController?.getLobbyDraftConfig();
     const baseHref = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
     const inviteUrl = st.room ? buildInviteUrl(baseHref, st.room.roomCode, relayOverride) : null;
     renderMpLobbyModal(modalHostEl, {
       room: st.room, status: st.status, transport: st.transport, playerId: st.playerId, isHost: st.isHost,
       playerName: mpClient.getIdentity().playerName, prefillCode, tab: modalTab,
+      matchType: modalMatchType || soloDraft?.matchType || 'arena', draftConfig: soloDraft,
+      soloRoleplay: Boolean(rpController?.isSoloActive()),
       scenarioId: runInfo.scenarioId, seed: runInfo.seed, inviteUrl, error: st.error, onClose: closeModal,
       onCreateRoom: async ({ name, config }) => {
         prefillCode = '';
+        if (rpController?.isSoloActive()) rpController.exitSoloMatch({ restoreBackup: true });
         const res = await mpClient.hostRoom({ name, config, relayOverride });
         if (res.room) syncUrlRoom(res.room.roomCode);
       },
       onJoinRoom: async ({ roomCode, name }) => {
+        if (rpController?.isSoloActive()) rpController.exitSoloMatch({ restoreBackup: true });
         const res = await mpClient.joinRoom({ roomCode, name, relayOverride });
         if (!res.room) return;
-        prefillCode = '';
-        syncUrlRoom(res.room.roomCode);
+        prefillCode = ''; syncUrlRoom(res.room.roomCode);
         if (res.room.phase !== 'lobby') {
           const me = (res.room.players || []).find((p) => p.playerId === res.playerId);
-          const targetMonth = res.room.phase === 'finished' ? 12
-            : (res.room.config?.paceMode === 'sync' ? (Number(res.room.currentMonth) || 0) : (Number(me?.monthIndex) || 0));
+          const isSync = res.room.config?.matchType === 'roleplay' || res.room.config?.paceMode === 'sync';
+          const targetMonth = res.room.phase === 'finished' ? 12 : (isSync ? (Number(res.room.currentMonth) || 0) : (Number(me?.monthIndex) || 0));
           enterMatchFromRoom(res.room, { targetMonth });
         }
       },
-      onLeaveRoom: leaveRoom,
-      onStartGame: () => mpClient.startGame(),
+      onStartSoloRoleplay: (opts) => rpController?.startSoloMatch(opts),
+      onSwapSoloSeat: (seatId) => rpController?.swapSoloSeat(seatId),
+      onClaimSeat: (seatId, action) => mpClient.claimSeat(seatId, action),
+      onLeaveRoom: leaveRoom, onStartGame: () => mpClient.startGame(),
       onResume: () => { closeModal(); setAppMode?.('game'); },
       onForceReveal: () => { mpClient.forceReveal(st.room?.currentMonth); closeModal(); },
     });
   }
 
-  function openModal({ tab } = {}) { if (tab) modalTab = tab; modalOpen = true; renderModal(); }
-  function closeModal() { modalOpen = false; closeMpLobbyModal(modalHostEl); }
+  function openModal({ tab, matchType } = {}) { if (tab) modalTab = tab; modalMatchType = matchType || null; modalOpen = true; renderModal(); }
+  function closeModal() { modalOpen = false; modalMatchType = null; closeMpLobbyModal(modalHostEl); }
 
   function enterMatchFromRoom(room, { targetMonth = 0 } = {}) {
     if (!room) return;
-    if (!inMpMatch) cockpit.backupSoloSession();
+    if (!inMpMatch && !rpController?.isSoloActive()) cockpit.backupSoloSession();
     inMpMatch = true; pendingSyncTurn = null; autoCommittedMonth = -1;
-    closeModal();
-    const forceSimple = room.config?.depthRule === 'simple';
-    onMpRuleChange?.({ depthLockedSimple: forceSimple });
-    setAppMode?.('game');
-    cockpit.enterMpMatch({ scenarioId: room.config?.scenarioId, seed: room.config?.seed, targetMonth, forceSimple });
-    syncTopbarMpButton(openBtnEl, mpClient.getState());
-    syncTurnTimer();
+    const isRp = room.config?.matchType === 'roleplay';
+    const initialGame = isRp ? rpController.enterMultiplayerRoom(room, mpClient.getState().playerId, { targetMonth }) : null;
+    if (!isRp) rpController?.reset();
+    closeModal(); syncRules(); setAppMode?.('game');
+    cockpit.enterMpMatch({ scenarioId: room.config?.scenarioId, seed: room.config?.seed, targetMonth, forceSimple: !isRp && room.config?.depthRule === 'simple', initialGame });
+    syncTopbar(); syncTurnTimer();
   }
 
   function leaveRoom() {
     const wasInMatch = inMpMatch;
     stopTurnTimer();
     inMpMatch = false; pendingSyncTurn = null; standingsExpanded = false; autoCommittedMonth = -1; prefillCode = '';
-    mpClient.leaveRoom();
-    syncUrlRoom(null);
-    closeModal();
-    onMpRuleChange?.({ depthLockedSimple: false });
-    if (wasInMatch) cockpit.exitMpMatch();
-    else cockpit.patchArenaBar();
-    syncTopbarMpButton(openBtnEl, mpClient.getState());
+    rpController?.reset(); mpClient.leaveRoom(); syncUrlRoom(null); closeModal(); syncRules();
+    if (wasInMatch) cockpit.exitMpMatch(); else cockpit.patchArenaBar();
+    syncTopbar();
   }
 
   const mpClient = createMultiplayerClient({
     ...(relayOverride ? { relayUrl: relayOverride } : {}),
     onStateChange: (st) => {
-      syncTopbarMpButton(openBtnEl, st);
+      syncTopbar();
       if (st.room?.roomCode) syncUrlRoom(st.room.roomCode);
       if (modalOpen) renderModal();
       if (inMpMatch) {
-        onMpRuleChange?.({ depthLockedSimple: isDepthLockedSimple() });
-        syncTurnTimer();
+        syncRules(); syncTurnTimer();
         if (cockpit.getRunInfo().finished) cockpit.patchReviewPodium();
+        else if (rpController?.isMultiplayerRoleplay(inMpMatch)) rpController.onRoomStateUpdated(cockpit.getHandles?.().rootEl);
         else cockpit.patchArenaBar();
       }
     },
     onGameStarted: (room) => enterMatchFromRoom(room, { targetMonth: 0 }),
     onRematchStarted: (room) => enterMatchFromRoom(room, { targetMonth: 0 }),
+    onRoleMonthRevealed: (evt) => { if (inMpMatch) { syncTurnTimer(); rpController?.handleRoleMonthRevealed(evt); } },
     onMonthRevealed: ({ monthIndex, roundStandings, room }) => {
-      if (!inMpMatch) return;
+      if (!inMpMatch || room?.config?.matchType === 'roleplay') return;
       const st = mpClient.getState();
       if (room?.config?.paceMode === 'race') { patchOpenMonthStandings(cockpit, monthIndex, roundStandings, st.playerId); return; }
-      autoCommittedMonth = -1;
-      syncTurnTimer();
+      autoCommittedMonth = -1; syncTurnTimer();
       if (pendingSyncTurn && pendingSyncTurn.monthIndex === monthIndex) {
-        const { res, carryProps } = pendingSyncTurn;
-        pendingSyncTurn = null;
+        const { res, carryProps } = pendingSyncTurn; pendingSyncTurn = null;
         if (res.monthResult) { res.monthResult.mpRoundStandings = roundStandings; res.monthResult.mpSelfId = st.playerId; }
         cockpit.applyMpCommittedTurn(res, carryProps, { openModal: true });
         return;
@@ -245,27 +238,27 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
       if (!pendingSyncTurn && !info.finished && info.monthIndex === monthIndex) {
         const { tailCutPct, npiGate, prepackRatio, customerPolicy, customerPriorities } = info.decision;
         const carryProps = { tailCutPct, npiGate, prepackRatio, customerPolicy, customerPriorities };
-        const res = commitIbpMonth(info.game, info.decision);
-        enrichMonthResultBot(res);
+        const res = commitIbpMonth(info.game, info.decision); enrichMonthResultBot(res);
         if (res.monthResult) { res.monthResult.mpRoundStandings = roundStandings; res.monthResult.mpSelfId = st.playerId; }
         cockpit.applyMpCommittedTurn(res, carryProps, { openModal: true });
       }
     },
   });
 
+  rpController = createRoleplayController({
+    cockpit, mpClient, getCountdownSec, openModal, closeModal, leaveRoom, setAppMode, syncRules, syncTopbar,
+  });
+
   cockpit.attachMultiplayer({
-    isMatchActive: () => inMpMatch, isDepthLockedSimple, isTurnLocked,
-    getMetaLock: () => {
-      const rm = mpClient.getState().room;
-      return inMpMatch && rm ? { roomCode: rm.roomCode, seed: rm.config?.seed } : null;
-    },
+    isMatchActive: () => inMpMatch || rpController.isSoloActive(), isDepthLockedSimple, isTurnLocked,
+    renderRoleplay: (rootEl, ui, openInspectModal) => rpController.renderWorkbench(rootEl, ui, openInspectModal, inMpMatch),
+    getMetaLock: () => { const rm = mpClient.getState().room; return inMpMatch && rm ? { roomCode: rm.roomCode, seed: rm.config?.seed } : null; },
     renderArenaBar: (rootEl, game) => {
       const host = rootEl.querySelector('#mp-arena-host');
       if (!host) return;
       const st = mpClient.getState();
-      const html = inMpMatch && st.room && st.room.phase !== 'lobby'
-        ? buildMpArenaBarHtml(st, { countdownSec: getCountdownSec(st.room), expanded: standingsExpanded, localLockedIn: isTurnLocked(), botSummary: getLiveBotSummary(game) })
-        : '';
+      const show = inMpMatch && !rpController.isActive(inMpMatch) && st.room && st.room.phase !== 'lobby';
+      const html = show ? buildMpArenaBarHtml(st, { countdownSec: getCountdownSec(st.room), expanded: standingsExpanded, localLockedIn: isTurnLocked(), botSummary: getLiveBotSummary(game) }) : '';
       host.innerHTML = html; host.hidden = !html;
       if (!html) return;
       host.querySelector('#mp-toggle-standings')?.addEventListener('click', () => { standingsExpanded = !standingsExpanded; cockpit.patchArenaBar(); });
@@ -273,39 +266,34 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
       host.querySelector('#mp-force-reveal')?.addEventListener('click', () => mpClient.forceReveal(st.room?.currentMonth));
     },
     getReviewProps: () => {
+      const rpProps = rpController.getReviewProps(inMpMatch);
+      if (rpProps) return rpProps;
       const st = mpClient.getState();
       if (!inMpMatch || !st.room) return null;
       return {
         mpRoom: st.room, mpSelfId: st.playerId, mpIsHost: st.isHost, onMpOpenRoom: () => openModal(),
         onMpRematch: () => {
           const cfg = st.room.config || {};
-          mpClient.rematch({
-            scenarioId: cfg.scenarioId, seed: rollFreshRunSeed(cockpit.getRunInfo().seed || cfg.seed || 2026),
-            paceMode: cfg.paceMode, depthRule: cfg.depthRule, timerSec: cfg.timerSec,
-          });
+          mpClient.rematch({ scenarioId: cfg.scenarioId, seed: rollFreshRunSeed(cockpit.getRunInfo().seed || cfg.seed || 2026), paceMode: cfg.paceMode, depthRule: cfg.depthRule, timerSec: cfg.timerSec });
         },
       };
     },
     onCommitTurn: (game, decision, carryProps) => {
       const st = mpClient.getState(), room = st.room;
-      if (!inMpMatch || !room || room.phase !== 'playing') return false;
-      const m = game.monthIndex, res = commitIbpMonth(game, decision);
-      enrichMonthResultBot(res);
+      if (!inMpMatch || !room || room.phase !== 'playing' || room.config?.matchType === 'roleplay') return false;
+      const m = game.monthIndex, res = commitIbpMonth(game, decision); enrichMonthResultBot(res);
       const summary = buildSubmitSummary(res);
       if (room.config?.paceMode === 'race') {
         if (res.monthResult) { res.monthResult.mpRoundStandings = buildInitialRaceStandings(room, st.playerId, m, summary); res.monthResult.mpSelfId = st.playerId; }
-        cockpit.applyMpCommittedTurn(res, carryProps, { openModal: true });
-        mpClient.submitMonth(m, summary);
-        return true;
+        cockpit.applyMpCommittedTurn(res, carryProps, { openModal: true }); mpClient.submitMonth(m, summary); return true;
       }
-      pendingSyncTurn = { monthIndex: m, res, carryProps };
-      mpClient.submitMonth(m, summary);
+      pendingSyncTurn = { monthIndex: m, res, carryProps }; mpClient.submitMonth(m, summary);
       if (pendingSyncTurn && pendingSyncTurn.monthIndex === m) cockpit.rerender();
       return true;
     },
   });
 
-  syncTopbarMpButton(openBtnEl, mpClient.getState());
+  syncTopbar();
   openBtnEl?.addEventListener('click', () => openModal());
   if (prefillCode) openModal({ tab: 'join' });
 

@@ -98,13 +98,27 @@ export function buildTopbarMpButtonHtml(mpState) {
     const roomCode = escapeHtml(rawCode);
     const players = Array.isArray(room?.players) ? room.players : [];
     const playerCount = Math.max(1, players.length);
-    const myRank = room && room.phase !== 'lobby' ? findPlayerRank(players, mpState?.playerId) : null;
+    const isRoleplay = room?.config?.matchType === 'roleplay';
+    const myRank = !isRoleplay && room && room.phase !== 'lobby' ? findPlayerRank(players, mpState?.playerId) : null;
     const dotCls = status === 'reconnecting' ? 'mp-live-dot is-warn' : 'mp-live-dot';
+    const labelTxt = isRoleplay
+      ? `${roomCode} · Role-Play`
+      : `${roomCode} · ${playerCount}P${myRank ? ` · #${myRank}` : ''}`;
     return {
-      html: `<span class="${dotCls}" aria-hidden="true"></span><span class="tabular">${roomCode} · ${playerCount}P${myRank ? ` · #${myRank}` : ''}</span>`,
+      html: `<span class="${dotCls}" aria-hidden="true"></span><span class="tabular">${labelTxt}</span>`,
       className: `icon-btn mp-open-btn is-live${status === 'reconnecting' ? ' is-reconnecting' : ''}`,
       isLive: true,
-      ariaLabel: `Live room ${rawCode}, ${playerCount} ${playerCount === 1 ? 'player' : 'players'}${myRank ? `, rank #${myRank}` : ''}`,
+      ariaLabel: isRoleplay
+        ? `Live role-play room ${rawCode}, ${playerCount} ${playerCount === 1 ? 'player' : 'players'}`
+        : `Live room ${rawCode}, ${playerCount} ${playerCount === 1 ? 'player' : 'players'}${myRank ? `, rank #${myRank}` : ''}`,
+    };
+  }
+  if (mpState?.soloRoleplay) {
+    return {
+      html: '<span class="mp-live-dot" aria-hidden="true"></span><span>Solo Role-Play</span>',
+      className: 'icon-btn mp-open-btn is-live',
+      isLive: true,
+      ariaLabel: 'Solo Role-Play active — switch seat or host a live multiplayer room',
     };
   }
   if (status === 'connecting') {

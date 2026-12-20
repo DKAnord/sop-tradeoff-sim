@@ -344,16 +344,17 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
         onInspectMonth: (idx) => openInspectModal(idx),
         ...(mpHooks?.getReviewProps?.() || {}),
       });
-    } else if (ui.depth === 'deep') renderDeep();
+    } else if (mpHooks?.renderRoleplay?.(rootEl, ui, openInspectModal)) { /* Role-Play Workbench */ }
+    else if (ui.depth === 'deep') renderDeep();
     else renderSimple();
     syncModal();
   }
 
-  function enterMpMatch({ scenarioId, seed, targetMonth = 0, forceSimple = false } = {}) {
+  function enterMpMatch({ scenarioId, seed, targetMonth = 0, forceSimple = false, initialGame = null } = {}) {
     clearConfirm();
     const sc = SCENARIOS.find((s) => s.id === scenarioId) || SCENARIOS[0], cleanSeed = parseValidSeed(seed) ?? sc.defaultSeed;
-    let g = createIbpGame({ scenarioId: sc.id, seed: cleanSeed });
-    while (g.monthIndex < Math.min(12, Math.max(0, Number(targetMonth) || 0)) && !g.finished) g = commitIbpMonth(g, getDefaultMonthDecision(g)).game;
+    let g = initialGame || createIbpGame({ scenarioId: sc.id, seed: cleanSeed });
+    while (!initialGame && g.monthIndex < Math.min(12, Math.max(0, Number(targetMonth) || 0)) && !g.finished) g = commitIbpMonth(g, getDefaultMonthDecision(g)).game;
     Object.assign(ui, {
       scenarioId: sc.id, seed: cleanSeed, seedError: '', game: g, depth: forceSimple ? 'simple' : ui.depth,
       adoptedPackageId: null, stage: 1, dirty: false, selectedNodeId: null, lastMonthResult: g.monthResults?.at(-1) || null,
@@ -380,6 +381,6 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
       render(); window.scrollTo(0, 0);
     },
     patchArenaBar: () => mpHooks?.renderArenaBar?.(rootEl, ui.game),
-    patchReviewPodium: () => { if (ui.game.finished) syncReviewMpPodium(rootEl, { ...(mpHooks?.getReviewProps?.() || {}), botSummary: ui.game.review?.bot || null }); },
+    patchReviewPodium: () => { if (ui.game.finished) syncReviewMpPodium(rootEl, { ...(mpHooks?.getReviewProps?.() || {}), botSummary: ui.game.review?.bot || null, rpSummary: ui.game.roleplayLog?.length ? ui.game.roleplaySummary : null }); },
   };
 }

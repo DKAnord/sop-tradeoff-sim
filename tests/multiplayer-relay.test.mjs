@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startLocalRelayServer } from '../relay/local-ws-relay.mjs';
+import { createMultiplayerClient } from '../src/engine/mp-client.mjs';
 
 function connectClient(wsUrl, roomCode) {
   return new Promise((resolve, reject) => {
@@ -51,10 +52,8 @@ test('HTTP /health, CORS preflight, and room code / upgrade validation', async (
 
   const badRoom = await fetch(`${relay.httpUrl}/ws?room=BAD01I`);
   assert.equal(badRoom.status, 400);
-
   const noUpgrade = await fetch(`${relay.httpUrl}/ws?room=K7M4P2`);
   assert.equal(noUpgrade.status, 426);
-
   const missing = await fetch(`${relay.httpUrl}/unknown`);
   assert.equal(missing.status, 404);
 });
@@ -274,5 +273,83 @@ test('Ephemeral TTL auto-cleanup self-destructs room state & host reclaim via jo
   assert.equal(relay.rooms.has('EPHE26'), false);
   await h1.close();
   await h2.close();
+});
+
+test('4-player Role-Play WebSocket & BroadcastChannel client: seats, wire-level fog, 3-human + 2-AI barrier, toggle_fog, force_reveal & rematch', async (t) => {
+  const relay = await startLocalRelayServer();
+  t.after(() => relay.close());
+  const [host, ops, log, obs] = await Promise.all(['RPLY26', 'RPLY26', 'RPLY26', 'RPLY26'].map((c) => connectClient(relay.wsUrl, c)));
+  t.after(async () => { await Promise.all([host.close(), ops.close(), log.close(), obs.close()]); });
+
+  host.send({ type: 'create_room', playerId: 'rp_host_1', reconnectToken: 'tok_rp_host_1', hostSecret: 'rp_secret_key', name: 'Sofia', config: { matchType: 'roleplay', fogMode: 'workshop_arc', seed: 3131 } });
+  const s0 = await host.nextMsg((m) => m.type === 'room_state');
+  assert.equal(s0.room.seats.sales, 'rp_host_1');
+  assert.equal(s0.room.fogActive, true);
+
+  ops.send({ type: 'join_room', playerId: 'rp_ops_02', reconnectToken: 'tok_rp_ops_02', name: 'Marcus' });
+  await host.nextMsg((m) => m.type === 'room_state' && m.room.players.length === 2);
+  log.send({ type: 'join_room', playerId: 'rp_log_03', reconnectToken: 'tok_rp_log_03', name: 'Elena' });
+  await host.nextMsg((m) => m.type === 'room_state' && m.room.players.length === 3);
+  obs.send({ type: 'join_room', playerId: 'rp_obs_04', reconnectToken: 'tok_rp_obs_04', name: 'Observer' });
+  const all4 = await host.nextMsg((m) => m.type === 'room_state' && m.room.players.length === 4);
+  assert.deepEqual(all4.room.seats, { portfolio: null, sales: 'rp_host_1', operations: 'rp_ops_02', logistics: 'rp_log_03', customer: 'rp_obs_04' });
+
+  obs.send({ type: 'claim_seat', seatId: 'customer', action: 'release' });
+  await host.nextMsg((m) => m.type === 'room_state' && m.room.seats.customer === null);
+  host.send({ type: 'claim_seat', seatId: 'portfolio', action: 'claim' });
+  await host.nextMsg((m) => m.type === 'room_state' && m.room.seats.portfolio === 'rp_host_1');
+  host.send({ type: 'claim_seat', seatId: 'portfolio', action: 'release' });
+  await host.nextMsg((m) => m.type === 'room_state' && m.room.seats.portfolio === null);
+
+  host.send({ type: 'start_game', hostSecret: 'rp_secret_key' });
+  await Promise.all([host, ops, log, obs].map((c) => c.nextMsg((m) => m.type === 'game_started')));
+
+  host.send({ type: 'draft_role', monthIndex: 0, seatId: 'sales', decision: { patch: { salesWeightPct: 82, autoDebias: false }, rationaleId: 'chase_upside', rationaleText: 'Push promo' } });
+  assert.deepEqual((await ops.nextMsg((m) => m.type === 'room_state')).room.roleDrafts, {});
+
+  host.send({ type: 'submit_role_turn', monthIndex: 0, seatDecisions: { sales: { patch: { salesWeightPct: 80, autoDebias: false }, rationaleId: 'chase_upside', rationaleText: 'Promo target' } } });
+  ops.send({ type: 'submit_role_turn', monthIndex: 0, seatDecisions: { operations: { patch: { opsResponseId: 'ration_defer', pullForwardPct: 0 }, rationaleId: 'guard_cogs' } } });
+  const held = await obs.nextMsg((m) => m.type === 'room_state' && m.room.lockedSeats.length === 2);
+  assert.deepEqual(held.room.lockedSeats, ['sales', 'operations']);
+  assert.deepEqual(held.room.roleDrafts, {});
+
+  log.send({ type: 'submit_role_turn', monthIndex: 0, seatDecisions: { logistics: { patch: { airChasePct: 16, hubShiftPct: 6 }, rationaleId: 'bridge_transit' } } });
+  const [revH, revObs] = await Promise.all([host.nextMsg((m) => m.type === 'role_month_revealed'), obs.nextMsg((m) => m.type === 'role_month_revealed')]);
+  assert.equal(revH.fogWasActive && revObs.room.currentMonth === 1 && revH.seatSubmissions.logistics.patch.airChasePct === 16, true);
+
+  host.send({ type: 'team_metrics', monthIndex: 0, summary: { cumEbtEur: 164_000, balancedScore: 74, lastCollisionTitle: 'Cost-Saving Boomerang' } });
+  assert.equal((await obs.nextMsg((m) => m.type === 'room_state' && m.room.teamSummary?.cumEbtEur === 164_000)).room.teamSummary.lastCollisionTitle, 'Cost-Saving Boomerang');
+  host.send({ type: 'toggle_fog', hostSecret: 'rp_secret_key', fogOverride: 'clear' });
+  await ops.nextMsg((m) => m.type === 'room_state' && m.room.fogActive === false);
+  ops.send({ type: 'draft_role', monthIndex: 1, seatId: 'operations', decision: { patch: { pullForwardPct: 14 }, rationaleId: 'smooth_early' } });
+  assert.equal((await host.nextMsg((m) => m.type === 'room_state' && m.room.roleDrafts?.operations?.patch?.pullForwardPct === 14)).room.roleDrafts.operations.rationaleId, 'smooth_early');
+
+  host.send({ type: 'force_reveal', hostSecret: 'rp_secret_key', monthIndex: 1 });
+  const forcedRp = await obs.nextMsg((m) => m.type === 'role_month_revealed' && m.monthIndex === 1);
+  assert.equal(forcedRp.fogWasActive === false && forcedRp.seatSubmissions.operations.patch.pullForwardPct === 14, true);
+
+  host.send({ type: 'rematch', hostSecret: 'rp_secret_key', seed: 9090 });
+  const remRp = await ops.nextMsg((m) => m.type === 'rematch_started');
+  assert.equal(remRp.room.currentMonth === 0 && remRp.room.fogActive === true && remRp.room.seats.operations === 'rp_ops_02', true);
+
+  // Verify createMultiplayerClient role-play methods over offline BroadcastChannel fallback
+  const hubs = new Map(), rpReveals = [];
+  class LocalBC {
+    constructor(n) { this.n = n; if (!hubs.has(n)) hubs.set(n, new Set()); hubs.get(n).add(this); }
+    postMessage(d) { const c = JSON.parse(JSON.stringify(d)); for (const p of hubs.get(this.n) || []) if (p !== this) queueMicrotask(() => p.onmessage?.({ data: c })); }
+    close() { hubs.get(this.n)?.delete(this); }
+  }
+  const cH = createMultiplayerClient({ WebSocketImpl: null, BroadcastChannelImpl: LocalBC, storage: null, onRoleMonthRevealed: (r) => rpReveals.push(r) });
+  const cG = createMultiplayerClient({ WebSocketImpl: null, BroadcastChannelImpl: LocalBC, storage: null, onRoleMonthRevealed: (r) => rpReveals.push(r) });
+  await cH.hostRoom({ roomCode: 'BCRP26', name: 'Host', config: { matchType: 'roleplay', initialSeatId: 'portfolio' } });
+  await cG.joinRoom({ roomCode: 'BCRP26', name: 'Guest' });
+  cG.claimSeat('logistics', 'claim'); cH.startGame(); cH.sendRoleDraft(0, 'portfolio', { patch: { tailCutPct: 12 } });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(cG.getState().room.roleDrafts, {});
+  cH.toggleFog('clear'); cH.submitRoleTurn(0, { portfolio: { patch: { tailCutPct: 15 } } });
+  cG.submitRoleTurn(0, { sales: { patch: { salesWeightPct: 40 } }, logistics: { patch: { hubShiftPct: 18 } } });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(rpReveals.length === 2 && rpReveals[0].seatSubmissions.logistics.patch.hubShiftPct === 18, true);
+  cG.leaveRoom(); cH.leaveRoom();
 });
 
