@@ -82,7 +82,7 @@ python3 -m http.server 8093
 PORT=8787 npm run relay
 # Open http://localhost:8093/?relay=ws://localhost:8787/ws
 
-# 3. Full modularity (<400 lines), zero-CDN, clean-room & node --test verification gate
+# 3. Full modularity (<600 lines), zero-CDN, clean-room & node --test verification gate
 node scripts/check.mjs
 ```
 

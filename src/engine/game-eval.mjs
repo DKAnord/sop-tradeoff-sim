@@ -33,6 +33,29 @@ export function sumActorPipeline(actor, afterMonth) {
   return total;
 }
 
+export function trimActorPipeline(actor, afterMonth, amount) {
+  let rem = Math.max(0, Number(amount) || 0);
+  if (rem <= 0) return 0;
+  let trimmed = 0;
+  const len = actor.pipelineByFamily[FAMILY_IDS[0]]?.length || 0;
+  for (let i = afterMonth + 1; i < len && rem > 1e-9; i += 1) {
+    const bucketTotal = FAMILY_IDS.reduce((s, fid) => s + Math.max(0, actor.pipelineByFamily[fid][i] || 0), 0);
+    if (bucketTotal <= 1e-9) continue;
+    const take = Math.min(bucketTotal, rem);
+    const ratio = take >= bucketTotal - 1e-9 ? 1 : take / bucketTotal;
+    let takenHere = 0;
+    for (const fid of FAMILY_IDS) {
+      const cur = Math.max(0, actor.pipelineByFamily[fid][i] || 0);
+      const famTake = ratio === 1 ? cur : cur * ratio;
+      actor.pipelineByFamily[fid][i] = ratio === 1 ? 0 : cur - famTake;
+      takenHere += famTake;
+    }
+    trimmed += takenHere;
+    rem -= takenHere;
+  }
+  return trimmed;
+}
+
 export function calcIbpBalancedScore({
   ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur, co2PerUnitKg,
   netFvaPp = 0, liquidatedUnits = 0, peakHubUtilPct = 0, trust = null,
@@ -87,10 +110,12 @@ export function computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx =
     : 0;
   const baseThroughputCap = preClearCap + decClearCap;
   const demandTotal = Math.max(4_000, Math.round(rawFamUnits * demandMult));
-  const pipeNow = sumActorPipeline(actor, monthIdx) + constraints.oceanUnits - sameMonthOcean;
+  const rawPipeNow = sumActorPipeline(actor, monthIdx) + constraints.oceanUnits - sameMonthOcean;
+  const trimmedPipelineUnits = Math.min(Math.max(0, rawPipeNow), Math.max(0, Number(shockFx?.trimPipelineUnits || 0)));
+  const pipeNow = Math.max(0, rawPipeNow - trimmedPipelineUnits);
   return {
     md, demandMult, arrivalsThisMonth, onHandStart, instantAir, leadMonths,
-    sameMonthOcean, physicalAvailable, baseThroughputCap, baseDemandTotal, demandTotal, pipeNow,
+    sameMonthOcean, physicalAvailable, baseThroughputCap, baseDemandTotal, demandTotal, pipeNow, trimmedPipelineUnits,
   };
 }
 
@@ -148,7 +173,8 @@ export function computeMonthPnl({
   const effCarbon = Number(shockFx.carbonPriceSet ?? shockFx.carbonPriceEur ?? actor.carbonPriceEur);
   const airScale = clamp(Number(shockFx.airDistanceScale ?? constraints.airEmissionScale ?? actor.airEmissionScale ?? 1.0), 0.5, 1.5);
   const orderTotal = constraints.oceanUnits + constraints.airUnits + constraints.nearshoreUnits;
-  const freightEur = Math.round(constraints.oceanUnits * 0.85 + (constraints.airUnits + win.instantAir) * 5.5 + constraints.nearshoreUnits * 2.6);
+  const airRateEur = Math.max(3.5, 5.5 + Number(shockFx.airRateDelta || 0));
+  const freightEur = Math.round(constraints.oceanUnits * 0.85 + (constraints.airUnits + win.instantAir) * airRateEur + constraints.nearshoreUnits * 2.6);
   const missingInstantAir = Math.max(0, win.instantAir - Number(constraints.instantAirUnits || 0));
   const co2Tonnes = round(constraints.co2Tonnes + (missingInstantAir * GLEC_FACTORS.airKgPerUnit * airScale) / 1000, 2);
   const carbonCostEur = Math.round(co2Tonnes * effCarbon);

@@ -13,7 +13,7 @@ import { computeZeroPlugBridge, runExecutiveDebate } from './finance-bridge.mjs'
 import { generateDemandHistory, runForecastArena } from './forecast-models.mjs';
 import {
   MARKDOWN_ACTIONS, buildBudgetBaseline, buildIbpCoaching, classifyIbpArchetype, computeIbpRank,
-  computeMonthPnl, computeSupplyWindow, sumActorPipeline, sumFamilyUnits, summarizeIbpActor,
+  computeMonthPnl, computeSupplyWindow, sumActorPipeline, sumFamilyUnits, summarizeIbpActor, trimActorPipeline,
 } from './game-eval.mjs';
 import {
   applyPortfolioDemand, buildActualDemand, buildDecisionPostMortem, buildSignals, cloneActor,
@@ -221,6 +221,10 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     actor.onHandByFamily[fam.id] = famOh;
     ohUsed += famOh;
   });
+  const trimReq = Math.max(0, Number(shockFx.trimPipelineUnits || 0));
+  if (trimReq > 0) {
+    actor.cumTrimmed += trimActorPipeline(actor, m, trimReq);
+  }
 
   const vEntry = recordCycleVintage(actor.vintage, {
     monthIdx: m, statByFamily, salesByFamily,

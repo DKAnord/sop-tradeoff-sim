@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { evaluateMultiConstraints } from '../src/engine/constraints-lp.mjs';
 import { runExecutiveDebate } from '../src/engine/finance-bridge.mjs';
-import { buildIbpCoaching } from '../src/engine/game-eval.mjs';
+import { buildIbpCoaching, sumActorPipeline, trimActorPipeline } from '../src/engine/game-eval.mjs';
 import {
   commitIbpMonth, createIbpGame, evaluateIbpGame, getDefaultMonthDecision, previewMonthPlan,
 } from '../src/engine/ibp-cycle.mjs';
@@ -209,4 +209,59 @@ test('ENG-5: Smooth Sandbox Material Quota 75–115%, €105->€130 tariff copy
   const covRow = safMc.constraints.find((c) => c.id === 'working_cap_carbon');
   assert.doesNotMatch(covRow.reliefHint, /Contract SAF/i);
   assert.match(covRow.reliefHint, /SAF Active/i);
+});
+
+test('ENG-6: Q4 Defer Supplier Tail trims pipeline with exact conservation & Red Sea Air Bridge honors airRateDelta', () => {
+  // 1) red_sea_crisis Month 10 (q4_forecast_miss): cancel_tail vs hold_nerve
+  let gBase = createIbpGame({ scenarioId: 'red_sea_crisis', seed: 4041 });
+  for (let m = 0; m < 10; m += 1) gBase = commitIbpMonth(gBase, getDefaultMonthDecision(gBase)).game;
+
+  const prevHold = previewMonthPlan(gBase, { shockOptionId: 'hold_nerve', opsResponseId: null });
+  const prevCancel = previewMonthPlan(gBase, { shockOptionId: 'cancel_tail', opsResponseId: null });
+  assert.ok(prevCancel.projectedMetrics.workingCapitalEur < prevHold.projectedMetrics.workingCapitalEur);
+  assert.ok(prevCancel.projectedMetrics.holdingEur < prevHold.projectedMetrics.holdingEur);
+  assert.equal(prevCancel.bridge.residualEur, 0);
+  for (const opt of prevCancel.constraints.pushbackOptions) {
+    const sel = previewMonthPlan(gBase, { shockOptionId: 'cancel_tail', opsResponseId: opt.id });
+    assert.equal(opt.ebtDeltaEur, sel.projectedMetrics.ebtEur - prevCancel.projectedMetrics.ebtEur);
+  }
+
+  let gHold = commitIbpMonth(gBase, { shockOptionId: 'hold_nerve', opsResponseId: null }).game;
+  let gCancel = commitIbpMonth(gBase, { shockOptionId: 'cancel_tail', opsResponseId: null }).game;
+  assert.ok(Math.abs(gCancel.human.cumTrimmed - 14_000) < 1e-6);
+  const pipeDiff = sumActorPipeline(gHold.human, 10) - sumActorPipeline(gCancel.human, 10);
+  assert.ok(Math.abs(pipeDiff - 14_000) < 1e-6, `Expected 14,000 trimmed from future pipeline, got ${pipeDiff}`);
+
+  gHold = commitIbpMonth(gHold, getDefaultMonthDecision(gHold)).game;
+  gCancel = commitIbpMonth(gCancel, getDefaultMonthDecision(gCancel)).game;
+  assert.ok(evaluateIbpGame(gCancel).conservation.residual < 1e-5);
+  assert.ok(gCancel.human.cumLiquidated < gHold.human.cumLiquidated);
+
+  // 2) boom_bust_peak Month 9 (q4_forecast_miss): cancel_tail through Month 11
+  let gBoom = createIbpGame({ scenarioId: 'boom_bust_peak', seed: 7712 });
+  for (let m = 0; m < 9; m += 1) gBoom = commitIbpMonth(gBoom, getDefaultMonthDecision(gBoom)).game;
+  gBoom = commitIbpMonth(gBoom, { shockOptionId: 'cancel_tail' }).game;
+  assert.ok(Math.abs(gBoom.human.cumTrimmed - 14_000) < 1e-6);
+  while (!gBoom.finished) gBoom = commitIbpMonth(gBoom, getDefaultMonthDecision(gBoom)).game;
+  assert.ok(evaluateIbpGame(gBoom).conservation.residual < 1e-5);
+
+  // 3) trimActorPipeline boundary when requested trim exceeds available future pipeline
+  const mockActor = {
+    pipelineByFamily: { core: [0, 100, 300, 0], seasonal: [0, 50, 200, 0], hero: [0, 25, 100, 0] },
+  };
+  const trimmed = trimActorPipeline(mockActor, 0, 5_000);
+  assert.equal(trimmed, 775);
+  assert.equal(sumActorPipeline(mockActor, 0), 0);
+  for (const fid of ['core', 'seasonal', 'hero']) {
+    assert.ok(mockActor.pipelineByFamily[fid].every((v) => v >= 0));
+  }
+
+  // 4) red_sea_crisis Month 2 (red_sea_reroute): air_bridge honors airRateDelta (-0.60 -> €4.90/u)
+  let gRed = createIbpGame({ scenarioId: 'red_sea_crisis', seed: 4041 });
+  for (let m = 0; m < 2; m += 1) gRed = commitIbpMonth(gRed, getDefaultMonthDecision(gRed)).game;
+  const pBridge = previewMonthPlan(gRed, { shockOptionId: 'air_bridge', opsResponseId: null });
+  const c = pBridge.constraints;
+  const expectedFreight = Math.round(c.oceanUnits * 0.85 + c.totalAirUnits * 4.9 + c.nearshoreUnits * 2.6);
+  assert.equal(pBridge.projectedMetrics.freightEur, expectedFreight);
+  assert.equal(pBridge.bridge.residualEur, 0);
 });

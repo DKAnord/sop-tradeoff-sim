@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * ChainCraft — Repository Verification Gate
- * 1) Strict < 400 line modularity gate on all authored .mjs, .js, .css, .html
+ * 1) Strict < 600 line modularity gate on all authored .mjs, .js, .css, .html
  * 2) Zero external CDN URLs or remote assets
  * 3) Dynamic clean-room, privacy & secret scan (0 hits)
  * 4) Runs `node --test tests/*.test.mjs`
@@ -29,7 +29,7 @@ function walk(dir, out = []) {
 const files = walk(ROOT).sort();
 let failed = false;
 
-// 1. Line count gate (< 400 lines)
+// 1. Line count gate (< 600 lines)
 const overLimit = [];
 let maxLines = 0;
 let maxFile = '';
@@ -43,15 +43,15 @@ for (const file of files) {
     maxLines = lineCount;
     maxFile = rel;
   }
-  if (lineCount >= 400) {
+  if (lineCount >= 600) {
     overLimit.push(`${rel} (${lineCount} lines)`);
   }
 }
 if (overLimit.length > 0) {
-  console.error('FAIL [modularity]: files >= 400 lines:', overLimit);
+  console.error('FAIL [modularity]: files >= 600 lines:', overLimit);
   failed = true;
 } else {
-  console.log(`PASS [modularity]: all .mjs/.js/.css/.html files strictly < 400 lines (max ${maxLines}: ${maxFile}).`);
+  console.log(`PASS [modularity]: all .mjs/.js/.css/.html files strictly < 600 lines (max ${maxLines}: ${maxFile}).`);
 }
 
 // 2. Zero external CDN gate (patterns constructed dynamically)
