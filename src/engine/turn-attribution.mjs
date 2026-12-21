@@ -10,20 +10,14 @@ import { ALLOCATION_POLICY_CATALOG, allocateCustomerSupply } from './customer-ct
 import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
 import { runForecastArena } from './forecast-models.mjs';
 import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow, sumFamilyUnits } from './game-eval.mjs';
-import {
-  applyPortfolioDemand, computeUnifiedTrust, isNeutralPortfolio,
-  normalizeDecision, resolveRealizedDemand, scaleFamilyMap,
-} from './ibp-helpers.mjs';
+import { applyPortfolioDemand, computeUnifiedTrust, isNeutralPortfolio, normalizeDecision, resolveRealizedDemand, scaleFamilyMap } from './ibp-helpers.mjs';
 import { evaluatePortfolioPolicy } from './portfolio-engine.mjs';
 import { clamp, round } from './rng.mjs';
 import { getScenario, getShockForMonth } from './shocks.mjs';
 import { evaluateSupplyConstraints } from './supply-network.mjs';
 
 const NEUTRAL_PORTFOLIO = Object.freeze(evaluatePortfolioPolicy());
-const OPS_LABELS = Object.freeze({
-  overtime_3pl: 'Approve Overtime & 3PL Overflow', air_nearshore: 'Activate Air-Chase & Nearshore Flex',
-  rebalance_smooth: 'Rebalance Hubs & Pull-Forward Peak', ration_defer: 'Ration Wholesale & Defer Promo',
-});
+const OPS_LABELS = Object.freeze({ overtime_3pl: 'Approve Overtime & 3PL Overflow', air_nearshore: 'Activate Air-Chase & Nearshore Flex', rebalance_smooth: 'Rebalance Hubs & Pull-Forward Peak', ration_defer: 'Ration Wholesale & Defer Promo' });
 const RELIEF_OPS_IDS = Object.freeze(['overtime_3pl', 'rebalance_smooth', 'air_nearshore']);
 const FAIR_NO_SHORTAGE = Object.freeze({
   policy: 'fair_share', shortageUnits: 0, overallFillPct: 100, d2cShareAllocated: 0.34, waveD2cShare: 0.34, waveBatchMult: 1.0, waveDsoWcDeltaEur: 0,
@@ -388,8 +382,7 @@ export function attributeTurnDecisions(ctx = {}) {
   const positives = rawPos.sort((a, b) => b.ebtImpactEur - a.ebtImpactEur).slice(0, 4);
   const negatives = selectTopNegatives(rawNeg);
   return {
-    positives, negatives,
-    totalPositiveEur: positives.reduce((s, item) => s + item.ebtImpactEur, 0),
+    positives, negatives, totalPositiveEur: positives.reduce((s, item) => s + item.ebtImpactEur, 0),
     totalNegativeEur: negatives.reduce((s, item) => s + item.ebtImpactEur, 0),
     isCleanExecution: negatives.length === 0, topPositive: positives[0] || null, topNegative: negatives[0] || null,
     headlineTakeaway: buildHeadlineTakeaway(positives, negatives),

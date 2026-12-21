@@ -1,0 +1,280 @@
+/**
+ * ChainCraft — Shared Rolling Horizon Strip, Stage Decision-Context Banner & Sticky Plan Ticker
+ * Bridges `decision-context.mjs` situation briefings and academic IBP primers into Executive & Deep modes.
+ */
+
+import { MONTH_NAMES } from '../engine/catalog.mjs';
+import { IBP_RESEARCH_NOTES, getResearchNote, buildDecisionContext } from '../engine/decision-context.mjs';
+import { iconSvg } from './icons.mjs';
+import { escapeHtml, formatCompactEur, formatCompactUnits, formatPct, formatSignedEur, formatSignedPct, formatTons, formatUnits } from './format.mjs';
+
+export { IBP_RESEARCH_NOTES, getResearchNote, buildDecisionContext };
+
+export function resolveDecisionContext(game, preview = null, decision = null) {
+  return preview?.decisionContext || buildDecisionContext(game, preview, decision);
+}
+
+export function toneBadgeClass(tone) {
+  if (tone === 'good' || tone === 'ok' || tone === 'healthy') return 'badge-good';
+  if (tone === 'warn' || tone === 'amber' || tone === 'lean' || tone === 'elevated') return 'badge-warn';
+  if (tone === 'risk' || tone === 'red' || tone === 'heavy' || tone === 'high') return 'badge-risk';
+  if (tone === 'cobalt' || tone === 'info') return 'badge-cobalt';
+  return 'badge-neutral';
+}
+
+function toneSurfaceClass(tone) {
+  if (tone === 'good' || tone === 'ok' || tone === 'healthy') return 'is-good';
+  if (tone === 'warn' || tone === 'amber' || tone === 'lean' || tone === 'elevated') return 'is-warn';
+  if (tone === 'risk' || tone === 'red' || tone === 'heavy' || tone === 'high') return 'is-risk';
+  return '';
+}
+
+const fmtWos = (val) => (Number.isFinite(Number(val)) ? Number(val).toFixed(1) : '0.0');
+
+function renderHorizonTile(label, subTxt, valueTxt, titleTxt, toneCls = '', rightHtml = '') {
+  return `
+    <div class="horizon-tile ${toneCls}" title="${escapeHtml(titleTxt)}">
+      <div class="horizon-tile-head">
+        <span class="horizon-tile-label">${label}</span>
+        ${rightHtml || (subTxt ? `<span class="horizon-tile-sub tabular">${escapeHtml(subTxt)}</span>` : '')}
+      </div>
+      <div class="horizon-tile-value">${escapeHtml(valueTxt)}</div>
+    </div>`;
+}
+
+/**
+ * Render 4-tile rolling Situation & Horizon strip above Executive Cockpit (and optional research toggle).
+ */
+export function buildHorizonContextStripHtml(dctx, { researchOpen = false, includeResearchBtn = true } = {}) {
+  const sit = dctx?.situation || {};
+  const hor = sit.horizon || {};
+  const comm = sit.commercialBrief || {};
+  const sup = sit.supplyBrief || {};
+  const tf = sit.timeFence || {};
+  const availHint = `Avail ${fmtWos(sit.availableWosWeeks)}w${(sit.decOverhangUnits || 0) > 0 ? ` · +${formatCompactUnits(sit.decOverhangUnits)}u Q4` : ''}`;
+  const leadHint = hor.effLeadDays ? `${Math.round(hor.effLeadDays)}d ocean` : '';
+  const supTitle = [sup.detail, tf.frozenLabel, tf.slushyLabel, tf.liquidLabel].filter(Boolean).join(' · ');
+  const resBtn = includeResearchBtn
+    ? `<button type="button" class="research-pill-btn" id="exec-toggle-research" aria-expanded="${Boolean(researchOpen)}" aria-controls="exec-research-drawer">IBP Research ${researchOpen ? '▴' : '▾'}</button>`
+    : '';
+  const coverCls = sit.coverStatus === 'heavy' && (sit.decOverhangUnits || 0) > 4_000 ? 'is-risk' : `is-${sit.coverStatus || 'healthy'}`;
+
+  return `<section class="exec-horizon-strip" aria-label="Rolling IBP situation and 2-month horizon">${
+    renderHorizonTile('Stock Cover (WOS)', availHint, sit.coverBadge || `End Cover ${fmtWos(sit.projectedEndWosWeeks)}w`, sit.coverSummary || sit.coverBadge || '', coverCls)
+    + renderHorizonTile('Rolling M+1..M+2', leadHint, hor.windowCallout || 'Steady seasonal demand window', hor.windowCallout || 'Rolling 2-month demand and transit outlook', toneSurfaceClass(hor.tone))
+    + renderHorizonTile('Commercial Pitch &amp; FVA', '', comm.headline || 'Sales & stat aligned', comm.detail || comm.headline || '', toneSurfaceClass(comm.tone))
+    + renderHorizonTile('Supply &amp; Time-Fence', '', sup.headline || 'Network within buffer', supTitle || sup.headline || '', toneSurfaceClass(sup.tone), resBtn)
+  }</section>`;
+}
+
+/**
+ * Render collapsible 6-card Academic & Practitioner IBP Research drawer (0px height when closed).
+ */
+export function buildResearchGridDrawerHtml(open = false) {
+  const cards = Object.values(IBP_RESEARCH_NOTES || {}).map((n) => `
+    <article class="ibp-research-card">
+      <strong>${escapeHtml(n.title || n.shortTitle)}</strong>
+      <div style="font-weight:620;color:var(--cobalt-ink)">${escapeHtml(n.citation)}</div>
+      <p style="margin:0">${escapeHtml(n.summary)}</p>
+      <p style="margin:0;color:var(--ink)"><strong>Practice:</strong> ${escapeHtml(n.implication)}</p>
+    </article>`).join('');
+  return `
+    <section class="card" id="exec-research-drawer" aria-label="IBP Research and Practitioner Primers"${open ? '' : ' hidden'}>
+      <div class="card-head" style="margin-bottom:8px">
+        <div><h2 class="card-title">${iconSvg('layers', 16)} IBP Research &amp; Practitioner Primers</h2><p class="card-subtitle">Empirical forecasting, Tailored Base-Surge, Cost-to-Serve, and time-fence governance principles behind ChainCraft.</p></div>
+        <button type="button" class="btn btn-sm" id="exec-close-research">Close</button>
+      </div>
+      <div class="ibp-research-grid">${cards}</div>
+    </section>`;
+}
+
+/**
+ * Render the selectable "Hold Baseline Schedule — No Flex Spend" bar above the 2x2 tactical ops cards.
+ */
+export function buildOpsBaselineBarHtml(dctx, selectedId, attrName = 'data-exec-ops') {
+  const base = dctx?.baselineOpsPosture || { label: 'Hold Baseline Schedule — No Flex Spend', detail: 'Execute standard shift & DC plan (€0 flex cost).', isRecommended: false };
+  const isBase = !selectedId;
+  const recBadge = base.isRecommended ? '<span class="badge badge-cobalt">Recommended · €0 flex cost</span>' : '<span class="badge badge-neutral">€0 flex cost</span>';
+  return `<button type="button" class="ops-baseline-bar ${isBase ? 'is-selected' : ''}" ${attrName}="" aria-pressed="${isBase}" title="${escapeHtml(base.detail || '')}"><span>${escapeHtml(base.label || 'Hold Baseline Schedule — No Flex Spend')}</span><span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${recBadge}${isBase ? '<span class="badge badge-good">On</span>' : ''}</span></button>`;
+}
+
+export function buildExecOpsSectionHtml(constraints, dctx, selectedId, buildOpsImpactChips) {
+  const isRed = constraints.pushbackSeverity === 'red';
+  const cardsHtml = (constraints.pushbackOptions || []).map((opt) => {
+    const isSel = opt.id === selectedId, heading = opt.practitionerLabel || opt.label;
+    return `<button type="button" class="ops-card ${isSel ? 'is-selected' : ''} ${isRed && !isSel ? 'is-alert' : ''}" data-exec-ops="${escapeHtml(opt.id)}" aria-pressed="${isSel}" title="${escapeHtml(opt.summary || '')}"><div class="lever-top"><strong style="font-size:0.8rem">${escapeHtml(heading)}</strong>${isSel ? '<span class="badge badge-good">On</span>' : ''}</div><div class="ops-impacts">${buildOpsImpactChips(opt)}</div></button>`;
+  }).join('');
+  return `${buildOpsBaselineBarHtml(dctx, selectedId, 'data-exec-ops')}<div class="ops-cards-grid">${cardsHtml}</div>`;
+}
+
+export function buildSimpleCockpitGridHtml({ decision, mName, mdBtns, turnLocked, showResearch }) {
+  return `
+    <div class="exec-cockpit-grid">
+      <div class="exec-controls-grid">
+        <div class="card">
+          <div class="card-head"><h2 class="card-title">${iconSvg('users', 16)} 1. Demand Review: Stat ↔ Sales Consensus</h2><span class="badge badge-neutral" id="exec-trust-pill">Trust —</span></div>
+          <div class="lever-item">
+            <div class="lever-top"><label class="lever-label" for="exec-sales-weight">Weight on Sales Proposal</label><span class="lever-val tabular" id="exec-sales-val">—</span></div>
+            <input id="exec-sales-weight" type="range" min="0" max="100" step="5" value="${Math.round(decision.salesWeightPct)}" />
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span class="badge badge-good" id="exec-bias-pill">Bias 0.0%</span><label class="checkbox-hit" for="exec-autodebias"><input id="exec-autodebias" type="checkbox" ${decision.autoDebias ? 'checked' : ''} /><span>Auto-Debias</span></label></div>
+            <p class="lever-context-line" id="exec-demand-ctx"></p>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2 class="card-title">${iconSvg('plane', 16)} 2. Mode Split: Ocean Base vs. Air-Bridge Surge</h2><span class="badge badge-neutral" id="exec-air-badge">€5.50/u · 9.1 kg</span></div>
+          <div class="lever-item">
+            <div class="lever-top"><label class="lever-label" for="exec-air-chase">Air-Bridge Surge Share</label><span class="lever-val tabular" id="exec-air-val">—</span></div>
+            <input id="exec-air-chase" type="range" min="0" max="40" step="1" value="${Math.round(decision.airChasePct)}" />
+            <p class="lever-context-line" id="exec-air-note">—</p>
+          </div>
+        </div>
+        <div class="card" style="grid-column:1 / -1"><div class="card-head"><h2 class="card-title">${iconSvg('shield', 16)} 3. Supply &amp; Capacity Stance</h2><span class="badge badge-good" id="exec-ops-badge">Balanced</span></div><div id="exec-ops-wrap"></div></div>
+        <div class="card" style="grid-column:1 / -1"><div class="card-head"><h2 class="card-title">${iconSvg('dollar', 16)} 4. Demand Shaping &amp; Price / Markdown</h2><span class="badge badge-neutral" id="exec-wos-badge">End Cover —</span></div><div class="seg-group" role="group" aria-label="Demand shaping and markdown stance">${mdBtns}</div></div>
+      </div>
+      <aside class="exec-rail">
+        <div class="card"><div class="card-head"><h2 class="card-title">${iconSvg('network', 16)} Mini Supply Network</h2><span class="badge badge-neutral" id="exec-budget-badge">—</span></div><div id="exec-mini-graph"></div></div>
+        <div class="card">
+          <div class="card-head"><h2 class="card-title">${iconSvg('trophy', 16)} Live Scoreboard</h2><span class="badge badge-cobalt">You vs. OR Bot</span></div>
+          <div class="scoreboard-row" style="background:transparent;border:none;padding:2px 8px;font-weight:700;color:var(--ink-muted)"><span>Metric</span><span>You</span><span>OR Bot</span></div>
+          <div class="scoreboard-list" id="exec-scoreboard"></div>
+          <button type="button" class="btn btn-primary btn-lg" id="exec-commit" style="width:100%"${turnLocked ? ' disabled' : ''}>${turnLocked ? '✓ Locked In — Waiting for Peers...' : `Commit ${mName} ${iconSvg('arrowRight', 17)}`}</button>
+        </div>
+      </aside>
+    </div>${buildResearchGridDrawerHtml(showResearch)}`;
+}
+
+/**
+ * Patch Executive Cockpit static KPI/context badges & markdown delta sub-tags in place.
+ */
+export function patchExecContextIndicators(rootEl, decision, preview, dctx) {
+  const { consensus: cons, constraints: c, bridge, projectedMetrics: pm } = preview;
+  const setText = (id, txt, title) => { const el = rootEl.querySelector(id); if (el) { el.textContent = txt; if (title !== undefined) el.title = title; } };
+  const instantAir = Math.round(c.instantAirUnits || 0), totalAir = Math.round(c.totalAirUnits ?? ((c.airUnits || 0) + instantAir));
+  const kgPerUnit = c.co2PerUnitKg ?? pm.co2PerUnitKg, airScale = c.airEmissionScale ?? 1, isSaf = airScale < 0.99;
+  const safNote = isSaf ? ` · SAF ${Math.round((airScale - 1) * 100)}% air CO₂e` : '';
+  const airPct = Math.round(decision.airChasePct);
+
+  setText('#exec-sales-val', `${Math.round(decision.salesWeightPct)}% Sales (${formatUnits(cons.totalConsensusUnits)} u)`);
+  setText('#exec-trust-pill', `Trust ${Math.round(cons.projectedTrust ?? cons.nextTrust)}/100`);
+  setText('#exec-demand-ctx', dctx.cards?.demand?.liveContext || '', dctx.cards?.demand?.ruleOfThumb || '');
+  setText('#exec-air-val', airPct === 0 && totalAir === 0 ? '0% Ocean Base' : `${airPct}% (${formatUnits(totalAir)} u)`);
+  setText('#exec-air-note', dctx.cards?.air_mode?.liveContext || `CO₂e ${formatTons(c.co2Tonnes, 1)} (${kgPerUnit.toFixed(2)} kg/u)${safNote}.`, `${dctx.cards?.air_mode?.ruleOfThumb || ''} · CO₂e ${formatTons(c.co2Tonnes, 1)} (${kgPerUnit.toFixed(2)} kg/u)${safNote}`.trim());
+
+  const airBadge = rootEl.querySelector('#exec-air-badge');
+  if (airBadge) { airBadge.className = `badge ${isSaf ? 'badge-good' : 'badge-neutral'}`; airBadge.textContent = `€5.50/u · ${(9.12 * airScale).toFixed(1)} kg${isSaf ? ' · SAF' : ''}`; }
+  const biasSev = cons.biasSeverity || (Math.abs(cons.maxAbsFamilyBiasPct ?? cons.biasWarningPct ?? 0) >= 10 ? 'red' : Math.abs(cons.maxAbsFamilyBiasPct ?? cons.biasWarningPct ?? 0) >= 6 ? 'amber' : 'ok');
+  const biasPill = rootEl.querySelector('#exec-bias-pill');
+  if (biasPill) {
+    const showMax = cons.hasBiasOffsetMasking || (biasSev !== 'ok' && cons.maxAbsFamilyBiasPct != null);
+    biasPill.className = `badge ${biasSev === 'red' ? 'badge-risk' : biasSev === 'amber' ? 'badge-warn' : 'badge-good'}`;
+    biasPill.textContent = `Bias ${formatSignedPct(cons.biasWarningPct, 1)}${showMax ? ` (max ${formatPct(Math.abs(cons.maxAbsFamilyBiasPct), 1)})` : ''}`;
+    biasPill.title = cons.hasBiasOffsetMasking ? `Opposing family biases offset at aggregate level (max family ${formatPct(Math.abs(cons.maxAbsFamilyBiasPct), 1)})` : '';
+  }
+  const sevBadge = rootEl.querySelector('#exec-ops-badge');
+  if (sevBadge) {
+    const bCount = c.bottleneckCount ?? 0;
+    sevBadge.className = `badge ${bCount > 0 || c.pushbackSeverity === 'red' ? 'badge-risk' : c.pushbackSeverity === 'amber' ? 'badge-warn' : 'badge-good'}`;
+    sevBadge.innerHTML = bCount > 0 || c.pushbackSeverity === 'red' ? `<span class="status-dot is-pulse" aria-hidden="true"></span>${bCount > 0 ? `${bCount} Bottleneck${bCount === 1 ? '' : 's'}` : 'Pushback Active'}` : c.pushbackSeverity === 'amber' ? 'Tight Capacity' : 'Balanced';
+    sevBadge.title = dctx.cards?.ops_stance?.liveContext || '';
+  }
+  const wosBadge = rootEl.querySelector('#exec-wos-badge');
+  if (wosBadge) {
+    wosBadge.className = `badge ${toneBadgeClass(dctx.situation?.coverStatus)}`;
+    wosBadge.textContent = dctx.situation?.coverBadge || 'End Cover —';
+    wosBadge.title = dctx.cards?.pricing_wos?.liveContext || dctx.situation?.coverSummary || '';
+  }
+  const gapEl = rootEl.querySelector('#exec-budget-badge');
+  if (gapEl) { gapEl.className = `badge ${bridge.gapToBudgetEur >= -10_000 ? 'badge-good' : 'badge-warn'}`; gapEl.textContent = `Budget ${formatSignedEur(bridge.gapToBudgetEur)}`; }
+
+  const byId = new Map((dctx?.markdownEvaluations || []).map((e) => [e.id, e]));
+  rootEl.querySelectorAll('[data-exec-md]').forEach((btn) => {
+    const id = btn.dataset.execMd, isAct = id === decision.markdownAction, ev = byId.get(id);
+    btn.classList.toggle('is-active', isAct);
+    btn.setAttribute('aria-pressed', String(isAct));
+    if (!ev) return;
+    const delta = Number(ev.ebtDeltaVsHoldEur) || 0, deltaTxt = id === 'hold' ? '€0' : formatSignedEur(delta);
+    const deltaCol = isAct ? 'inherit' : (delta > 500 ? 'var(--primary-ink)' : delta < -500 ? 'var(--crimson-ink)' : 'var(--ink-secondary)');
+    const subTxt = `${deltaTxt}${ev.volLiftTxt && id !== 'hold' ? ` · ${ev.volLiftTxt}` : ''}${ev.isRecommended && !isAct ? ' · ★' : ''}`;
+    btn.title = `${ev.label} · EBT vs Hold: ${deltaTxt} · End Cover ${fmtWos(ev.endWosWeeks)}w${ev.isRecommended ? ' (Recommended)' : ''}`;
+    btn.innerHTML = `<span>${escapeHtml(ev.label)}</span><small class="seg-sub tabular" style="color:${deltaCol}">${escapeHtml(subTxt)}</small>`;
+  });
+}
+
+function resolveStageCardAndNote(stageNum, dctx) {
+  const cards = dctx?.cards || {}, sit = dctx?.situation || {};
+  if (stageNum === 1) { const c = cards.portfolio || {}; return { badge: c.badge || 'Assortment Governance', tone: c.tone, liveContext: c.liveContext, ruleOfThumb: c.ruleOfThumb, note: getResearchNote(c.noteId || 'whale_curve_portfolio'), extraNote: null }; }
+  if (stageNum === 2) { const c = cards.demand || {}; return { badge: `Statistical Fit · ${c.badge || 'Baseline'}`, tone: c.tone, liveContext: c.liveContext, ruleOfThumb: `Anchor on lowest holdout WAPE before applying commercial judgment. ${c.ruleOfThumb || ''}`.trim(), note: getResearchNote('fva_debiasing'), extraNote: null }; }
+  if (stageNum === 3) { const c = cards.demand || {}; return { badge: c.badge || 'Consensus & FVA', tone: c.tone, liveContext: c.liveContext, ruleOfThumb: c.ruleOfThumb, note: getResearchNote(c.noteId || 'fva_debiasing'), extraNote: null }; }
+  if (stageNum === 4) {
+    const ops = cards.ops_stance || {}, air = cards.air_mode || {};
+    return {
+      badge: [ops.badge, sit.coverBadge].filter(Boolean).join(' · ') || 'Supply & Mode Stance',
+      tone: ops.tone === 'risk' || air.tone === 'risk' ? 'risk' : (ops.tone || air.tone),
+      liveContext: [ops.liveContext, air.liveContext].filter(Boolean).join(' · '),
+      ruleOfThumb: [ops.ruleOfThumb, air.ruleOfThumb].filter(Boolean).join(' · '),
+      note: getResearchNote(ops.noteId || 'time_fences_bullwhip'), extraNote: getResearchNote(air.noteId || 'tailored_base_surge'),
+    };
+  }
+  if (stageNum === 5) { const c = cards.customer_cts || {}; return { badge: c.badge || 'Customer CTS & OTIF', tone: c.tone, liveContext: c.liveContext, ruleOfThumb: c.ruleOfThumb, note: getResearchNote(c.noteId || 'cts_otif_allocation'), extraNote: null }; }
+  const fin = sit.financeBrief || {};
+  return {
+    badge: `MBR Reconciliation · ${sit.coverBadge || 'Plan vs. Budget'}`, tone: fin.tone,
+    liveContext: [fin.headline, fin.detail].filter(Boolean).join(' — '),
+    ruleOfThumb: `Verify zero-plug PVM drivers, working capital headroom, and frozen-window churn before committing ${dctx?.monthLabel || 'the month'}.`,
+    note: getResearchNote('decision_centric_ibp'), extraNote: null,
+  };
+}
+
+export function buildStageContextBannerHtml(stageNum, dctx) {
+  const { badge, tone, liveContext, ruleOfThumb, note, extraNote } = resolveStageCardAndNote(stageNum, dctx);
+  const windowCallout = dctx?.situation?.horizon?.windowCallout || '';
+  const extraHtml = extraNote ? ` <span style="display:block;margin-top:4px"><strong>${escapeHtml(extraNote.shortTitle)} (${escapeHtml(extraNote.citation)}):</strong> ${escapeHtml(extraNote.implication)}</span>` : '';
+  return `
+    <section class="ibp-stage-context ${toneSurfaceClass(tone)}" aria-label="Stage ${stageNum} situation, guardrail, and research backing">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px">
+        <div style="display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap"><span class="badge ${toneBadgeClass(tone)}">${escapeHtml(badge)}</span><strong style="font-size:0.83rem;color:var(--ink)">Situation &amp; Guardrail</strong></div>
+        ${windowCallout ? `<span style="font-size:0.8rem;font-weight:620;color:var(--cobalt-ink)">${iconSvg('trending', 13)} ${escapeHtml(windowCallout)}</span>` : ''}
+      </div>
+      ${liveContext ? `<p style="margin:0;color:var(--ink)">${escapeHtml(liveContext)}</p>` : ''}
+      ${ruleOfThumb ? `<p style="margin:0;color:var(--ink-secondary)"><strong>Rule of Thumb:</strong> ${escapeHtml(ruleOfThumb)}</p>` : ''}
+      <details class="ibp-research-drawer">
+        <summary>Research Backing: ${escapeHtml(note.shortTitle)} (${escapeHtml(note.citation)})</summary>
+        <p>${escapeHtml(note.summary)} <strong>Practice:</strong> ${escapeHtml(note.implication)}${extraHtml}</p>
+      </details>
+    </section>`;
+}
+
+function buildTickerItemsInnerHtml(preview, dctx) {
+  const pm = preview.projectedMetrics || {}, bridge = preview.bridge || {}, topBtl = preview.multiConstraints?.topBottleneck || null;
+  const btlTxt = topBtl ? `${topBtl.shortLabel || topBtl.label} ${Math.round(topBtl.utilPct)}% (€${Number(topBtl.shadowPriceEur || 0).toFixed(2)}/u)` : 'Balanced';
+  const btlCls = topBtl ? (topBtl.status === 'red' || topBtl.isBinding ? 'badge-risk' : 'badge-warn') : 'badge-good';
+  const gapTxt = formatSignedEur(bridge.gapToBudgetEur ?? 0), gapCls = (bridge.gapToBudgetEur ?? 0) >= -10_000 ? 'badge-good' : 'badge-warn';
+  const endWos = fmtWos(dctx?.situation?.projectedEndWosWeeks), coverCls = toneBadgeClass(dctx?.situation?.coverStatus);
+  const trust = Math.round(preview.consensus?.projectedTrust ?? preview.consensus?.nextTrust ?? 72);
+  return `
+    <span class="ibp-ticker-item tabular"><strong>Plan EBT</strong> ${escapeHtml(formatCompactEur(pm.ebtEur, 2))} <span class="badge ${gapCls}">Budget ${escapeHtml(gapTxt)}</span></span>
+    <span class="ibp-ticker-item tabular"><strong>Fill</strong> ${escapeHtml(formatPct(pm.serviceLevelPct, 1))}</span>
+    <span class="ibp-ticker-item tabular"><strong>Cover</strong> <span class="badge ${coverCls}">${escapeHtml(endWos)}w WOS</span></span>
+    <span class="ibp-ticker-item tabular"><strong>Top Constraint</strong> <span class="badge ${btlCls}">${escapeHtml(btlTxt)}</span></span>
+    <span class="ibp-ticker-item tabular"><strong>Trust</strong> ${trust}/100</span>`;
+}
+
+export function buildStickyStageTickerHtml(game, preview, dctx, stageNum, stages, turnLocked) {
+  const mName = MONTH_NAMES[game.monthIndex] || 'Month', nextStage = stages?.find((s) => s.num === stageNum + 1);
+  const nextLbl = nextStage ? `Next: ${nextStage.title} →` : 'Next →';
+  const commitCls = stageNum === 6 ? 'btn btn-primary' : 'btn btn-sm btn-cobalt';
+  return `
+    <footer class="ibp-sticky-bar" id="ibp-sticky-bar" aria-label="Live enterprise plan ticker and stage navigation">
+      <div class="ibp-ticker-items" id="ibp-ticker-items">${buildTickerItemsInnerHtml(preview, dctx)}</div>
+      <div class="ibp-sticky-actions">
+        <button type="button" class="btn btn-sm" id="ibp-prev-stage"${stageNum <= 1 ? ' hidden disabled' : ''}>← Prev</button>
+        ${stageNum < 6 ? `<button type="button" class="btn btn-sm btn-primary" id="ibp-next-stage">${escapeHtml(nextLbl)}</button>` : ''}
+        <button type="button" class="${commitCls}" id="ibp-quick-commit"${turnLocked ? ' disabled' : ''}>${escapeHtml(turnLocked ? '✓ Locked In' : `Commit ${mName} →`)}</button>
+      </div>
+    </footer>`;
+}
+
+export function patchStickyStageTicker(rootEl, _game, preview, dctx) {
+  const el = rootEl.querySelector('#ibp-ticker-items');
+  if (el) el.innerHTML = buildTickerItemsInnerHtml(preview, dctx);
+}

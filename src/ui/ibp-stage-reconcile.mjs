@@ -20,6 +20,7 @@ import {
 } from './format.mjs';
 import { renderPvmBridgeChart } from './pvm-bridge-chart.mjs';
 import { renderVintageFvaChart } from './charts.mjs';
+import { buildStageContextBannerHtml, resolveDecisionContext } from './ibp-horizon-ticker.mjs';
 
 const STANCE_BADGE = {
   approve: { cls: 'badge-good', cardCls: 'is-approve', label: 'Approve' },
@@ -61,8 +62,9 @@ function resolveTopBottleneckInfo(mc) {
 export function renderReconcileStage(host, ctx) {
   const {
     game, preview, adoptedPackageId,
-    onAdoptPackage, onPrevStage, onCommitMonth,
+    onAdoptPackage, onCommitMonth,
   } = ctx;
+  const dctx = ctx.dctx || resolveDecisionContext(game, preview, ctx.decision);
   const { debate, bridge, projectedMetrics: pm, constraints: c } = preview;
   const pf = preview.portfolio || {};
   const mc = preview.multiConstraints || {};
@@ -95,6 +97,7 @@ export function renderReconcileStage(host, ctx) {
 
   host.innerHTML = `
     <div class="game-stack">
+      ${buildStageContextBannerHtml(6, dctx)}
       <div class="card">
         <div class="card-head">
           <div>
@@ -198,6 +201,11 @@ export function renderReconcileStage(host, ctx) {
             <div class="kpi-foot"><span>${formatUnits(c.frozenChurnUnits)} u frozen revision</span><span>Trust ${Math.round(projTrust)}/100 (${projTrustDeltaTxt})</span></div>
           </div>
         </div>
+
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+          <span style="font-size:0.82rem;color:var(--ink-secondary)">Projected End Cover: <strong>${escapeHtml(dctx?.situation?.coverBadge || `${Number(dctx?.situation?.projectedEndWosWeeks ?? 0).toFixed(1)}w WOS`)}</strong> · Bridge Residual: <strong>${formatResidualEur(bridge.residualEur)}</strong></span>
+          <button type="button" class="btn btn-primary btn-lg" id="s6-commit"${turnLocked ? ' disabled' : ''}>${escapeHtml(commitLabel)}${turnLocked ? '' : ` ${iconSvg('arrowRight', 17)}`}</button>
+        </div>
       </div>
 
       ${hasPriorMonths
@@ -241,11 +249,6 @@ export function renderReconcileStage(host, ctx) {
               </table>
             </div>`}
       </div>
-
-      <div class="card-subtle" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
-        <button type="button" class="btn" id="s6-prev">← Stage 5: Customer &amp; CTS</button>
-        <button type="button" class="btn btn-primary btn-lg" id="s6-commit"${turnLocked ? ' disabled' : ''}>${escapeHtml(commitLabel)}${turnLocked ? '' : ` ${iconSvg('arrowRight', 17)}`}</button>
-      </div>
     </div>
   `;
 
@@ -260,6 +263,5 @@ export function renderReconcileStage(host, ctx) {
       if (pkg) onAdoptPackage(pkg);
     });
   });
-  host.querySelector('#s6-prev').addEventListener('click', onPrevStage);
   host.querySelector('#s6-commit').addEventListener('click', onCommitMonth);
 }

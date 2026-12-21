@@ -18,6 +18,7 @@ import {
   formatUnits,
 } from './format.mjs';
 import { renderCustomerCtsChart } from './customer-charts.mjs';
+import { buildStageContextBannerHtml, resolveDecisionContext } from './ibp-horizon-ticker.mjs';
 
 const PRESET_POLICY_IDS = ['fair_share', 'pocket_margin_lp', 'sla_shield', 'd2c_cash_first'];
 
@@ -40,7 +41,8 @@ function defaultPrioritiesMap() {
  * Render Stage 5: Customer Selection, Tier Allocation & Cost-to-Serve (CTS).
  */
 export function renderCustomerStage(host, ctx) {
-  const { preview, decision, onDecisionChange, onPrevStage, onNextStage } = ctx;
+  const { preview, decision, onDecisionChange } = ctx;
+  const dctx = ctx.dctx || resolveDecisionContext(ctx.game, preview, decision);
   const ca = preview.customerAllocation || { shortageUnits: 0, overallFillPct: 100, tiers: [], totals: {} };
   const totals = ca.totals || {};
   const shortage = Math.round(ca.shortageUnits || 0);
@@ -79,6 +81,7 @@ export function renderCustomerStage(host, ctx) {
 
   host.innerHTML = `
     <div class="game-stack">
+      ${buildStageContextBannerHtml(5, dctx)}
       <div class="card">
         <div class="card-head">
           <div>
@@ -203,11 +206,6 @@ export function renderCustomerStage(host, ctx) {
           }).join('')}
         </div>
       </div>
-
-      <div class="card-subtle" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
-        <button type="button" class="btn" id="s5-prev">← Stage 4: Constraints &amp; Ops</button>
-        <button type="button" class="btn btn-primary" id="s5-next">Stage 6: PVM, Debate &amp; MBR ${iconSvg('chevronRight', 16)}</button>
-      </div>
     </div>
   `;
 
@@ -250,7 +248,4 @@ export function renderCustomerStage(host, ctx) {
       document.getElementById(focusId)?.focus({ preventScroll: true });
     });
   });
-
-  host.querySelector('#s5-prev').addEventListener('click', onPrevStage);
-  host.querySelector('#s5-next').addEventListener('click', onNextStage);
 }

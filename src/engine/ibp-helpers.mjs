@@ -73,7 +73,7 @@ export function normalizeDecision(decision, arena, shock) {
     autoDebias: Boolean(decision?.autoDebias),
     auditedIds: Array.isArray(decision?.auditedIds) ? [...decision.auditedIds] : [],
     opsResponseId: decision?.opsResponseId && PUSHBACK_IDS.includes(decision.opsResponseId) ? decision.opsResponseId : null,
-    airChasePct: clamp(Number(decision?.airChasePct ?? 6), 0, 40),
+    airChasePct: clamp(Number(decision?.airChasePct ?? 0), 0, 40),
     hubShiftPct: clamp(Number(decision?.hubShiftPct ?? 0), -30, 40),
     pullForwardPct: clamp(Number(decision?.pullForwardPct ?? 0), 0, 30),
     markdownAction: MARKDOWN_ACTIONS[decision?.markdownAction] ? decision.markdownAction : 'hold',
@@ -157,80 +157,47 @@ export function isNeutralPortfolio(pf) {
   return !pf || (pf.tailCutPct === 0 && pf.npiGate === 'full_launch' && pf.prepackRatio === 'balanced_packs');
 }
 
-export function applyPortfolioDemand({
-  rawConsensus, arena = null, selectedModel, salesInputs, portfolio, decision = {}, currentTrust = 70,
-}) {
-  const rawSalesByFam = Object.fromEntries(
-    FAMILY_IDS.map((f) => [f, salesInputs.proposals.find((p) => p.familyId === f)?.salesUnits ?? selectedModel.forecastByFamily[f]]),
-  );
+export function applyPortfolioDemand({ rawConsensus, arena = null, selectedModel, salesInputs, portfolio, decision = {}, currentTrust = 70 }) {
+  const rawSalesByFam = Object.fromEntries(FAMILY_IDS.map((f) => [f, salesInputs.proposals.find((p) => p.familyId === f)?.salesUnits ?? selectedModel.forecastByFamily[f]]));
   const wapeDeltaPp = round(Number(portfolio?.wapeDeltaPp ?? 0), 2);
   if (isNeutralPortfolio(portfolio)) {
-    const decNeutral = (m) => ({
-      ...m, rawWapePct: m.wapePct, effectiveWapeDeltaPp: 0, effectiveWapePct: m.wapePct, rawForecastByFamily: m.forecastByFamily,
-    });
+    const decNeutral = (m) => ({ ...m, rawWapePct: m.wapePct, effectiveWapeDeltaPp: 0, effectiveWapePct: m.wapePct, rawForecastByFamily: m.forecastByFamily });
     const nextArena = arena ? { ...arena, effectiveWapeDeltaPp: 0, models: arena.models.map(decNeutral) } : arena;
     const nextSel = nextArena?.models?.find((m) => m.id === selectedModel.id) || decNeutral(selectedModel);
     const proposals = salesInputs.proposals.map((p) => {
       const debiasedUnits = rawConsensus.debiasedByFamily?.[p.familyId] ?? p.salesUnits;
       return { ...p, rawStatUnits: p.statUnits, rawSalesUnits: p.salesUnits, debiasedUnits, trimmedUnits: Math.abs(p.salesUnits - debiasedUnits) };
     });
-    return {
-      arena: nextArena, selectedModel: nextSel, salesInputs: { ...salesInputs, proposals },
-      consensus: rawConsensus, statByFamily: selectedModel.forecastByFamily, salesByFamily: rawSalesByFam,
-    };
+    return { arena: nextArena, selectedModel: nextSel, salesInputs: { ...salesInputs, proposals }, consensus: rawConsensus, statByFamily: selectedModel.forecastByFamily, salesByFamily: rawSalesByFam };
   }
 
   const mults = portfolio.familyDemandMultipliers;
   const scaleModel = (m) => {
-    const forecastByFamily = scaleFamilyMap(m.forecastByFamily, mults);
-    const totalUnits = sumFamilyUnits(forecastByFamily);
+    const forecastByFamily = scaleFamilyMap(m.forecastByFamily, mults), totalUnits = sumFamilyUnits(forecastByFamily);
     const ratio = m.totalUnits > 0 ? totalUnits / m.totalUnits : 1;
     const bandByMonth = m.bandByMonth.map((b, idx) => {
       const p50 = idx === 0 ? totalUnits : Math.max(0, Math.round(b.p50 * ratio));
-      const p10 = Math.min(p50, Math.max(0, Math.round(b.p10 * ratio)));
-      const p90 = Math.max(p50, Math.round(b.p90 * ratio));
-      const naive = Math.max(0, Math.round(b.naive * ratio));
+      const p10 = Math.min(p50, Math.max(0, Math.round(b.p10 * ratio))), p90 = Math.max(p50, Math.round(b.p90 * ratio)), naive = Math.max(0, Math.round(b.naive * ratio));
       return { ...b, p10, p50, p90, naive, seasonalNaive: naive };
     });
     const effectiveWapePct = round(Math.max(3.5, m.wapePct + wapeDeltaPp), 2);
-    return {
-      ...m, rawWapePct: m.wapePct, effectiveWapeDeltaPp: wapeDeltaPp, effectiveWapePct,
-      rawForecastByFamily: m.forecastByFamily, forecastByFamily, totalUnits,
-      p10Total: bandByMonth[0].p10, p50Total: totalUnits, p90Total: bandByMonth[0].p90, bandByMonth,
-    };
+    return { ...m, rawWapePct: m.wapePct, effectiveWapeDeltaPp: wapeDeltaPp, effectiveWapePct, rawForecastByFamily: m.forecastByFamily, forecastByFamily, totalUnits, p10Total: bandByMonth[0].p10, p50Total: totalUnits, p90Total: bandByMonth[0].p90, bandByMonth };
   };
   const nextArena = arena ? { ...arena, effectiveWapeDeltaPp: wapeDeltaPp, models: arena.models.map(scaleModel) } : arena;
-  const nextSel = nextArena?.models?.find((m) => m.id === selectedModel.id) || scaleModel(selectedModel);
-  const statByFamily = nextSel.forecastByFamily;
-  const scaledProposals = salesInputs.proposals.map((p) => ({
-    ...p, rawStatUnits: p.statUnits, rawSalesUnits: p.salesUnits,
-    statUnits: statByFamily[p.familyId],
-    salesUnits: Math.max(0, Math.round(p.salesUnits * Number(mults?.[p.familyId] ?? 1))),
-  }));
-  const scaledConsensus = computeConsensusDemand({
-    statByFamily, proposals: scaledProposals, salesWeightPct: decision.salesWeightPct,
-    familyWeights: decision.familyWeights, autoDebias: decision.autoDebias,
-    auditedIds: decision.auditedIds, currentTrust,
-  });
+  const nextSel = nextArena?.models?.find((m) => m.id === selectedModel.id) || scaleModel(selectedModel), statByFamily = nextSel.forecastByFamily;
+  const scaledProposals = salesInputs.proposals.map((p) => ({ ...p, rawStatUnits: p.statUnits, rawSalesUnits: p.salesUnits, statUnits: statByFamily[p.familyId], salesUnits: Math.max(0, Math.round(p.salesUnits * Number(mults?.[p.familyId] ?? 1))) }));
+  const scaledConsensus = computeConsensusDemand({ statByFamily, proposals: scaledProposals, salesWeightPct: decision.salesWeightPct, familyWeights: decision.familyWeights, autoDebias: decision.autoDebias, auditedIds: decision.auditedIds, currentTrust });
   const proposals = scaledProposals.map((p) => {
     const debiasedUnits = scaledConsensus.debiasedByFamily?.[p.familyId] ?? p.salesUnits;
     return { ...p, debiasedUnits, trimmedUnits: Math.abs(p.salesUnits - debiasedUnits) };
   });
-  const totalStatUnits = sumFamilyUnits(statByFamily);
-  const totalSalesUnits = proposals.reduce((s, p) => s + p.salesUnits, 0);
+  const totalStatUnits = sumFamilyUnits(statByFamily), totalSalesUnits = proposals.reduce((s, p) => s + p.salesUnits, 0);
   const salesByFamily = Object.fromEntries(proposals.map((p) => [p.familyId, p.salesUnits]));
   portfolio.adjustedDemandByFamily = { ...scaledConsensus.consensusByFamily };
   return {
-    arena: nextArena,
-    selectedModel: nextSel,
-    salesInputs: {
-      ...salesInputs, proposals, totalStatUnits, totalSalesUnits,
-      rawTotalStatUnits: salesInputs.totalStatUnits, rawTotalSalesUnits: salesInputs.totalSalesUnits,
-      aggregateDeltaPct: totalStatUnits > 0 ? round(((totalSalesUnits - totalStatUnits) / totalStatUnits) * 100, 1) : 0,
-    },
-    consensus: { ...scaledConsensus, totalStatUnits },
-    statByFamily,
-    salesByFamily,
+    arena: nextArena, selectedModel: nextSel,
+    salesInputs: { ...salesInputs, proposals, totalStatUnits, totalSalesUnits, rawTotalStatUnits: salesInputs.totalStatUnits, rawTotalSalesUnits: salesInputs.totalSalesUnits, aggregateDeltaPct: totalStatUnits > 0 ? round(((totalSalesUnits - totalStatUnits) / totalStatUnits) * 100, 1) : 0 },
+    consensus: { ...scaledConsensus, totalStatUnits }, statByFamily, salesByFamily,
   };
 }
 
@@ -313,17 +280,59 @@ export function evaluatePlanPhysics({
   return { constraints, multiConstraints, customerAllocation, projectedMetrics };
 }
 
+const PRACTITIONER_OPS_LABELS = Object.freeze({
+  rebalance_smooth: 'Pre-Build & Rebalance DCs',
+  overtime_3pl: 'Authorize Overtime & 3PL Overflow',
+  air_nearshore: 'Nearshore & Air-Bridge Flex',
+  ration_defer: 'Shortage Triage: Defer Promo & Cap Allocation',
+});
+
 export function reconcilePushbackOptions(baseArgs, evaluated) {
   if (!evaluated.constraints.pushbackOptions?.length) return evaluated.constraints;
   const base0 = evaluatePlanPhysics({ ...baseArgs, opsResponseId: null, skipPushbackOptions: true });
+  const m = clamp(Math.trunc(Number(baseArgs.monthIdx ?? 0)), 0, 11);
+  const rem = Math.max(0, 11 - m);
+  const nextRatio = rem > 0 ? SEASONALITY_WEIGHTS[m + 1] / SEASONALITY_WEIGHTS[m] : 1;
+  const futOcean = (x) => Math.max(0, x.constraints.oceanUnits - x.projectedMetrics.exactSameMonthOcean);
+  const pullBuilt = (x) => {
+    const pPct = clamp(Number(x.constraints.selectedOpsEffects?.effectivePullForwardPct ?? baseArgs.decision?.pullForwardPct ?? 0), 0, 30);
+    return x.constraints.effectiveDemand * (pPct / 100) * 0.45;
+  };
+  const supplyFlow = (x) => futOcean(x) + x.projectedMetrics.exactSameMonthOcean + x.constraints.airUnits + x.constraints.nearshoreUnits + pullBuilt(x);
+  const baseFut = futOcean(base0), baseFlowTot = supplyFlow(base0), pm0 = base0.projectedMetrics;
+  const nextWeeklyDem = Math.max(1, (pm0.demandUnits * nextRatio) / 4.33);
+  const projEndWos0 = ((Number(pm0.endOnHand) || 0) + (m === 11 ? (Number(pm0.liquidatedUnits) || 0) : 0)) / nextWeeklyDem;
+  const baseGross = pm0.revenueEur - pm0.cogsEur - pm0.stockoutPenaltyEur;
+
   const pushbackOptions = evaluated.constraints.pushbackOptions.map((opt) => {
     const sub = evaluatePlanPhysics({ ...baseArgs, opsResponseId: opt.id, skipPushbackOptions: true });
-    const ebtDeltaEur = sub.projectedMetrics.ebtEur - base0.projectedMetrics.ebtEur;
-    const fillRateDeltaPp = round(sub.projectedMetrics.serviceLevelPct - base0.projectedMetrics.serviceLevelPct, 1);
-    const co2DeltaTonnes = round(sub.projectedMetrics.co2Tonnes - base0.projectedMetrics.co2Tonnes, 1);
+    const pmS = sub.projectedMetrics;
+    const ebtDeltaEur = pmS.ebtEur - pm0.ebtEur;
+    const fillRateDeltaPp = round(pmS.serviceLevelPct - pm0.serviceLevelPct, 1);
+    const co2DeltaTonnes = round(pmS.co2Tonnes - pm0.co2Tonnes, 1);
     const hubPeakAfterPct = round(sub.constraints.peakHubUtilPct, 1);
+    const isRation = opt.id === 'ration_defer';
+    const flowDelta = supplyFlow(sub) - baseFlowTot;
+    const pipelineDeltaUnits = isRation ? Math.round(Math.min(futOcean(sub) - baseFut, flowDelta)) : Math.round(Math.max(0, flowDelta));
+    const liqDrop = Math.max(0, (pm0.liquidatedUnits || 0) - (pmS.liquidatedUnits || 0));
+    const extraFakeSold = isRation ? Math.max(0, (pmS.unitsSold || 0) - (pm0.unitsSold || 0)) : 0;
+    const realLiqSaved = Math.max(0, liqDrop - extraFakeSold);
+    const hasDeepGlut = (m >= 9 && projEndWos0 >= 6.5) || (m === 11 && realLiqSaved >= 1_500);
+    const phantomOpsRebate = isRation ? Math.max(0, pm0.opsResponseCostEur - pmS.opsResponseCostEur) : 0;
+    const subGross = pmS.revenueEur - pmS.cogsEur - pmS.stockoutPenaltyEur;
+    const liqSavingEur = Math.max(0, (pm0.liquidationLossEur || 0) - (pmS.liquidationLossEur || 0));
+    const phantomFakeSaleLiq = (isRation && extraFakeSold > 0 && liqDrop > 0) ? Math.round(liqSavingEur * clamp(extraFakeSold / liqDrop, 0, 1)) : 0;
+    const phantomCapCredit = isRation ? Math.max(0, subGross - baseGross) + Math.max(0, pm0.portfolioCtsNetCostEur - pmS.portfolioCtsNetCostEur) + phantomFakeSaleLiq : 0;
+    const cleanCashDelta = ebtDeltaEur - phantomOpsRebate - phantomCapCredit;
+    const pipeStarveDragEur = (isRation && !hasDeepGlut && pipelineDeltaUnits < 0)
+      ? Math.round(Math.abs(pipelineDeltaUnits) * (rem > 0 ? 7.2 * clamp(nextRatio, 0.85, 1.35) : 5.6)) : 0;
+    const trustValEur = opt.trustDelta < 0 ? -Math.round(Math.abs(opt.trustDelta) * (2_600 + rem * 200)) : Math.round(opt.trustDelta * 650);
+    const netEnterpriseDeltaEur = Math.round(cleanCashDelta - pipeStarveDragEur + trustValEur);
+    const practitionerLabel = PRACTITIONER_OPS_LABELS[opt.id] || opt.practitionerLabel || opt.label;
     return {
-      ...opt, ebtDeltaEur, fillRateDeltaPp, co2DeltaTonnes, hubPeakAfterPct,
+      ...opt, practitionerLabel, displayLabel: practitionerLabel, ebtDeltaEur, fillRateDeltaPp, co2DeltaTonnes,
+      hubPeakAfterPct, pipelineDeltaUnits, pipeStarveDragEur, trustValEur, netEnterpriseDeltaEur,
+      isPipelineStarving: isRation && pipeStarveDragEur >= 8_000,
       effects: { ...opt.effects, hubPeakAfterPct, fillRateDeltaPp, co2DeltaTonnes },
     };
   });

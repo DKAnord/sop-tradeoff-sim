@@ -31,8 +31,8 @@ function fallbackInviteUrl(roomCode) {
 
 function safeQrHtml(inviteUrl, roomCode) {
   const label = `Scan QR code to join room ${roomCode}`;
-  try { return renderQrSvg(inviteUrl, { size: 152, margin: 3, label }); } catch {
-    try { return renderQrSvg(String(roomCode || 'LIVE00'), { size: 152, margin: 3, label }); } catch {
+  try { return renderQrSvg(inviteUrl, { size: 136, margin: 3, label }); } catch {
+    try { return renderQrSvg(String(roomCode || 'LIVE00'), { size: 136, margin: 3, label }); } catch {
       return `<div class="mp-qr-fallback mp-mono">${escapeHtml(roomCode)}</div>`;
     }
   }
@@ -108,6 +108,9 @@ function buildDisconnectedHtml(draft, ctx) {
         <button type="button" class="mp-choice-card${draft.depthRule === 'simple' ? ' is-selected' : ''}" data-mp-depth="simple" aria-pressed="${draft.depthRule === 'simple'}"><strong>Executive Simple Only</strong><span>Fast 10-minute group format locked to the 1-screen Executive cockpit</span></button>
       </div></div>`;
   const soloReturnBtn = ctx.soloRoleplay ? '<button type="button" class="btn btn-lg" id="mp-resume-solo-rp">Return to Solo Table →</button>' : '';
+  const soloStartBtn = isRoleplay
+    ? `<button type="button" class="btn btn-cobalt btn-lg mp-solo-submit-btn" id="mp-start-solo-rp">${iconSvg('play', 14)} Play Solo Now (You + 4 AI Silo Peers)</button>`
+    : '';
 
   return `<header class="mp-modal-header"><div><span class="mp-eyebrow">${isRoleplay ? '5-Seat Functional IBP Table' : 'Real-Time Seed Arena'}</span><h2 class="mp-modal-title" id="mp-modal-title">${isRoleplay ? 'Host Role-Play IBP Workshop' : 'Host Live Multiplayer Game'}</h2></div><button type="button" class="mp-close-btn" id="mp-close-btn" aria-label="Close multiplayer modal">×</button></header>
     ${tabsHtml}${errorHtml}
@@ -120,7 +123,7 @@ function buildDisconnectedHtml(draft, ctx) {
       <div class="mp-field"><span class="mp-label">Scenario <span class="mp-label-sub">(${escapeHtml(activeSc.difficulty)} · ${escapeHtml(activeSc.subtitle)})</span></span><div class="mp-pill-row" role="group" aria-label="Scenario">${scPillsHtml}</div></div>
       ${isRoleplay ? buildRoleplayHostOptionsHtml(draft) : ''}${arenaRulesHtml}
       <div class="mp-field"><span class="mp-label">Turn Timer <span class="mp-label-sub">${isRace ? '(Untimed in Free-Pace Race)' : '(Sync turn deadline)'}</span></span><div class="mp-pill-row" role="group" aria-label="Turn timer">${timerBtnsHtml}</div></div>
-      <div class="mp-form-actions">${soloReturnBtn}<button type="submit" class="btn btn-primary btn-lg mp-submit-btn" id="mp-create-submit"${isConnecting ? ' disabled' : ''}>${escapeHtml(getHostSubmitButtonLabel(draft, isConnecting))}</button></div>
+      <div class="mp-form-actions">${soloReturnBtn}${soloStartBtn}<button type="submit" class="btn btn-primary btn-lg mp-submit-btn" id="mp-create-submit"${isConnecting ? ' disabled' : ''}>${escapeHtml(getHostSubmitButtonLabel(draft, isConnecting))}</button></div>
     </form>`;
 }
 
@@ -194,7 +197,12 @@ export function closeMpLobbyModal(hostEl) {
 export function renderMpLobbyModal(hostEl, ctx = {}) {
   if (!hostEl) return () => {};
   const wasOpen = Boolean(hostEl.querySelector('.mp-modal-sheet'));
-  const prevFocusId = wasOpen && hostEl.contains(document.activeElement) ? document.activeElement?.id : '';
+  const prevActive = wasOpen && hostEl.contains(document.activeElement) ? document.activeElement : null;
+  const prevFocus = prevActive?.id ? {
+    id: prevActive.id,
+    start: typeof prevActive.selectionStart === 'number' ? prevActive.selectionStart : null,
+    end: typeof prevActive.selectionEnd === 'number' ? prevActive.selectionEnd : null,
+  } : null;
   hostEl._mpCleanup?.();
 
   const draft = ensureDraft(hostEl, ctx);
@@ -307,7 +315,16 @@ export function renderMpLobbyModal(hostEl, ctx = {}) {
     hostEl.querySelector('#mp-lobby-force-reveal')?.addEventListener('click', () => ctx.onForceReveal?.());
   }
 
-  if (prevFocusId) hostEl.querySelector(`#${prevFocusId}`)?.focus?.({ preventScroll: true });
-  else if (!wasOpen) hostEl.querySelector('#mp-join-code, #mp-host-name, #mp-start-btn, #mp-resume-btn, #mp-copy-link, #mp-close-btn')?.focus?.({ preventScroll: true });
+  if (prevFocus) {
+    const nextEl = hostEl.querySelector(`#${prevFocus.id}`);
+    if (nextEl) {
+      nextEl.focus?.({ preventScroll: true });
+      if (prevFocus.start !== null && typeof nextEl.setSelectionRange === 'function') {
+        try { nextEl.setSelectionRange(prevFocus.start, prevFocus.end ?? prevFocus.start); } catch { /* ignore */ }
+      }
+    }
+  } else if (!wasOpen) {
+    hostEl.querySelector('#mp-join-code, #mp-host-name, #mp-start-btn, #mp-resume-btn, #mp-copy-link, #mp-close-btn')?.focus?.({ preventScroll: true });
+  }
   return cleanup;
 }

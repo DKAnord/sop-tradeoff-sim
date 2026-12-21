@@ -1,14 +1,15 @@
 /**
  * ChainCraft — 12-Month IBP Control Tower Cockpit
- * Progressive Disclosure: 1-Screen Executive (Simple) on top, Deep 6-Stage IBP Workbench underneath.
+ * Progressive Disclosure: 1-Screen Executive (Simple) on top, Deep 6-Stage IBP Cycle underneath.
  */
 
 import { SCENARIOS, rollFreshRunSeed } from '../engine/shocks.mjs';
 import {
   MARKDOWN_ACTIONS, MONTH_NAMES, createIbpGame, getDefaultMonthDecision, previewMonthPlan, commitIbpMonth,
 } from '../engine/ibp-cycle.mjs';
+import { IBP_RESEARCH_NOTES, getResearchNote, buildDecisionContext } from '../engine/decision-context.mjs';
 import { iconSvg } from './icons.mjs';
-import { escapeHtml, formatPct, formatSignedEur, formatSignedPct, formatTons, formatUnits } from './format.mjs';
+import { escapeHtml } from './format.mjs';
 import { renderSupplyGraph } from './supply-graph.mjs';
 import { renderPortfolioStage } from './ibp-stage-portfolio.mjs';
 import { renderDemandStage } from './ibp-stage-demand.mjs';
@@ -17,6 +18,10 @@ import { renderCustomerStage } from './ibp-stage-customers.mjs';
 import { renderReconcileStage } from './ibp-stage-reconcile.mjs';
 import { renderBoardroomReview, syncReviewMpPodium } from './game-review.mjs';
 import { readSkipRecapsPref, renderMonthCloseModal, saveSkipRecapsPref } from './month-close.mjs';
+import {
+  buildHorizonContextStripHtml, buildExecOpsSectionHtml, buildSimpleCockpitGridHtml,
+  patchExecContextIndicators, buildStickyStageTickerHtml, patchStickyStageTicker,
+} from './ibp-horizon-ticker.mjs';
 import {
   cloneJson, createSessionStore, formatRunMonthLabel, buildMetaBarHtml, syncMonthCloseModal,
   parseValidSeed, buildMonthTrackHtml, buildShockBannerHtml, bindMetaBarEvents, buildAdvActivePill, buildScoreboardRows,
@@ -27,18 +32,12 @@ const STAGES = [
   { num: 3, title: 'Sales Consensus', sub: 'Audit & debias' }, { num: 4, title: 'Constraints & Ops', sub: '5 caps & shadow €' },
   { num: 5, title: 'Customer & CTS', sub: 'Tiers & 95% SLA' }, { num: 6, title: 'PVM & MBR', sub: '€0 bridge & sign-off' },
 ];
+const MD_DEFAULT_LABELS = { hold: 'Hold List Price', targeted: 'Tactical Promo -15%', clearance: 'End-of-Season -30%' };
 const MD_OPTIONS = Object.values(MARKDOWN_ACTIONS);
-const LOCK_SEL = '.exec-controls-grid input, .exec-controls-grid button, #exec-shock-wrap button, .shock-banner button, #ibp-stage-host input, #ibp-stage-host select, #ibp-stage-host textarea, #ibp-stage-host button:not(#s6-prev)';
-
-function buildOpsButtons(constraints, selectedId) {
-  const isRed = constraints.pushbackSeverity === 'red';
-  return constraints.pushbackOptions.map((opt) => {
-    const isSel = opt.id === selectedId;
-    return `<button type="button" class="ops-card ${isSel ? 'is-selected' : ''} ${isRed && !isSel ? 'is-alert' : ''}" data-exec-ops="${escapeHtml(opt.id)}" aria-pressed="${isSel}"><div class="lever-top"><strong style="font-size:0.8rem">${escapeHtml(opt.label)}</strong>${isSel ? '<span class="badge badge-good">On</span>' : ''}</div><div class="ops-impacts">${buildOpsImpactChips(opt)}</div></button>`;
-  }).join('');
-}
+const LOCK_SEL = '.exec-controls-grid input, .exec-controls-grid button, #exec-shock-wrap button, .shock-banner button, #ibp-stage-host input, #ibp-stage-host select, #ibp-stage-host textarea, #ibp-stage-host button, #ibp-quick-commit';
 
 export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {}) {
+  void IBP_RESEARCH_NOTES; void getResearchNote;
   const sessions = createSessionStore(SCENARIOS);
   const savedActiveId = sessions.getActiveScenarioId();
   const savedSlot = savedActiveId ? sessions.load(savedActiveId) : null;
@@ -49,7 +48,7 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
     scenarioId: savedSlot?.scenarioId || fallbackSc.id, seed: initSeed, seedError: '',
     game: initGame, decision: { ...getDefaultMonthDecision(initGame), ...(savedSlot?.decision || {}) },
     adoptedPackageId: savedSlot?.adoptedPackageId || null, depth: savedSlot?.depth === 'deep' ? 'deep' : 'simple',
-    stage: savedSlot?.stage || 1, dirty: Boolean(savedSlot),
+    stage: savedSlot?.stage || 1, dirty: Boolean(savedSlot), showResearch: false,
     selectedNodeId: savedSlot?.selectedNodeId || null, lastMonthResult: savedSlot?.lastMonthResult || null,
     showMonthClose: false, inspectMonthIdx: null, isHistoricalModal: false,
     skipRecaps: readSkipRecapsPref(), confirmAction: null, sessionNotice: '',
@@ -83,6 +82,14 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
   const openInspectModal = (idx = null) => { ui.inspectMonthIdx = idx; ui.isHistoricalModal = true; ui.showMonthClose = true; syncModal(); };
   const lockTurnInputs = () => rootEl.querySelectorAll(LOCK_SEL).forEach((el) => { el.disabled = true; });
 
+  function toggleResearchDrawer(forceOpen) {
+    ui.showResearch = typeof forceOpen === 'boolean' ? forceOpen : !ui.showResearch;
+    const drawer = rootEl.querySelector('#exec-research-drawer'), btn = rootEl.querySelector('#exec-toggle-research');
+    if (drawer) drawer.hidden = !ui.showResearch;
+    if (btn) { btn.setAttribute('aria-expanded', String(ui.showResearch)); btn.textContent = `IBP Research ${ui.showResearch ? '▴' : '▾'}`; }
+    if (ui.showResearch && drawer) drawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
   function setDepth(next) {
     const mode = next === 'deep' ? 'deep' : 'simple';
     if ((mode === 'deep' && mpHooks?.isDepthLockedSimple?.()) || ui.depth === mode) return;
@@ -94,8 +101,7 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
   function startRun(scenarioId = ui.scenarioId, seed = ui.seed, { clearSaved = true, notice = '' } = {}) {
     if (isMpActive()) return;
     clearConfirm();
-    const sc = SCENARIOS.find((s) => s.id === scenarioId) || SCENARIOS[0];
-    const cleanSeed = parseValidSeed(seed) ?? sc.defaultSeed;
+    const sc = SCENARIOS.find((s) => s.id === scenarioId) || SCENARIOS[0], cleanSeed = parseValidSeed(seed) ?? sc.defaultSeed;
     if (clearSaved) sessions.clear(sc.id);
     Object.assign(ui, {
       scenarioId: sc.id, seed: cleanSeed, seedError: '', game: createIbpGame({ scenarioId: sc.id, seed: cleanSeed }),
@@ -109,8 +115,7 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
   function switchScenario(targetId) {
     if (isMpActive() || targetId === ui.scenarioId) return;
     clearConfirm();
-    const prevSc = SCENARIOS.find((s) => s.id === ui.scenarioId);
-    const targetSc = SCENARIOS.find((s) => s.id === targetId);
+    const prevSc = SCENARIOS.find((s) => s.id === ui.scenarioId), targetSc = SCENARIOS.find((s) => s.id === targetId);
     if (!targetSc) return;
     const prevHadProgress = ui.game.monthIndex > 0 || ui.game.finished;
     const prevLbl = prevSc ? `${prevSc.name} (${formatRunMonthLabel(ui.game)})` : '';
@@ -160,40 +165,26 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
 
   function updateExecDynamic() {
     const p = previewMonthPlan(ui.game, ui.decision);
-    const { consensus: cons, constraints: c, bridge, projectedMetrics: pm, shock } = p;
-    const biasSev = cons.biasSeverity || (Math.abs(cons.maxAbsFamilyBiasPct ?? cons.biasWarningPct ?? 0) >= 10 ? 'red' : Math.abs(cons.maxAbsFamilyBiasPct ?? cons.biasWarningPct ?? 0) >= 6 ? 'amber' : 'ok');
+    const dctx = p.decisionContext || buildDecisionContext(ui.game, p, ui.decision);
+    const { constraints: c, shock } = p;
     const activeOpt = shock?.options?.find((o) => o.id === ui.decision.shockOptionId) || shock?.options?.[0];
-    const setText = (id, txt) => { const el = rootEl.querySelector(id); if (el) el.textContent = txt; };
-    const instantAir = Math.round(c.instantAirUnits || 0);
-    const totalAir = Math.round(c.totalAirUnits ?? ((c.airUnits || 0) + instantAir));
-    const kgPerUnit = c.co2PerUnitKg ?? pm.co2PerUnitKg;
-    const airScale = c.airEmissionScale ?? 1;
-    const isSaf = airScale < 0.99;
-    const safNote = isSaf ? ` · SAF ${Math.round((airScale - 1) * 100)}% air CO₂e` : '';
 
-    setText('#exec-sales-val', `${Math.round(ui.decision.salesWeightPct)}% Sales (${formatUnits(cons.totalConsensusUnits)} u)`);
-    setText('#exec-trust-pill', `Trust ${Math.round(cons.projectedTrust ?? cons.nextTrust)}/100`);
-    setText('#exec-air-val', `${Math.round(ui.decision.airChasePct)}% (${formatUnits(totalAir)} u)`);
-    setText('#exec-air-note', `Instant arrival bridge · CO₂e ${formatTons(c.co2Tonnes, 1)} (${kgPerUnit.toFixed(2)} kg/u)${instantAir > 0 ? ` · incl. ${formatUnits(instantAir)} shock air u` : ''}${safNote}.`);
-    const airBadge = rootEl.querySelector('#exec-air-badge');
-    if (airBadge) { airBadge.className = `badge ${isSaf ? 'badge-good' : 'badge-neutral'}`; airBadge.textContent = `€5.50/u · ${(9.12 * airScale).toFixed(1)} kg${isSaf ? ' · SAF' : ''}`; }
-    const biasPill = rootEl.querySelector('#exec-bias-pill');
-    if (biasPill) {
-      const showMax = cons.hasBiasOffsetMasking || (biasSev !== 'ok' && cons.maxAbsFamilyBiasPct != null);
-      biasPill.className = `badge ${biasSev === 'red' ? 'badge-risk' : biasSev === 'amber' ? 'badge-warn' : 'badge-good'}`;
-      biasPill.textContent = `Bias ${formatSignedPct(cons.biasWarningPct, 1)}${showMax ? ` (max ${formatPct(Math.abs(cons.maxAbsFamilyBiasPct), 1)})` : ''}`;
-      biasPill.title = cons.hasBiasOffsetMasking ? `Opposing family biases offset at aggregate level (max family ${formatPct(Math.abs(cons.maxAbsFamilyBiasPct), 1)})` : '';
+    const horHost = rootEl.querySelector('#exec-horizon-host');
+    if (horHost) {
+      horHost.innerHTML = buildHorizonContextStripHtml(dctx, { researchOpen: ui.showResearch });
+      horHost.querySelector('#exec-toggle-research')?.addEventListener('click', () => toggleResearchDrawer());
     }
-    const sevBadge = rootEl.querySelector('#exec-ops-badge');
-    if (sevBadge) {
-      const bCount = c.bottleneckCount ?? 0;
-      sevBadge.className = `badge ${bCount > 0 || c.pushbackSeverity === 'red' ? 'badge-risk' : c.pushbackSeverity === 'amber' ? 'badge-warn' : 'badge-good'}`;
-      sevBadge.innerHTML = bCount > 0 || c.pushbackSeverity === 'red' ? `<span class="status-dot is-pulse" aria-hidden="true"></span>${bCount > 0 ? `${bCount} Bottleneck${bCount === 1 ? '' : 's'}` : 'Pushback Active'}` : c.pushbackSeverity === 'amber' ? 'Tight Capacity' : 'Balanced';
-    }
-    const opsWrap = rootEl.querySelector('#exec-ops-grid');
+    patchExecContextIndicators(rootEl, ui.decision, p, dctx);
+
+    const opsWrap = rootEl.querySelector('#exec-ops-wrap');
     if (opsWrap) {
-      opsWrap.innerHTML = buildOpsButtons(c, ui.decision.opsResponseId);
-      opsWrap.querySelectorAll('[data-exec-ops]').forEach((btn) => btn.addEventListener('click', () => { if (!isTurnLocked()) { ui.decision.opsResponseId = btn.dataset.execOps; markDirty(); updateExecDynamic(); } }));
+      opsWrap.innerHTML = buildExecOpsSectionHtml(c, dctx, ui.decision.opsResponseId, buildOpsImpactChips);
+      opsWrap.querySelectorAll('[data-exec-ops]').forEach((btn) => btn.addEventListener('click', () => {
+        if (isTurnLocked()) return;
+        const picked = btn.dataset.execOps || null;
+        ui.decision.opsResponseId = ui.decision.opsResponseId === picked ? null : picked;
+        markDirty(); updateExecDynamic();
+      }));
     }
     const shockWrap = rootEl.querySelector('#exec-shock-wrap');
     if (shockWrap) {
@@ -204,8 +195,7 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
     if (graphEl) renderSupplyGraph(graphEl, c.graph, { compact: true, selectedNodeId: ui.selectedNodeId, onNodeSelect: (id) => { ui.selectedNodeId = id; snapshotActive(); } });
     const scoreEl = rootEl.querySelector('#exec-scoreboard');
     if (scoreEl) scoreEl.innerHTML = buildScoreboardRows(ui.game, p);
-    const gapEl = rootEl.querySelector('#exec-budget-badge');
-    if (gapEl) { gapEl.className = `badge ${bridge.gapToBudgetEur >= -10_000 ? 'badge-good' : 'badge-warn'}`; gapEl.textContent = `Budget ${formatSignedEur(bridge.gapToBudgetEur)}`; }
+    if (isTurnLocked()) lockTurnInputs();
   }
 
   function renderSimple() {
@@ -213,52 +203,24 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
     const turnLocked = isTurnLocked(), depthLocked = Boolean(mpHooks?.isDepthLockedSimple?.());
     const mdBtns = MD_OPTIONS.map((md) => {
       const act = ui.decision.markdownAction === md.id;
-      return `<button type="button" class="seg-btn ${act ? 'is-active' : ''}" data-exec-md="${escapeHtml(md.id)}" aria-pressed="${act}">${escapeHtml(md.label)}</button>`;
+      return `<button type="button" class="seg-btn ${act ? 'is-active' : ''}" data-exec-md="${escapeHtml(md.id)}" aria-pressed="${act}">${escapeHtml(MD_DEFAULT_LABELS[md.id] || md.label)}</button>`;
     }).join('');
     rootEl.innerHTML = `
       <div id="mp-arena-host" hidden></div>
       <div class="section-header">
-        <div class="section-title-group"><h1 class="page-title">${escapeHtml(g.scenario.name)} — ${mName} (Month ${g.monthIndex + 1} / 12)</h1><p class="page-lead">Make 4 executive calls and race the Shadow OR Bot, or open the 6-Stage IBP Workbench anytime.</p></div>
+        <div class="section-title-group"><h1 class="page-title">${escapeHtml(g.scenario.name)} — ${mName} (Month ${g.monthIndex + 1} / 12)</h1><p class="page-lead">Make 4 executive IBP calls against rolling horizon cover and race the Shadow OR Bot, or open all 6 stages anytime.</p></div>
         <div style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">${advPill}<button type="button" class="btn expand-cta" id="exec-go-deeper"${depthLocked ? ' disabled hidden title="Room locked to Executive Simple Only"' : ''}>${iconSvg('layers', 15)} Go Deeper: 6-Stage IBP ${iconSvg('chevronDown', 15)}</button></div>
       </div>
       ${buildMetaBarHtml(ui, SCENARIOS, sessions, { confirmAction: ui.confirmAction, mpLock: mpHooks?.getMetaLock?.() || null })}
       ${buildMonthTrackHtml(g)}
       <div id="exec-shock-wrap"></div>
-      <div class="exec-cockpit-grid">
-        <div class="exec-controls-grid">
-          <div class="card">
-            <div class="card-head" style="margin-bottom:8px"><h2 class="card-title">${iconSvg('users', 16)} 1. Stat ↔ Sales Consensus</h2><span class="badge badge-neutral" id="exec-trust-pill">Trust —</span></div>
-            <div class="lever-item">
-              <div class="lever-top"><label class="lever-label" for="exec-sales-weight">Weight on Sales Proposal</label><span class="lever-val tabular" id="exec-sales-val">—</span></div>
-              <input id="exec-sales-weight" type="range" min="0" max="100" step="5" value="${Math.round(ui.decision.salesWeightPct)}" />
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;flex-wrap:wrap"><span class="badge badge-good" id="exec-bias-pill">Bias 0.0%</span><label class="checkbox-hit" for="exec-autodebias"><input id="exec-autodebias" type="checkbox" ${ui.decision.autoDebias ? 'checked' : ''} /><span>Auto-Debias</span></label></div>
-            </div>
-          </div>
-          <div class="card">
-            <div class="card-head" style="margin-bottom:8px"><h2 class="card-title">${iconSvg('plane', 16)} 2. Air-Chase Expedite</h2><span class="badge badge-neutral" id="exec-air-badge">€5.50/u · 9.1 kg</span></div>
-            <div class="lever-item">
-              <div class="lever-top"><label class="lever-label" for="exec-air-chase">Expedite Share</label><span class="lever-val tabular" id="exec-air-val">—</span></div>
-              <input id="exec-air-chase" type="range" min="0" max="40" step="1" value="${Math.round(ui.decision.airChasePct)}" />
-              <p class="lever-help" id="exec-air-note">—</p>
-            </div>
-          </div>
-          <div class="card" style="grid-column:1 / -1"><div class="card-head" style="margin-bottom:8px"><h2 class="card-title">${iconSvg('shield', 16)} 3. Ops Pushback 1-Click Response</h2><span class="badge badge-good" id="exec-ops-badge">Balanced</span></div><div class="ops-cards-grid" id="exec-ops-grid"></div></div>
-          <div class="card" style="grid-column:1 / -1"><div class="card-head" style="margin-bottom:8px"><h2 class="card-title">${iconSvg('dollar', 16)} 4. Pricing &amp; Markdown Stance</h2><span class="badge badge-neutral">Commercial lever</span></div><div class="seg-group" role="group" aria-label="Pricing and markdown stance">${mdBtns}</div></div>
-        </div>
-        <aside class="exec-rail">
-          <div class="card"><div class="card-head" style="margin-bottom:8px"><h2 class="card-title">${iconSvg('network', 16)} Mini Supply Network</h2><span class="badge badge-neutral" id="exec-budget-badge">—</span></div><div id="exec-mini-graph"></div></div>
-          <div class="card">
-            <div class="card-head" style="margin-bottom:8px"><h2 class="card-title">${iconSvg('trophy', 16)} Live Scoreboard</h2><span class="badge badge-cobalt">You vs. OR Bot</span></div>
-            <div class="scoreboard-row" style="background:transparent;border:none;padding:2px 10px;font-weight:700;color:var(--ink-muted)"><span>Metric</span><span>You</span><span>OR Bot</span></div>
-            <div class="scoreboard-list" id="exec-scoreboard"></div>
-            <button type="button" class="btn btn-primary btn-lg" id="exec-commit" style="width:100%;margin-top:12px"${turnLocked ? ' disabled' : ''}>${turnLocked ? '✓ Locked In — Waiting for Peers...' : `Commit ${mName} ${iconSvg('arrowRight', 17)}`}</button>
-          </div>
-        </aside>
-      </div>`;
+      <div id="exec-horizon-host"></div>
+      ${buildSimpleCockpitGridHtml({ decision: ui.decision, mName, mdBtns, turnLocked, showResearch: ui.showResearch })}`;
 
     bindMetaBar();
     updateExecDynamic();
     mpHooks?.renderArenaBar?.(rootEl, g);
+    rootEl.querySelector('#exec-close-research')?.addEventListener('click', () => toggleResearchDrawer(false));
     rootEl.querySelector('#exec-go-deeper').addEventListener('click', () => setDepth('deep'));
     rootEl.querySelector('#exec-sales-weight').addEventListener('input', (e) => { ui.decision.salesWeightPct = Number(e.target.value); markDirty(); updateExecDynamic(); });
     rootEl.querySelector('#exec-autodebias').addEventListener('change', (e) => { ui.decision.autoDebias = Boolean(e.target.checked); markDirty(); updateExecDynamic(); });
@@ -266,7 +228,6 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
     rootEl.querySelectorAll('[data-exec-md]').forEach((btn) => btn.addEventListener('click', () => {
       if (isTurnLocked()) return;
       ui.decision.markdownAction = btn.dataset.execMd;
-      rootEl.querySelectorAll('[data-exec-md]').forEach((b) => { b.classList.toggle('is-active', b === btn); b.setAttribute('aria-pressed', String(b === btn)); });
       markDirty(); updateExecDynamic();
     }));
     rootEl.querySelector('#exec-commit').addEventListener('click', commitTurn);
@@ -281,6 +242,7 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
   function renderDeep({ keepFocus = false } = {}) {
     const focusId = keepFocus && rootEl.contains(document.activeElement) ? document.activeElement?.id : '';
     const g = ui.game, mName = MONTH_NAMES[g.monthIndex], preview = previewMonthPlan(g, ui.decision), turnLocked = isTurnLocked();
+    const dctx = preview.decisionContext || buildDecisionContext(g, preview, ui.decision);
     const mutateDeep = (fn) => { if (!isTurnLocked()) { fn(); markDirty(); renderDeep({ keepFocus: true }); } };
     rootEl.innerHTML = `
       <div id="mp-arena-host" hidden></div>
@@ -297,17 +259,21 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
           return `<button type="button" class="ibp-step-btn ${isAct ? 'is-active' : ''} ${isDone ? 'is-done' : ''}" data-stage="${st.num}" aria-current="${isAct ? 'step' : 'false'}"><span class="ibp-step-num">${isDone ? iconSvg('check', 13) : st.num}</span><span class="ibp-step-text"><span class="ibp-step-title">${escapeHtml(st.title)}</span><span class="ibp-step-sub">${escapeHtml(st.sub)}</span></span></button>`;
         }).join('')
       }</nav>
-      <div id="ibp-stage-host"></div>`;
+      <div id="ibp-stage-host"></div>
+      ${buildStickyStageTickerHtml(g, preview, dctx, ui.stage, STAGES, turnLocked)}`;
 
     bindMetaBar();
     mpHooks?.renderArenaBar?.(rootEl, g);
     rootEl.querySelector('#deep-back-simple').addEventListener('click', () => setDepth('simple'));
     rootEl.querySelectorAll('[data-shock-opt]').forEach((btn) => btn.addEventListener('click', () => mutateDeep(() => { ui.decision.shockOptionId = btn.dataset.shockOpt; resetAdopted(); })));
     rootEl.querySelectorAll('[data-stage]').forEach((btn) => btn.addEventListener('click', () => goStage(Number(btn.dataset.stage))));
+    rootEl.querySelector('#ibp-prev-stage')?.addEventListener('click', () => goStage(ui.stage - 1));
+    rootEl.querySelector('#ibp-next-stage')?.addEventListener('click', () => goStage(ui.stage + 1));
+    rootEl.querySelector('#ibp-quick-commit')?.addEventListener('click', commitTurn);
 
     const host = rootEl.querySelector('#ibp-stage-host');
     const ctx = {
-      game: g, preview, decision: ui.decision, stage: ui.stage, selectedNodeId: ui.selectedNodeId,
+      game: g, preview, dctx, decision: ui.decision, stage: ui.stage, selectedNodeId: ui.selectedNodeId,
       adoptedPackageId: ui.adoptedPackageId, turnLocked,
       onPrevStage: () => goStage(ui.stage - 1), onNextStage: () => goStage(ui.stage + 1),
       onSelectModel: (modelId) => mutateDeep(() => { ui.decision.modelId = modelId; resetAdopted(); }),
@@ -317,7 +283,12 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
       onToggleAutoDebias: (on) => mutateDeep(() => { ui.decision.autoDebias = on; resetAdopted(); }),
       onAuditProposal: (id) => mutateDeep(() => { if (!ui.decision.auditedIds.includes(id)) ui.decision.auditedIds = [...ui.decision.auditedIds, id]; }),
       onNodeSelect: (id) => { ui.selectedNodeId = id; snapshotActive(); },
-      onDraftDecision: (patch) => { if (!isTurnLocked()) { applyPatch(patch); markDirty(); } },
+      onDraftDecision: (patch) => {
+        if (isTurnLocked()) return;
+        applyPatch(patch); markDirty();
+        const liveP = previewMonthPlan(g, ui.decision);
+        patchStickyStageTicker(rootEl, g, liveP, liveP.decisionContext || buildDecisionContext(g, liveP, ui.decision));
+      },
       onDecisionChange: (patch) => mutateDeep(() => { applyPatch(patch); resetAdopted(); }),
       onAdoptPackage: (pkg) => mutateDeep(() => { ui.decision = { ...ui.decision, familyWeights: {}, ...pkg.decisionPatch }; ui.adoptedPackageId = pkg.id; }),
       onCommitMonth: commitTurn,
@@ -344,7 +315,7 @@ export function createIbpCockpit(rootEl, { onDepthChange, onFinishedChange } = {
         onInspectMonth: (idx) => openInspectModal(idx),
         ...(mpHooks?.getReviewProps?.() || {}),
       });
-    } else if (mpHooks?.renderRoleplay?.(rootEl, ui, openInspectModal)) { /* Role-Play Workbench */ }
+    } else if (mpHooks?.renderRoleplay?.(rootEl, ui, openInspectModal)) { /* Role-Play Table */ }
     else if (ui.depth === 'deep') renderDeep();
     else renderSimple();
     syncModal();

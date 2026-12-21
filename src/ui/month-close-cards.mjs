@@ -1,6 +1,6 @@
 /**
  * ChainCraft — Month-End Closing Reveal Visual Sections & Causal Attribution Cards
- * Pure ESM builders for Winner Ribbon, Forecast Race, YTD Sparkline & Decision Impact Breakdown.
+ * Pure ESM builders for Winner Ribbon, Tab 1 Standings/Ripple, Forecast Race, YTD Sparkline & Decision Impact Breakdown.
  */
 
 import { MONTH_NAMES } from '../engine/ibp-cycle.mjs';
@@ -21,20 +21,25 @@ export function buildMpStandingsSection(r) {
   return buildMpRoundStandingsHtml(r.mpRoundStandings, r.mpSelfId || '', botEntry);
 }
 
+export function buildModePrimarySection(r) {
+  const mpHtml = buildMpStandingsSection(r);
+  const rpHtml = r?.roleplayReport ? buildRoleplayMonthRevealHtml(r.roleplayReport, r.rpSelfSeatIds || []) : '';
+  return `${mpHtml}${rpHtml}`;
+}
+
 export function buildWinnerRibbon(r) {
   const pEbtVal = Number(r.player?.ebtEur) || 0;
   const bEbtVal = Number(r.bot?.ebtEur) || 0;
   const delta = Math.round(r.ebtDeltaVsBotEur ?? (pEbtVal - bEbtVal));
   const pEbt = formatCompactEur(pEbtVal, 2);
   const bEbt = formatCompactEur(bEbtVal, 2);
-  const extraHtml = `${buildMpStandingsSection(r)}${r?.roleplayReport ? buildRoleplayMonthRevealHtml(r.roleplayReport, r.rpSelfSeatIds || []) : ''}`;
   if (Math.abs(delta) < 500) {
-    return `<div class="mc-winner-ribbon is-tie"><span>Dead heat with OR Bot this month</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>${extraHtml}`;
+    return `<div class="mc-winner-ribbon is-tie"><span>Dead heat with OR Bot this month</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>`;
   }
   if (delta > 0) {
-    return `<div class="mc-winner-ribbon"><span>You beat OR Bot by +${formatEur(delta, 0)}</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>${extraHtml}`;
+    return `<div class="mc-winner-ribbon"><span>You beat OR Bot by +${formatEur(delta, 0)}</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>`;
   }
-  return `<div class="mc-winner-ribbon is-loss"><span>OR Bot edged ahead by ${formatEur(Math.abs(delta), 0)}</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>${extraHtml}`;
+  return `<div class="mc-winner-ribbon is-loss"><span>OR Bot edged ahead by ${formatEur(Math.abs(delta), 0)}</span><span class="mc-winner-meta">${pEbt} vs ${bEbt} OR</span></div>`;
 }
 
 export function buildRaceSection(r) {
@@ -58,8 +63,7 @@ export function buildRaceSection(r) {
   if (Math.abs(absSales - absCons) < 0.05 && Math.abs(absStat - absCons) < 0.05) {
     callout = 'Dead heat — Stat, Sales & Consensus matched!';
   } else if (winner.key === 'cons') {
-    const beatSales = absSales - absCons;
-    const beatStat = absStat - absCons;
+    const beatSales = absSales - absCons, beatStat = absStat - absCons;
     callout = beatSales >= beatStat && beatSales >= 0.05
       ? `Your Consensus beat raw Sales by ${beatSales.toFixed(1)} pp!`
       : `Your Consensus was closest — ${Math.max(0, beatStat).toFixed(1)} pp tighter than Stat!`;
@@ -92,8 +96,7 @@ function polylineLength(pts) {
 }
 
 function niceSparkTicks(minVal, maxVal) {
-  const loRaw = Math.min(0, minVal);
-  const hiRaw = Math.max(0, maxVal);
+  const loRaw = Math.min(0, minVal), hiRaw = Math.max(0, maxVal);
   const rawStep = Math.max(25_000, hiRaw - loRaw) / 2;
   const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
   const norm = rawStep / mag;
@@ -106,16 +109,14 @@ function niceSparkTicks(minVal, maxVal) {
 export function buildSparklineSection(r) {
   const pRaw = Array.isArray(r.cumPlayerEbtSeries) && r.cumPlayerEbtSeries.length ? r.cumPlayerEbtSeries : [Number(r.player?.ebtEur) || 0];
   const bRaw = Array.isArray(r.cumBotEbtSeries) && r.cumBotEbtSeries.length ? r.cumBotEbtSeries : [Number(r.bot?.ebtEur) || 0];
-  const pSeries = [0, ...pRaw];
-  const bSeries = [0, ...bRaw];
+  const pSeries = [0, ...pRaw], bSeries = [0, ...bRaw];
   const n = Math.max(pSeries.length, bSeries.length);
   const allVals = [...pSeries, ...bSeries, 0];
   const { yMin, yMax, ticks: gridVals } = niceSparkTicks(Math.min(...allVals), Math.max(...allVals));
 
-  const W = 320, H = 118;
-  const pad = { top: 11, right: 12, bottom: 20, left: 54 };
-  const plotW = W - pad.left - pad.right;
-  const plotH = H - pad.top - pad.bottom;
+  const W = 320, H = 98;
+  const pad = { top: 10, right: 12, bottom: 18, left: 54 };
+  const plotW = W - pad.left - pad.right, plotH = H - pad.top - pad.bottom;
   const sx = (i) => pad.left + (n <= 1 ? plotW : (i / (n - 1)) * plotW);
   const sy = (v) => pad.top + plotH - ((v - yMin) / Math.max(1, yMax - yMin)) * plotH;
 
@@ -133,12 +134,10 @@ export function buildSparklineSection(r) {
   const curIdx = Math.max(0, Math.min(11, r.monthIdx ?? (pRaw.length - 1)));
   const xEndLbl = MONTH_NAMES[curIdx] || r.monthLabel || 'Month';
   const xMidSvg = pRaw.length >= 4
-    ? `<text class="mc-spark-label" x="${sx(Math.floor((n - 1) / 2)).toFixed(1)}" y="${H - 5}" text-anchor="middle">${MONTH_NAMES[Math.floor((pRaw.length - 1) / 2)] || ''}</text>`
+    ? `<text class="mc-spark-label" x="${sx(Math.floor((n - 1) / 2)).toFixed(1)}" y="${H - 4}" text-anchor="middle">${MONTH_NAMES[Math.floor((pRaw.length - 1) / 2)] || ''}</text>`
     : '';
-  const pLast = pPts[pPts.length - 1];
-  const bLast = bPts[bPts.length - 1];
-  const pFinal = pRaw[pRaw.length - 1] ?? 0;
-  const bFinal = bRaw[bRaw.length - 1] ?? 0;
+  const pLast = pPts[pPts.length - 1], bLast = bPts[bPts.length - 1];
+  const pFinal = pRaw[pRaw.length - 1] ?? 0, bFinal = bRaw[bRaw.length - 1] ?? 0;
 
   return `<section class="mc-spark-card" style="--mc-delay:225ms" aria-label="YTD cumulative EBT race">
     <div class="mc-section-head"><h3 class="mc-section-title">YTD EBT Race</h3><span class="mc-race-err">€0 → ${escapeHtml(xEndLbl)}</span></div>
@@ -148,9 +147,9 @@ export function buildSparklineSection(r) {
       <path class="mc-spark-line is-player" d="${toPath(pPts)}" style="--mc-dash:${polylineLength(pPts)}"/>
       <circle class="mc-spark-dot" cx="${bLast[0].toFixed(1)}" cy="${bLast[1].toFixed(1)}" r="4" fill="var(--cobalt)"/>
       <circle class="mc-spark-dot" cx="${pLast[0].toFixed(1)}" cy="${pLast[1].toFixed(1)}" r="4.5" fill="var(--primary)"/>
-      <text class="mc-spark-label" x="${pad.left}" y="${H - 5}" text-anchor="start">Start</text>
+      <text class="mc-spark-label" x="${pad.left}" y="${H - 4}" text-anchor="start">Start</text>
       ${xMidSvg}
-      <text class="mc-spark-label" x="${W - pad.right}" y="${H - 5}" text-anchor="end">${escapeHtml(xEndLbl)}</text>
+      <text class="mc-spark-label" x="${W - pad.right}" y="${H - 4}" text-anchor="end">${escapeHtml(xEndLbl)}</text>
     </svg>
     <div class="mc-spark-legend">
       <span class="mc-legend-item"><span class="mc-legend-dot is-player"></span>You: ${formatCompactEur(pFinal, 2)}</span>
@@ -160,9 +159,7 @@ export function buildSparklineSection(r) {
 }
 
 function buildLegacyAttribution(r) {
-  const p = r.player || {};
-  const positives = [];
-  const negatives = [];
+  const p = r.player || {}, positives = [], negatives = [];
   const fva = Math.round(Number(r.monthNetFvaEur) || 0);
   const polAdv = Math.round(Number(r.policyAdvantageEur ?? p.policyAdvantageEur) || 0);
   const slaPen = Math.round(Number(r.slaChargebackEur ?? p.slaChargebackEur) || 0);
@@ -208,28 +205,20 @@ function buildLegacyAttribution(r) {
     const execGain = Math.max(0, Math.round(Number(r.ebtDeltaVsPlanEur) || 0));
     const skuChip = tailCut > 0 && actSkus > 0 ? `${formatUnits(actSkus)} SKUs (-${tailCut}%)` : `Hub ${formatPct(p.peakHubUtilPct ?? 0, 0)}`;
     positives.push({
-      lever: r.shockTitle ? 'Shock Response' : 'Network Execution',
-      ebtImpactEur: execGain,
-      pillText: execGain > 0 ? '' : `${formatPct(p.serviceLevelPct ?? 0, 1)} fill`,
-      metricChip: skuChip,
-      title: r.shockTitle
-        ? `${r.shockTitle}${r.shockOptionLabel ? ` → ${r.shockOptionLabel}` : ''}`
-        : `${r.opsResponseLabel || 'Baseline network flow'} delivered ${formatPct(p.serviceLevelPct ?? 0, 1)} fill`,
-      detail: (r.stockoutUnits ?? 0) > 0
-        ? `Executed monthly supply plan with ${formatUnits(r.stockoutUnits)} u unserved.`
-        : 'Served realized customer demand across regional hubs with 0 stockouts.',
+      lever: r.shockTitle ? 'Shock Response' : 'Network Execution', ebtImpactEur: execGain,
+      pillText: execGain > 0 ? '' : `${formatPct(p.serviceLevelPct ?? 0, 1)} fill`, metricChip: skuChip,
+      title: r.shockTitle ? `${r.shockTitle}${r.shockOptionLabel ? ` → ${r.shockOptionLabel}` : ''}` : `${r.opsResponseLabel || 'Baseline network flow'} delivered ${formatPct(p.serviceLevelPct ?? 0, 1)} fill`,
+      detail: (r.stockoutUnits ?? 0) > 0 ? `Executed monthly supply plan with ${formatUnits(r.stockoutUnits)} u unserved.` : 'Served realized customer demand across regional hubs with 0 stockouts.',
     });
   }
   return {
-    positives,
-    negatives,
+    positives, negatives,
     totalPositiveEur: positives.reduce((s, x) => s + (Number(x.ebtImpactEur) || 0), 0),
     totalNegativeEur: negatives.reduce((s, x) => s + (Number(x.ebtImpactEur) || 0), 0),
     isCleanExecution: negatives.length === 0,
-    headlineTakeaway: r.decisionPostMortem?.note
-      || (negatives.length === 0
-        ? 'Clean monthly execution across forecast consensus, capacity flow, and customer fulfillment.'
-        : `${positives[0].lever} supported month EBT, partially offset by ${negatives[0].lever}.`),
+    headlineTakeaway: r.decisionPostMortem?.note || (negatives.length === 0
+      ? 'Clean monthly execution across forecast consensus, capacity flow, and customer fulfillment.'
+      : `${positives[0].lever} supported month EBT, partially offset by ${negatives[0].lever}.`),
   };
 }
 
@@ -254,17 +243,28 @@ function renderPosCard(item, idx) {
 function renderNegCard(item, idx) {
   const isMissed = Boolean(item.isMissedOpportunity);
   const absVal = Math.abs(Number(item.ebtImpactEur) || 0);
-  const pill = isMissed
-    ? `Missed +${formatCompactEur(absVal, 1)}`
-    : (absVal >= 500 ? formatSignedEur(-absVal) : `-${formatCompactEur(absVal, 1)}`);
+  const pill = isMissed ? `Missed +${formatCompactEur(absVal, 1)}` : (absVal >= 500 ? formatSignedEur(-absVal) : `-${formatCompactEur(absVal, 1)}`);
   const chip = cleanSecondaryChip(item);
   const toneCls = isMissed ? 'is-missed' : 'is-neg';
   return `<article class="mc-attrib-item ${toneCls}" style="--mc-delay:${285 + idx * 45}ms"><div class="mc-attrib-top"><div class="mc-attrib-tags"><span class="mc-lever-tag">${escapeHtml(item.lever || 'Drag')}</span>${item.stageHint ? `<span class="mc-stage-pill">${escapeHtml(item.stageHint)}</span>` : ''}${chip ? `<span class="mc-metric-chip">${escapeHtml(chip)}</span>` : ''}</div><span class="mc-impact-pill ${toneCls}">${escapeHtml(pill)}</span></div><p class="mc-attrib-title">${escapeHtml(item.title || '')}</p>${item.detail ? `<p class="mc-attrib-detail">${escapeHtml(item.detail)}</p>` : ''}</article>`;
 }
 
-export function buildAttributionSection(r) {
+function resolveAttribution(r) {
   const raw = r.attribution;
-  const attr = (raw && Array.isArray(raw.positives) && raw.positives.length > 0) ? raw : buildLegacyAttribution(r);
+  return (raw && Array.isArray(raw.positives) && raw.positives.length > 0) ? raw : buildLegacyAttribution(r);
+}
+
+export function buildTakeawayBarHtml(r, attrOverride = null) {
+  const attr = attrOverride || resolveAttribution(r);
+  const p = r.player || {};
+  const decId = r.decisionPostMortem?.id || p.decId || `DEC-${String((r.monthIdx ?? 0) + 1).padStart(2, '0')}`;
+  const decPill = `${decId} · Plan ${formatCompactEur(r.planEbtEur, 2)} → Actual ${formatCompactEur(p.ebtEur, 2)} (${formatSignedEur(r.ebtDeltaVsPlanEur)})`;
+  const takeaway = attr.headlineTakeaway || r.decisionPostMortem?.note || 'Closed-loop monthly actuals reconciled against plan.';
+  return `<div class="mc-takeaway-bar" style="--mc-delay:390ms"><p class="mc-takeaway-copy"><strong>Key Takeaway:</strong> ${escapeHtml(takeaway)}</p><span class="mc-dec-pill">${escapeHtml(decPill)}</span></div>`;
+}
+
+export function buildAttributionSection(r) {
+  const attr = resolveAttribution(r);
   const positives = (attr.positives || []).slice(0, 3);
   const negatives = (attr.negatives || []).slice(0, 3);
   const isClean = Boolean(attr.isCleanExecution || negatives.length === 0);
@@ -273,19 +273,10 @@ export function buildAttributionSection(r) {
   const totalNeg = Number(attr.totalNegativeEur) || negatives.reduce((s, x) => s + (Number(x.ebtImpactEur) || 0), 0);
 
   const posSumBadge = totalPos > 0 ? `<span class="mc-impact-pill is-pos">+${formatCompactEur(totalPos, 1)}</span>` : '';
-  const negSumBadge = isClean
-    ? '<span class="mc-impact-pill is-pos">€0 drag</span>'
-    : totalNeg < 0
-      ? `<span class="mc-impact-pill ${allMissed ? 'is-missed' : 'is-neg'}">${formatSignedEur(totalNeg)}</span>`
-      : '';
+  const negSumBadge = isClean ? '<span class="mc-impact-pill is-pos">€0 drag</span>' : totalNeg < 0 ? `<span class="mc-impact-pill ${allMissed ? 'is-missed' : 'is-neg'}">${formatSignedEur(totalNeg)}</span>` : '';
   const negCardsHtml = isClean
     ? `<article class="mc-attrib-item is-clean" style="--mc-delay:285ms"><div class="mc-attrib-top"><span class="mc-lever-tag">Clean Execution</span><span class="mc-impact-pill is-pos">Near-Optimal</span></div><p class="mc-attrib-title">No major decision drags — your forecast, capacity, and customer SLA calls captured near-optimal month EBT.</p></article>`
     : negatives.map(renderNegCard).join('');
-
-  const p = r.player || {};
-  const decId = r.decisionPostMortem?.id || p.decId || `DEC-${String((r.monthIdx ?? 0) + 1).padStart(2, '0')}`;
-  const decPill = `${decId} · Plan ${formatCompactEur(r.planEbtEur, 2)} → Actual ${formatCompactEur(p.ebtEur, 2)} (${formatSignedEur(r.ebtDeltaVsPlanEur)})`;
-  const takeaway = attr.headlineTakeaway || r.decisionPostMortem?.note || 'Closed-loop monthly actuals reconciled against plan.';
 
   return `<section class="mc-attrib-wrap" aria-label="Decision Impact Breakdown">
     <div class="mc-attrib-grid">
@@ -298,9 +289,6 @@ export function buildAttributionSection(r) {
         <div class="mc-attrib-list">${negCardsHtml}</div>
       </div>
     </div>
-    <div class="mc-takeaway-bar" style="--mc-delay:390ms">
-      <p class="mc-takeaway-copy"><strong>Key Takeaway:</strong> ${escapeHtml(takeaway)}</p>
-      <span class="mc-dec-pill">${escapeHtml(decPill)}</span>
-    </div>
+    ${buildTakeawayBarHtml(r, attr)}
   </section>`;
 }

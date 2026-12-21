@@ -1,0 +1,314 @@
+/**
+ * ChainCraft — Pre-S&OP Decision Context, Rolling Horizon WOS & Research Grounding Engine
+ * Pure, zero-dependency, fast (<0.5ms) shared situational packet powering Executive Cockpit,
+ * Deep 6-Stage IBP Banners & Sticky Plan Ticker, and 5-Seat Role-Play Silo/Tower Context.
+ */
+
+import { evaluateMultiConstraints } from './constraints-lp.mjs';
+import { FAMILY_IDS, MONTH_NAMES, SEASONALITY_WEIGHTS } from './catalog.mjs';
+import { ALLOCATION_POLICY_CATALOG, allocateCustomerSupply } from './customer-cts.mjs';
+import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow } from './game-eval.mjs';
+import { getDefaultMonthDecision, previewMonthPlan } from './ibp-cycle.mjs';
+import { clamp, round } from './rng.mjs';
+
+const frz = Object.freeze;
+const mkNote = (id, shortTitle, title, citation, summary, implication) =>
+  frz({ id, shortTitle, title, citation, summary, implication });
+
+export const IBP_RESEARCH_NOTES = frz({
+  fva_debiasing: mkNote('fva_debiasing', 'Judgmental Adjustments & FVA',
+    'Judgmental Forecast Adjustments & Forecast Value Added (FVA)',
+    'Fildes et al. 2009; Fildes, Goodwin & De Baets 2025; Gilliland',
+    'Across 147,000+ industrial forecasts, small intuitive tweaks and upward commercial optimism degrade statistical accuracy, whereas structured debiasing and large evidence-backed exceptions add positive FVA.',
+    'Blend 35–45% commercial weight with Auto-Debias & Evidence Audit ON to preserve high-signal D2C intelligence while stripping chronic Hero hype.'),
+  time_fences_bullwhip: mkNote('time_fences_bullwhip', 'Rolling Time-Fences & Bullwhip',
+    'Rolling Time-Fence Governance & Schedule Stability',
+    'Oliver Wight IBP; ASCM S&OP; Sterman 1989; Lee et al. 1997',
+    'Revising supply orders inside the M+0 frozen commitment fence whipsaws Tier-1 mills, triggers schedule-churn penalties, and amplifies multi-tier bullwhip oscillation.',
+    'Respect M+0 Frozen (90% PO locked), use M+1 Slushy for shift/3PL or pull-forward smoothing, and place base ocean pre-builds in M+2+ Liquid horizons.'),
+  whale_curve_portfolio: mkNote('whale_curve_portfolio', 'Whale Curves & SKU Complexity',
+    'SKU Profitability Whale Curves & Assortment Complexity',
+    'Kaplan & Narayanan 2001; Fisher 1997',
+    'Activity-based costing shows the top 20% of SKUs generate 150–200% of operating profit while the bottom 20–30% long tail erodes 50–100% via line setups, forecast WAPE noise, and markdowns.',
+    'Prune 12–20% low-velocity tail SKUs (retaining ~98% demand via halo substitution) to cut WAPE noise, factory changeovers, and DC pick congestion.'),
+  tailored_base_surge: mkNote('tailored_base_surge', 'Tailored Base-Surge & Shadow Pricing',
+    'Tailored Base-Surge Dual Sourcing & Bottleneck Shadow Pricing',
+    'Allon & Van Mieghem 2010; Cachon & Terwiesch',
+    'Optimal dual-mode supply networks push predictable base demand onto low-cost, low-carbon ocean lanes and pull fast nearshore or air surge capacity only when stock cover breaches a threshold.',
+    'Hold 0% Air-Chase when available cover is >= 4.0 weeks with zero stockouts; deploy an 8–16% air bridge only when cover drops below 3.8 weeks or transit shocks threaten fill.'),
+  cts_otif_allocation: mkNote('cts_otif_allocation', 'Cost-to-Serve & OTIF Triage',
+    'Pocket-Margin Cost-to-Serve (CTS) & Contractual OTIF Triage',
+    'Shapiro et al. 1987; Kaplan & Cooper 1998',
+    'Pro-rata fair-share rationing during supply shortages destroys enterprise value by breaching step-function 95% retail OTIF SLA cliffs while feeding low-pocket-margin tiers.',
+    'Switch constrained months to Pocket-Margin LP to shield 95% Key-Account (€11.50/u) and 90% Boutique OTIF floors first and ration thin-margin Off-Price pallets.'),
+  decision_centric_ibp: mkNote('decision_centric_ibp', 'Decision-Centric IBP Alignment',
+    'Decision-Centric Integrated Business Planning & Silo Alignment',
+    'Oliva & Watson 2011; Tuomikangas & Kaipia 2014',
+    'Cross-functional S&OP achieves alignment across conflicting departmental KPIs only when seats share one rolling-horizon Situation Packet tying WOS cover, bottlenecks, and P&L budget gaps together.',
+    'Anchor monthly sign-off on projected End-WOS cover (2.2–4.8w healthy band), shadow-price relief, and Zero-Plug P&L reconciliation rather than isolated silo targets.'),
+});
+
+export function getResearchNote(noteId) {
+  return IBP_RESEARCH_NOTES[noteId] || IBP_RESEARCH_NOTES.decision_centric_ibp;
+}
+
+const fmtK = (n) => {
+  const abs = Math.abs(Math.round(Number(n) || 0)), sign = Number(n) < 0 ? '-' : '';
+  return abs >= 1_000 ? `${sign}${(abs / 1_000).toFixed(abs >= 10_000 ? 0 : 1)}k` : `${sign}${abs}`;
+};
+const fmtEurShort = (n, signed = false) => {
+  const val = Math.round(Number(n) || 0), abs = Math.abs(val), sign = val < 0 ? '-' : (signed && val > 0 ? '+' : '');
+  if (abs >= 1_000_000) return `${sign}€${(abs / 1_000_000).toFixed(2)}M`;
+  return abs >= 1_000 ? `${sign}€${Math.round(abs / 1_000).toLocaleString('en-US')}k` : `${sign}€${abs}`;
+};
+const fmtSignedPct = (n, d = 0) => `${(Number(n) || 0) >= 0 ? '+' : ''}${(Number(n) || 0).toFixed(d)}%`;
+const sumPipeMonth = (actor, m) => FAMILY_IDS.reduce((s, fid) => s + (Number(actor?.pipelineByFamily?.[fid]?.[m]) || 0), 0);
+
+function estimateQ4OverhangUnits(actor, m, pnl, constraints, effLeadDays) {
+  if (m < 9) return 0;
+  if (m === 11) return Math.max(0, Math.round(pnl.liquidatedUnits || 0));
+  const futOcean = Math.max(0, constraints.oceanUnits - (pnl.exactSameMonthOcean ?? 0));
+  const lag = Math.max(0.5, effLeadDays / 30), lo = Math.floor(lag), frac = lag - lo;
+  let projStock = Number(pnl.endOnHand) || 0;
+  for (let step = m + 1; step <= 11; step += 1) {
+    const stepDem = pnl.demandUnits * (SEASONALITY_WEIGHTS[step] / SEASONALITY_WEIGHTS[m]);
+    const pipeArr = sumPipeMonth(actor, step) + (m + lo === step ? futOcean * (1 - frac) : 0) + (m + lo + 1 === step ? futOcean * frac : 0);
+    projStock = Math.max(0, projStock + pipeArr + (step > m + 1 ? stepDem * 0.84 : 0) + stepDem * 0.08 - stepDem);
+  }
+  return Math.max(0, Math.round(projStock - 22_000));
+}
+
+function evalMarkdownPnl(actor, m, demandByFamily, shock, shockFx, baseDec, constraints, portfolio, mdId) {
+  const mdDec = { ...baseDec, markdownAction: mdId };
+  const win = computeSupplyWindow({ actor, monthIdx: m, demandByFamily, shockFx, decision: mdDec, constraints });
+  const prelimDeliv = Math.min(win.physicalAvailable, win.baseThroughputCap);
+  const prelimWc = Math.round((Math.max(0, win.physicalAvailable - Math.min(prelimDeliv, win.demandTotal)) + Math.max(0, win.pipeNow) * 0.82) * 17.8);
+  const prelimAlloc = allocateCustomerSupply({
+    totalDemandUnits: win.demandTotal, constrainedSupplyUnits: prelimDeliv,
+    policy: mdDec.customerPolicy, customPriorities: mdDec.customerPriorities, portfolioMeta: portfolio,
+  });
+  const prelimDso = (prelimAlloc.totals?.dsoWorkingCapDeltaEur || 0) || (prelimAlloc.waveDsoWcDeltaEur || 0);
+  const multiConstraints = evaluateMultiConstraints({
+    supplyFlow: constraints, portfolioMeta: portfolio,
+    customerD2cShare: prelimAlloc.waveD2cShare ?? prelimAlloc.d2cShareAllocated, waveBatchMult: prelimAlloc.waveBatchMult ?? 1.0,
+    workingCapitalEur: Math.max(0, prelimWc + prelimDso), co2Tonnes: constraints.co2Tonnes,
+    airEmissionScale: Number(constraints.airEmissionScale ?? actor?.airEmissionScale ?? 1.0), shock: shock ? { ...shock, ...shockFx } : null,
+  });
+  const effCap = Math.max(4_000, win.baseThroughputCap - (multiConstraints.extraCapShortfallUnits || 0));
+  const customerAllocation = multiConstraints.extraCapShortfallUnits > 0
+    ? allocateCustomerSupply({
+      totalDemandUnits: win.demandTotal, constrainedSupplyUnits: Math.min(win.physicalAvailable, effCap),
+      policy: mdDec.customerPolicy, customPriorities: mdDec.customerPriorities, portfolioMeta: portfolio,
+    })
+    : prelimAlloc;
+  return computeMonthPnl({ actor, monthIdx: m, demandByFamily, shockFx, decision: mdDec, constraints, isDec: m === 11, portfolio, multiConstraints, customerAllocation });
+}
+
+/** Build pure, side-effect-free Pre-S&OP Decision Context for Executive, Deep 6-Stage & Role-Play UIs. */
+export function buildDecisionContext(game, preview = null, decision = null) {
+  if (!preview) {
+    const resolved = previewMonthPlan(game, decision || getDefaultMonthDecision(game));
+    return resolved.decisionContext || buildDecisionContext(game, resolved, resolved.decisionSummary);
+  }
+  const m = clamp(Math.trunc(Number(preview.monthIdx ?? game?.monthIndex ?? 0)), 0, 11), monthLabel = preview.monthLabel || MONTH_NAMES[m];
+  const actor = game?.human, dec = preview.decisionSummary || decision || getDefaultMonthDecision(game), shock = preview.shock || null;
+  const shockOpt = shock ? (shock.options?.find((o) => o.id === dec.shockOptionId) || shock.options?.[0] || null) : null;
+  const shockFx = preview.shockFx || shockOpt?.effects || {};
+  const c = preview.constraints, pm = preview.projectedMetrics, pf = preview.portfolio, cons = preview.consensus, demByFam = cons.consensusByFamily;
+
+  const effLeadDays = Math.round(clamp((actor?.leadTimeDays ?? game?.scenario?.baseLeadTimeDays ?? 34) + (shockFx.leadTimeDelta || 0), 25, 75));
+  const win = computeSupplyWindow({ actor, monthIdx: m, demandByFamily: demByFam, shockFx, decision: dec, constraints: c });
+  const weeklyDemandUnits = Math.max(1, pm.demandUnits / 4.33);
+  const m1 = (m + 1) % 12, m2 = (m + 2) % 12, nextM1Name = MONTH_NAMES[m1], nextM2Name = MONTH_NAMES[m2];
+  const nextRatio = SEASONALITY_WEIGHTS[m1] / SEASONALITY_WEIGHTS[m];
+  const nextWeeklyDemand = Math.max(1, (pm.demandUnits * nextRatio) / 4.33);
+
+  const wosWeeks = round(win.onHandStart / weeklyDemandUnits, 1);
+  const availableWosWeeks = round(win.physicalAvailable / weeklyDemandUnits, 1);
+  const preLiqEndStock = (Number(pm.endOnHand) || 0) + (m === 11 ? (Number(pm.liquidatedUnits) || 0) : 0);
+  const projectedEndWosWeeks = round(preLiqEndStock / nextWeeklyDemand, 1);
+  const decOverhangUnits = estimateQ4OverhangUnits(actor, m, pm, c, effLeadDays);
+
+  const coverStatus = (projectedEndWosWeeks > 4.8 || decOverhangUnits > 4_000) ? 'heavy'
+    : (projectedEndWosWeeks < 2.2 || pm.serviceLevelPct < 97.5 || pm.stockoutUnits > 0) ? 'lean' : 'healthy';
+  const statusTag = coverStatus === 'heavy' ? (decOverhangUnits > 4_000 ? 'Overhang' : 'Heavy')
+    : coverStatus === 'lean' ? (pm.stockoutUnits > 0 ? 'Shortage' : 'Lean') : 'Healthy';
+  const coverBadge = `End Cover ${projectedEndWosWeeks.toFixed(1)}w · ${statusTag}`;
+  const coverSummary = coverStatus === 'lean'
+    ? (pm.stockoutUnits > 0
+      ? `Available cover (${availableWosWeeks.toFixed(1)}w) leaves ${pm.stockoutUnits.toLocaleString('en-US')} u unserved (${pm.serviceLevelPct.toFixed(1)}% fill).`
+      : `Thin ${projectedEndWosWeeks.toFixed(1)}w ending buffer entering ${nextM1Name}; guard against transit or demand spikes.`)
+    : coverStatus === 'heavy'
+      ? (decOverhangUnits > 0
+        ? `Projected ${projectedEndWosWeeks.toFixed(1)}w cover leaves ~${decOverhangUnits.toLocaleString('en-US')} u above the 22k year-end cap.`
+        : `Heavy ${projectedEndWosWeeks.toFixed(1)}w ending stock inflates working capital; pace orders or shape demand.`)
+      : `${availableWosWeeks.toFixed(1)}w available cover serves 100% demand and closes at a balanced ${projectedEndWosWeeks.toFixed(1)}w buffer.`;
+
+  const churnTaxEur = Math.round(c.frozenChurnTaxEur || 0);
+  const timeFence = {
+    frozenLabel: 'M+0 Frozen (90% PO locked; air & tier allocation)',
+    slushyLabel: 'M+1 Slushy (OT/3PL, nearshore, pull-forward)',
+    liquidLabel: `M+2..M+3 Liquid (ocean PO lands M+${Math.max(1, Math.ceil(effLeadDays / 30))})`,
+    churnTaxEur, stabilityTone: churnTaxEur >= 20_000 ? 'risk' : churnTaxEur >= 8_000 ? 'warn' : 'good',
+  };
+
+  const rampM1Pct = round((nextRatio - 1) * 100, 0), rampM2Pct = round(((SEASONALITY_WEIGHTS[m2] / SEASONALITY_WEIGHTS[m]) - 1) * 100, 0);
+  const prof1 = game?.scenario?.monthlyRiskProfile?.[m1], prof2 = game?.scenario?.monthlyRiskProfile?.[m2];
+  const nextRiskPct = m < 11 ? Math.max(Number(prof1?.riskPct ?? 24), m < 10 ? Number(prof2?.riskPct ?? 0) : 0) : Number(prof1?.riskPct ?? 18);
+  const oceanLandName = MONTH_NAMES[(m + Math.max(1, Math.round(effLeadDays / 30))) % 12];
+  const windowCallout = m === 11
+    ? (decOverhangUnits > 0 ? `Dec 22k Cap: ~${fmtK(decOverhangUnits)} u overhang risk — activate promo/clearance to avoid write-downs`
+      : `Dec Year-End Close: End stock within 22k cap (${projectedEndWosWeeks.toFixed(1)}w cover) — hold full list margin`)
+    : m === 10
+      ? (decOverhangUnits > 4_000 || projectedEndWosWeeks > 4.6
+        ? `Dec 22k Cap Ahead: ${projectedEndWosWeeks.toFixed(1)}w cover (~${fmtK(decOverhangUnits)} u excess) — shape Q4 demand early`
+        : `Nov Peak → Dec Close (${fmtSignedPct(rampM1Pct)}): defend 95% Key-Account SLAs & cap Dec carry <=22k u`)
+      : m === 9
+        ? `Nov–Dec Holiday Peak (${fmtSignedPct(rampM1Pct)} → ${fmtSignedPct(rampM2Pct)}): ${effLeadDays}d ocean feeds ${oceanLandName} — balance DCs & watch Dec 22k cap`
+        : Math.max(rampM1Pct, rampM2Pct) >= 12
+          ? `${nextM1Name}–${nextM2Name} Peak Ramp (${fmtSignedPct(rampM1Pct)} → ${fmtSignedPct(rampM2Pct)}): ${effLeadDays}d ocean feeds ${oceanLandName} — pre-build & rebalance DCs now`
+          : effLeadDays >= 44
+            ? `Extended ${effLeadDays}d Ocean Transit (${nextM1Name} ${fmtSignedPct(rampM1Pct)}): POs land ${oceanLandName} — protect WOS buffer & DC balance`
+            : `${nextM1Name}–${nextM2Name} Horizon (${fmtSignedPct(rampM1Pct)} → ${fmtSignedPct(rampM2Pct)}): ${effLeadDays}d ocean lands ${oceanLandName} (${nextRiskPct}% risk radar)`;
+  const horizon = {
+    nextM1Name, nextM2Name, rampM1Pct, rampM2Pct, effLeadDays, nextRiskPct, windowCallout,
+    tone: (m >= 10 && decOverhangUnits > 4_000) ? 'risk' : (effLeadDays >= 46 || Math.max(rampM1Pct, rampM2Pct) >= 18 || nextRiskPct >= 52) ? 'warn' : 'good',
+  };
+
+  const props = preview.salesInputs?.proposals || [];
+  const ecom = props.find((p) => p.stakeholderId === 'ecom_lead'), vp = props.find((p) => p.stakeholderId === 'sales_vp'), ka = props.find((p) => p.stakeholderId === 'ka_dir');
+  const askDeltaPct = round(Number(preview.salesInputs?.aggregateDeltaPct ?? 0), 1);
+  const commercialTone = cons.biasSeverity === 'red' ? 'risk' : (cons.biasSeverity === 'amber' || (!dec.autoDebias && dec.salesWeightPct >= 50)) ? 'warn' : 'good';
+  const commercialBrief = {
+    headline: cons.hasBiasOffsetMasking
+      ? `Sales ${fmtSignedPct(askDeltaPct, 1)} (Masking Alert · ${dec.autoDebias ? 'Debiased' : 'Debias OFF'})`
+      : `Sales Ask ${fmtSignedPct(askDeltaPct, 1)} vs Stat · ${dec.autoDebias ? `Debiased (-${fmtK(cons.trimmedUnits)} u)` : `Raw ${dec.salesWeightPct}% wt`}`,
+    detail: `D2C ${fmtSignedPct(ecom?.deltaPct ?? 0, 1)} (+3.6pp FVA, ${ecom?.evidenceQuality || 'strong'}) · Retail VP ${fmtSignedPct(vp?.deltaPct ?? 0, 1)} (+12.5% chronic bias) · Key Accts ${fmtSignedPct(ka?.deltaPct ?? 0, 1)} (-6.5% sandbagging). ${cons.fvaRiskNote}`,
+    askDeltaPct, tone: commercialTone,
+  };
+
+  const topBtl = preview.multiConstraints?.topBottleneck || null;
+  const utilPct = round(Number(topBtl?.utilPct ?? Math.max(c.peakHubUtilPct, c.factoryUtilPct)), 1);
+  const shadowPriceEur = round(Number(topBtl?.shadowPriceEur ?? 0), 2);
+  const supplyBrief = {
+    headline: topBtl && (topBtl.isBinding || topBtl.status === 'amber')
+      ? `${topBtl.shortLabel} ${Math.round(topBtl.utilPct)}% (€${shadowPriceEur.toFixed(2)}/u) · ${effLeadDays}d Ocean`
+      : `Balanced (${Math.round(c.peakHubUtilPct)}% DC / ${Math.round(c.factoryUtilPct)}% Mill) · ${effLeadDays}d Ocean`,
+    detail: `North/Central DC ${Math.round(c.northHubUtilPct)}%/${Math.round(c.centralHubUtilPct)}% · Mill ${Math.round(c.factoryUtilPct)}% · Transit ${effLeadDays}d · Frozen M+0 churn ${fmtEurShort(churnTaxEur)}.`,
+    utilPct, shadowPriceEur,
+    tone: (preview.multiConstraints?.bindingCount > 0 || c.pushbackSeverity === 'red') ? 'risk' : (c.pushbackSeverity === 'amber' || shadowPriceEur > 0) ? 'warn' : 'good',
+  };
+
+  const gapToBudgetEur = Math.round(preview.bridge?.gapToBudgetEur ?? 0), wcPct = Math.round((pm.workingCapitalEur / 2_350_000) * 100);
+  const financeBrief = {
+    headline: `Plan EBT ${fmtEurShort(pm.ebtEur)} (${fmtEurShort(gapToBudgetEur, true)} vs Budget)`,
+    detail: `Fill ${pm.serviceLevelPct.toFixed(1)}% · WC ${wcPct}% of €2.35M cap · ${pm.co2Tonnes.toFixed(1)} / 82t CO₂e${pm.slaChargebackEur > 0 ? ` · SLA -${fmtEurShort(pm.slaChargebackEur)}` : ' · €0 SLA'}.`,
+    gapToBudgetEur,
+    tone: (gapToBudgetEur < -80_000 || pm.slaChargebackEur >= 15_000 || pm.co2Tonnes > 82) ? 'risk' : (gapToBudgetEur < 0 || pm.co2Tonnes > 74 || wcPct >= 92) ? 'warn' : 'good',
+  };
+
+  const mdSpecs = [
+    { id: 'hold', label: 'Hold List Price', shortLabel: 'Hold List', volLiftTxt: 'Base vol' },
+    { id: 'targeted', label: 'Tactical Promo -15%', shortLabel: 'Promo -15%', volLiftTxt: '+12% vol' },
+    { id: 'clearance', label: 'End-of-Season -30%', shortLabel: 'Clearance -30%', volLiftTxt: '+28% vol' },
+  ];
+  const pnlByMd = Object.fromEntries(mdSpecs.map((sp) => [
+    sp.id, sp.id === dec.markdownAction ? pm : evalMarkdownPnl(actor, m, demByFam, shock, shockFx, dec, c, pf, sp.id),
+  ]));
+  const holdPnl = pnlByMd.hold;
+  const rawMdEvals = mdSpecs.map((sp) => {
+    const cand = pnlByMd[sp.id];
+    const ebtDeltaVsHoldEur = sp.id === 'hold' ? 0 : Math.round(cand.ebtEur - holdPnl.ebtEur);
+    const endStock = (Number(cand.endOnHand) || 0) + (m === 11 ? (Number(cand.liquidatedUnits) || 0) : 0);
+    return { ...sp, ebtDeltaVsHoldEur, cashEbtDeltaVsHoldEur: ebtDeltaVsHoldEur, endWosWeeks: round(endStock / nextWeeklyDemand, 1) };
+  });
+  let bestMdId = 'hold', bestMdVal = 4_000;
+  for (const ev of rawMdEvals) if (ev.id !== 'hold' && ev.ebtDeltaVsHoldEur > bestMdVal) { bestMdVal = ev.ebtDeltaVsHoldEur; bestMdId = ev.id; }
+  const markdownEvaluations = rawMdEvals.map((ev) => ({ ...ev, isRecommended: ev.id === bestMdId }));
+
+  const baselineOpsPosture = {
+    id: null, label: 'Hold Baseline Schedule — No Flex Spend', shortLabel: 'Hold Baseline (No Flex)',
+    detail: 'Execute standard shift & DC plan (€0 flex cost, 0 pipeline distortion).',
+    isRecommended: Boolean(c.pushbackSeverity === 'none' && rampM1Pct < 15),
+  };
+
+  const needsAir = availableWosWeeks < 3.8 || effLeadDays >= 44 || pm.stockoutUnits > 0;
+  const wastingAir = dec.airChasePct > 0 && !needsAir && availableWosWeeks >= 4.2 && pm.stockoutUnits === 0;
+  const selOpt = dec.opsResponseId ? c.pushbackOptions?.find((o) => o.id === dec.opsResponseId) : null;
+  const starving = Boolean(selOpt && selOpt.id === 'ration_defer' && (selOpt.isPipelineStarving || (selOpt.netEnterpriseDeltaEur ?? 0) < 0));
+  const selTrustDelta = Math.round(selOpt?.trustDelta || 0);
+  const selTrustTxt = selTrustDelta >= 0 ? `+${selTrustDelta} Trust` : `${selTrustDelta} Trust`;
+  const targEv = markdownEvaluations[1], clearEv = markdownEvaluations[2];
+  const ca = preview.customerAllocation, shortage = Math.round(ca?.shortageUnits || 0);
+  const slaEur = Math.round(ca?.totals?.slaChargebackEur || 0), fairSla = Math.round(ca?.totals?.fairShareSlaChargebackEur || 0);
+  const polShort = ALLOCATION_POLICY_CATALOG[dec.customerPolicy]?.shortLabel || MARKDOWN_ACTIONS[dec.markdownAction]?.label || 'Fair Share';
+  const mdlShort = preview.selectedModel.shortName || preview.selectedModel.name;
+
+  const cards = {
+    portfolio: {
+      id: 'portfolio', stage: 1, noteId: 'whale_curve_portfolio',
+      tone: pf.sweetSpotStatus === 'optimal_zone' ? 'good' : pf.sweetSpotStatus === 'over_pruned' ? 'risk' : 'warn',
+      badge: `${pf.activeSkuCount.toLocaleString('en-US')} SKUs · ${pf.sweetSpotStatus === 'optimal_zone' ? 'Pareto Zone' : pf.sweetSpotStatus === 'over_pruned' ? 'Over-Pruned' : 'Unpruned Tail'}`,
+      liveContext: pf.tailCutPct === 0 ? '1,200 active SKUs carry full setup, WAPE noise & pick load (€0 complexity saved).'
+        : `${pf.tailCutPct}% tail cut (${pf.activeSkuCount.toLocaleString('en-US')} SKUs) saves ${fmtEurShort(pf.complexityCostSavedEur)}/mo & ${pf.wapeDeltaPp.toFixed(2)} pp WAPE.`,
+      ruleOfThumb: 'Prune 12–20% long-tail SKUs (960–1,056 active) to retain ~98% demand while relieving mill & DC bottlenecks.',
+    },
+    demand: {
+      id: 'demand', stage: 3, noteId: 'fva_debiasing', tone: commercialTone,
+      badge: dec.autoDebias ? `${(preview.selectedModel.effectiveWapePct ?? preview.selectedModel.wapePct).toFixed(1)}% WAPE · Debiased` : `Sales ${fmtSignedPct(askDeltaPct, 1)} · Raw Blend`,
+      liveContext: `Sales asks ${fmtSignedPct(askDeltaPct, 1)} vs ${mdlShort} (D2C ${fmtSignedPct(ecom?.deltaPct ?? 0, 1)} high-FVA signal; Retail VP ${fmtSignedPct(vp?.deltaPct ?? 0, 1)} bias${dec.autoDebias ? `, -${fmtK(cons.trimmedUnits)} u trimmed` : ''}).`,
+      ruleOfThumb: 'Blend 35–45% commercial weight with Auto-Debias ON to capture D2C signal without buying +12.5% Hero hype.',
+    },
+    air_mode: {
+      id: 'air_mode', stage: 4, noteId: 'tailored_base_surge',
+      tone: wastingAir || (needsAir && pm.stockoutUnits > 2_500 && dec.airChasePct < 6) ? 'warn' : (dec.airChasePct >= 20 && pm.co2Tonnes > 82 ? 'risk' : 'good'),
+      badge: dec.airChasePct === 0 ? `0% Air · Ocean Base (${availableWosWeeks.toFixed(1)}w avail)` : `${dec.airChasePct}% Air (${fmtK(c.totalAirUnits)} u · ${pm.co2Tonnes.toFixed(1)}t CO₂e)`,
+      liveContext: wastingAir ? `${availableWosWeeks.toFixed(1)}w available cover already serves 100% demand — ${dec.airChasePct}% air burns €5.50/u + ETS CO₂e for 0 extra sales.`
+        : dec.airChasePct === 0 && !needsAir ? `${availableWosWeeks.toFixed(1)}w available cover serves 100% demand on €0.85/u ocean base load (€0 air expedite waste).`
+          : pm.stockoutUnits > 0 && dec.airChasePct < 8 ? `Cover tight (${availableWosWeeks.toFixed(1)}w, ${fmtK(pm.stockoutUnits)} u short) — an 8–14% air bridge rescues sales across ${effLeadDays}d transit.`
+            : `${dec.airChasePct}% air bridge (${fmtK(c.totalAirUnits)} u) buffers ${effLeadDays}d ocean transit at ${pm.co2Tonnes.toFixed(1)} / 82t CO₂e.`,
+      ruleOfThumb: 'Hold 0% Air-Chase when available cover >= 4.0w with 0 stockouts; surge 8–16% air only for shortages or >=44d transit.',
+    },
+    ops_stance: {
+      id: 'ops_stance', stage: 4, noteId: 'time_fences_bullwhip',
+      tone: starving || c.pushbackSeverity === 'red' ? 'risk' : (c.pushbackSeverity === 'amber' || rampM1Pct >= 15 ? 'warn' : 'good'),
+      badge: selOpt ? (selOpt.practitionerLabel || selOpt.label) : baselineOpsPosture.shortLabel,
+      liveContext: starving ? `Shortage Triage cuts ${fmtK(Math.abs(selOpt.pipelineDeltaUnits || 0))} supply units & erodes ${selTrustTxt} (Net ${fmtEurShort(selOpt.netEnterpriseDeltaEur, true)}).`
+        : selOpt ? `${selOpt.practitionerLabel || selOpt.label} active: ${Math.round(c.basePeakHubUtilPct)}% → ${Math.round(c.peakHubUtilPct)}% peak DC (${selTrustTxt}, ${fmtEurShort(churnTaxEur)} M+0 churn).`
+          : baselineOpsPosture.isRecommended ? `Pre-flex peak ${Math.round(c.basePeakHubUtilPct)}% DC / ${Math.round(c.factoryUtilPct)}% Mill (${nextM1Name} ${fmtSignedPct(rampM1Pct)}) — Hold Baseline (€0 flex) optimal.`
+            : rampM1Pct >= 15 ? `${nextM1Name} ramps ${fmtSignedPct(rampM1Pct)} (${Math.round(c.basePeakHubUtilPct)}% DC now) — Pre-Build & Rebalance DCs smooths peak before M+0 locks.`
+              : `Pre-flex ${Math.round(c.basePeakHubUtilPct)}% DC → ${Math.round(c.peakHubUtilPct)}% active (${nextM1Name} ${fmtSignedPct(rampM1Pct)} ramp, ${fmtEurShort(churnTaxEur)} M+0 churn).`,
+      ruleOfThumb: 'Hold Baseline when balanced & M+1 ramp <15%; Pre-Build & Rebalance ahead of peaks; reserve Overtime & 3PL for >=95% breaches.',
+    },
+    pricing_wos: {
+      id: 'pricing_wos', stage: 4, noteId: 'decision_centric_ibp', badge: coverBadge,
+      tone: coverStatus === 'heavy' ? (dec.markdownAction === 'hold' && bestMdId !== 'hold' ? 'warn' : 'good') : (dec.markdownAction !== 'hold' && bestMdId === 'hold' ? 'risk' : 'good'),
+      liveContext: decOverhangUnits > 0
+        ? `${projectedEndWosWeeks.toFixed(1)}w cover leaves ~${fmtK(decOverhangUnits)} u above Dec 22k cap (Promo -15%: ${fmtEurShort(targEv.ebtDeltaVsHoldEur, true)}, -30%: ${fmtEurShort(clearEv.ebtDeltaVsHoldEur, true)}).`
+        : `Projected ${projectedEndWosWeeks.toFixed(1)}w End-WOS (${coverStatus}) — Promo -15% shifts EBT ${fmtEurShort(targEv.ebtDeltaVsHoldEur, true)} vs Hold List Price.`,
+      ruleOfThumb: 'Hold List Price inside 2.2–4.8w WOS (inelastic -0.8 lift dilutes margin); deploy Q4 promos only to clear >22k year-end overhang.',
+    },
+    customer_cts: {
+      id: 'customer_cts', stage: 5, noteId: 'cts_otif_allocation',
+      tone: slaEur >= 5_000 ? 'risk' : (shortage > 0 && dec.customerPolicy === 'fair_share' ? 'warn' : 'good'),
+      badge: shortage > 0 ? `${fmtK(shortage)} u Shortage · ${polShort}` : `100% Served · ${polShort}`,
+      liveContext: shortage > 0 ? `${fmtK(shortage)} u supply gap: ${polShort} incurs ${fmtEurShort(slaEur)} SLA chargebacks (Fair Share exposure: ${fmtEurShort(fairSla)}).`
+        : `Zero shortage today (${polShort}, ${ca?.totals?.weightedDsoDays ?? 28}d DSO); Pocket-Margin LP pre-arms 95% Key-Account OTIF protection.`,
+      ruleOfThumb: 'Use Pocket-Margin LP whenever supply tightens to shield 95% Key-Account (€11.50/u) & 90% Boutique OTIF cliffs first.',
+    },
+  };
+
+  const roleContextBySeat = {
+    portfolio: { headline: `${pf.activeSkuCount.toLocaleString('en-US')} SKUs (${pf.tailCutPct}% pruned) · ${fmtEurShort(pf.complexityCostSavedEur)}/mo saved`, horizonCue: windowCallout, guardrail: cards.portfolio.ruleOfThumb, noteId: 'whale_curve_portfolio' },
+    sales: { headline: `Field ask ${fmtSignedPct(askDeltaPct, 1)} vs ${mdlShort} · ${coverBadge}`, horizonCue: windowCallout, guardrail: cards.demand.ruleOfThumb, noteId: 'fva_debiasing' },
+    operations: { headline: `Mill ${Math.round(c.factoryUtilPct)}% · Peak DC ${Math.round(c.basePeakHubUtilPct)}% pre-flex · ${coverBadge}`, horizonCue: windowCallout, guardrail: cards.ops_stance.ruleOfThumb, noteId: 'time_fences_bullwhip' },
+    logistics: { headline: `${availableWosWeeks.toFixed(1)}w avail cover · ${effLeadDays}d ocean · ${pm.co2Tonnes.toFixed(1)} / 82t CO₂e`, horizonCue: windowCallout, guardrail: cards.air_mode.ruleOfThumb, noteId: 'tailored_base_surge' },
+    customer: { headline: shortage > 0 ? `${fmtK(shortage)} u shortage · ${polShort} (${fmtEurShort(slaEur)} SLA risk)` : `${coverBadge} · ${polShort} (${ca?.totals?.weightedDsoDays ?? 28}d DSO)`, horizonCue: windowCallout, guardrail: cards.customer_cts.ruleOfThumb, noteId: 'cts_otif_allocation' },
+  };
+
+  return {
+    monthIdx: m, monthLabel,
+    situation: { wosWeeks, availableWosWeeks, projectedEndWosWeeks, coverStatus, coverBadge, coverSummary, decOverhangUnits, timeFence, horizon, commercialBrief, supplyBrief, financeBrief },
+    cards, markdownEvaluations, baselineOpsPosture, roleContextBySeat,
+  };
+}

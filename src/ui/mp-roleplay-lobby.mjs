@@ -155,10 +155,8 @@ export function buildRoleplayHostOptionsHtml(draft = {}) {
     </div>
     <div class="rp-solo-banner">
       <div class="rp-solo-copy">
-        <strong>Solo Workshop Shortcut — No Room Code Required</strong>
-        <span>Jump straight into Seat ${activeSeat.num} (${escapeHtml(activeSeat.shortTitle)}) alongside 4 realistic AI Silo Department Heads, or create a live QR room below for 1–5+ teammates.</span>
+        <span><strong>Solo or Live Group:</strong> Click <strong>Play Solo Now</strong> below to jump straight into Seat ${activeSeat.num} (${escapeHtml(activeSeat.shortTitle)}) with 4 AI Silo Peers, or create a live QR room for 1–5+ teammates.</span>
       </div>
-      <button type="button" class="btn btn-cobalt" id="mp-start-solo-rp">${iconSvg('play', 14)} Play Solo Now (You + 4 AI Silo Peers)</button>
     </div>
   </div>`;
 }

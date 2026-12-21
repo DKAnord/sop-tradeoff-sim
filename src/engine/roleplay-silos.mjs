@@ -3,8 +3,9 @@
  * Models departmental incentives, Silo Information Fog vs. Integrated Control Tower
  * visibility, counterfactual Enterprise EBT ripples, and cross-silo collisions.
  */
-import { MONTH_NAMES, SEASONALITY_WEIGHTS } from './catalog.mjs';
+import { FAMILY_IDS, MONTH_NAMES, SEASONALITY_WEIGHTS } from './catalog.mjs';
 import { ALLOCATION_POLICY_CATALOG, DEFAULT_CUSTOMER_PRIORITIES } from './customer-cts.mjs';
+import { getResearchNote } from './decision-context.mjs';
 import { MODEL_CATALOG, runForecastArena } from './forecast-models.mjs';
 import { MARKDOWN_ACTIONS, sumFamilyUnits, summarizeIbpActor } from './game-eval.mjs';
 import { commitIbpMonth, getDefaultMonthDecision, previewMonthPlan } from './ibp-cycle.mjs';
@@ -131,7 +132,12 @@ export function pickAiSiloDecision(seatId, game, { fogActive = true } = {}) {
   if (seat.id === 'logistics') {
     const shockOptionId = pickIntegratedShockOption(shock), sFx = shock?.options?.find((o) => o.id === shockOptionId)?.effects || {};
     const effCarb = sFx.carbonPriceSet ?? shock?.carbonPriceEur ?? actor.carbonPriceEur, effLead = actor.leadTimeDays + (sFx.leadTimeDelta ?? shock?.leadTimeDelta ?? 0);
-    return mk({ airChasePct: effCarb >= 115 ? 2 : effLead >= 46 ? 8 : 4, hubShiftPct: 18, shockOptionId }, 'rebalance_dcs', 'Shifting 18% load to Central DC with disciplined green-corridor air bridge');
+    const rec = arena.models.find((mod) => mod.id === 'ensemble') || arena.models[0];
+    const demEst = sumFamilyUnits(rec.forecastByFamily) * Number(sFx.demandMult ?? shock?.demandMult ?? 1);
+    const arrivals = FAMILY_IDS.reduce((s, f) => s + (Number(actor.pipelineByFamily?.[f]?.[m]) || 0), 0);
+    const healthyCover = (onHand + arrivals) >= demEst * 1.08 && Number(sFx.demandMult ?? shock?.demandMult ?? 1) <= 1.05;
+    const airPct = effCarb >= 115 ? (effLead >= 46 ? 2 : 0) : effLead >= 46 ? 8 : (healthyCover ? 0 : 4);
+    return mk({ airChasePct: airPct, hubShiftPct: 18, shockOptionId }, 'rebalance_dcs', 'Shifting 18% load to Central DC with ocean-first base load & surge air guard');
   }
   return mk({ customerPolicy: 'pocket_margin_lp', customerPriorities: { ...DEFAULT_CUSTOMER_PRIORITIES } }, 'maximize_pocket_lp', 'Protecting 95% Key-Account & 90% Boutique OTIF floors via Pocket-Margin LP');
 }
@@ -172,7 +178,7 @@ function evaluateLocalRoleKpi(seatId, dec, preview, game) {
   }
   if (seatId === 'logistics') {
     const lead = game.human.leadTimeDays + (preview.shockFx?.leadTimeDelta ?? preview.shock?.leadTimeDelta ?? 0), carb = preview.shockFx?.carbonPriceSet ?? preview.shock?.carbonPriceEur ?? game.human.carbonPriceEur;
-    const raw = lead >= 42 || (preview.shock?.leadTimeDelta || 0) > 0 ? 74 + (dec.airChasePct >= 10 ? 9 : -4) + ((preview.shockFx?.cashDeltaEur || 0) === 0 ? 5 : -2) - Math.max(0, dec.airChasePct - 22) * 0.9 : carb >= 115 ? 89 - dec.airChasePct * 1.4 : 83 + (pm.co2Tonnes <= 82 ? 5 : -9) - Math.abs(dec.airChasePct - 4) * 0.7;
+    const raw = lead >= 42 || (preview.shock?.leadTimeDelta || 0) > 0 ? 74 + (dec.airChasePct >= 10 ? 9 : -4) + ((preview.shockFx?.cashDeltaEur || 0) === 0 ? 5 : -2) - Math.max(0, dec.airChasePct - 22) * 0.9 : carb >= 115 ? 89 - dec.airChasePct * 1.4 : 83 + (pm.co2Tonnes <= 82 ? 5 : -9) - Math.max(0, dec.airChasePct - 4) * 0.7;
     return kpi(clamp(raw, 40, 96), 'Transit Speed & Freight Corridor', `${round(c.peakHubUtilPct, 0)}% peak DC · ${pm.co2Tonnes.toFixed(1)}t CO₂e`, 'Logistics KPI tracks lane speed, charter budget & 82t CO₂e cap (blind to Sales bias & tier CTS).');
   }
   const polScores = { d2c_cash_first: 89, fair_share: 86, sla_shield: 85, pocket_margin_lp: 84, custom: 82 };
@@ -214,11 +220,16 @@ export function buildSiloVisibleSignals(seatId, game, localPatch = {}, { fogActi
   Object.assign(previewDec, cleanLocal);
   previewDec.auditedIds = previewDec.autoDebias ? ['sales_vp', 'ecom_lead', 'ka_dir'] : [];
   const preview = previewMonthPlan(game, previewDec);
+  const dctx = preview.decisionContext;
+  const seatContext = dctx.roleContextBySeat[seat.id];
   return {
     seat, fogActive, localPatch: cleanLocal,
     localRoleKpi: evaluateLocalRoleKpi(seat.id, preview.decisionSummary, preview, game),
     visibleMetrics: buildVisibleMetrics(seat.id, preview.decisionSummary, preview, game),
     blindSpots: fogActive ? buildBlindSpots(seat.id, game, preview.shock) : [],
+    seatContext, researchNote: getResearchNote(seatContext.noteId),
+    coverBadge: dctx.situation.coverBadge, markdownEvaluations: dctx.markdownEvaluations,
+    baselineOpsPosture: dctx.baselineOpsPosture, pushbackOptions: preview.constraints.pushbackOptions,
     fullPreview: fogActive ? null : preview, shock: preview.shock, arena: preview.arena,
   };
 }

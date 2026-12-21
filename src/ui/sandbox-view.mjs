@@ -6,6 +6,7 @@
 import { DEFAULT_LEVERS, LEVER_BOUNDS, MODEL, SANDBOX_CUSTOMER_POLICY_CATALOG } from '../engine/model.mjs';
 import { solvePareto } from '../engine/optimizer.mjs';
 import { SANDBOX_PRESETS } from '../engine/shocks.mjs';
+import { getResearchNote } from '../engine/decision-context.mjs';
 import { iconSvg } from './icons.mjs';
 import {
   fmtEurM, fmtEurK, fmtSignedEurK, fmtPct, fmtSignedPct,
@@ -14,7 +15,7 @@ import {
 import { renderParetoChart, renderTrajectoryChart } from './charts.mjs';
 
 const LEVER_META = [
-  { key: 'airChasePct', label: 'Air-Chase Expedite Share', unit: '%', help: 'Share of replenishment flown (€5.50/u, 9.1 kg CO₂e/u) vs ocean (€0.85/u, 0.44 kg).' },
+  { key: 'airChasePct', label: 'Air-Bridge Surge Share', unit: '%', help: '0% = Ocean Base (€0.85/u, 0.44 kg CO₂e/u) vs air-bridge surge (€5.50/u, 9.1 kg).' },
   { key: 'safetyWeeks', label: 'Safety Stock Cover', unit: ' wk', help: 'Target buffer stock ahead of ocean arrival. Protects fill rate, ties up capital.' },
   { key: 'leadTimeDays', label: 'Ocean Lead Time', unit: ' d', help: 'Asia–Europe voyage duration. Longer transit locks up pipeline working capital.' },
   { key: 'markdownWeek', label: 'Q4 Markdown Trigger', unit: '', prefix: 'Wk ', help: 'Wk 4 clears surplus gently with some cannibalization; Wk 10 risks liquidation loss.' },
@@ -50,6 +51,7 @@ export function createSandboxView(rootEl) {
   }).join('');
   const tailBounds = LEVER_BOUNDS.tailCutPct || { min: 0, max: 35, step: 1 };
   const matBounds = LEVER_BOUNDS.materialCapPct || { min: 75, max: 115, step: 1 };
+  const tbsNote = getResearchNote('tailored_base_surge');
 
   rootEl.innerHTML = `
     <div class="section-header">
@@ -104,12 +106,16 @@ export function createSandboxView(rootEl) {
           </div>
         </details>
 
-        <div class="card-subtle" style="margin-top:14px">
+        <div class="card-subtle" style="margin-top:10px">
           <div class="lever-top">
             <span class="lever-label" style="font-size:0.82rem">EU ETS Carbon Price</span>
             <span class="lever-val tabular" id="sb-carbon-val">€85 / t</span>
           </div>
           <p class="lever-help" id="sb-context-note">Ocean voyage: 18,500 km · Seed 2026 · 630 candidates swept.</p>
+          <details class="ibp-research-drawer" style="margin-top:6px">
+            <summary>Research Backing: ${escapeHtml(tbsNote.shortTitle)} (${escapeHtml(tbsNote.citation)})</summary>
+            <p>${escapeHtml(tbsNote.summary)} <strong>Practice:</strong> ${escapeHtml(tbsNote.implication)}</p>
+          </details>
         </div>
 
         <div class="control-actions">

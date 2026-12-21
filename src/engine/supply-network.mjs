@@ -218,6 +218,7 @@ function buildPushbackOptions(baseFlow, args, baseCo2) {
   const specs = [
     {
       id: 'overtime_3pl', label: 'Approve Overtime & 3PL Overflow',
+      practitionerLabel: 'Authorize Overtime & 3PL Overflow', shortLabel: 'Authorize Overtime & 3PL',
       summary: 'Run weekend factory shifts and lease temporary 3PL pallets to protect service.',
       nearshoreShare: 0.08, extraAirUnits: 0, overtimeFlex: true, overflow3pl: true, rationShare: 0,
       hubShiftDelta: 0, pullForwardDelta: 0, trustDelta: 2,
@@ -226,6 +227,7 @@ function buildPushbackOptions(baseFlow, args, baseCo2) {
     },
     {
       id: 'air_nearshore', label: 'Activate Air-Chase & Nearshore Flex',
+      practitionerLabel: 'Nearshore & Air-Bridge Flex', shortLabel: 'Nearshore & Air-Bridge',
       summary: 'Shift 14% volume to regional nearshore + fast air bridge to protect peak fill rate.',
       nearshoreShare: 0.22, extraAirUnits: Math.round(demand * 0.08), overtimeFlex: false, overflow3pl: false, rationShare: 0,
       hubShiftDelta: 4, pullForwardDelta: 4, trustDelta: 3,
@@ -234,6 +236,7 @@ function buildPushbackOptions(baseFlow, args, baseCo2) {
     },
     {
       id: 'rebalance_smooth', label: 'Rebalance Hubs & Pull-Forward Peak',
+      practitionerLabel: 'Pre-Build & Rebalance DCs', shortLabel: 'Pre-Build & Rebalance',
       summary: 'Equalize flow across North & Central DCs and pull forward 12% of peak receipts.',
       nearshoreShare: 0.10, extraAirUnits: 0, overtimeFlex: false, overflow3pl: false, rationShare: 0,
       hubShiftDelta: 0, pullForwardDelta: 12, trustDelta: 1, equalizeHubs: true,
@@ -242,6 +245,7 @@ function buildPushbackOptions(baseFlow, args, baseCo2) {
     },
     {
       id: 'ration_defer', label: 'Ops Pushback: Ration Wholesale & Defer Promo',
+      practitionerLabel: 'Shortage Triage: Defer Promo & Cap Allocation', shortLabel: 'Shortage Triage (Ration)',
       summary: 'Enforce hard hub/factory caps, trim 8% wholesale allocation, preserve cash & CO₂e.',
       nearshoreShare: 0.06, extraAirUnits: 0, overtimeFlex: false, overflow3pl: false, rationShare: 0.08,
       hubShiftDelta: 4, pullForwardDelta: 0, trustDelta: -6,
@@ -265,7 +269,8 @@ function buildPushbackOptions(baseFlow, args, baseCo2) {
     const fillRateDeltaPp = round(Math.min(100, (f.constrainedSupplyUnits / Math.max(1, demand)) * 100) - baseFill, 1);
     const hubPeakAfterPct = round(f.peakHubUtilPct, 1);
     return {
-      id: sp.id, label: sp.label, summary: sp.summary, ebtDeltaEur, hubPeakAfterPct, fillRateDeltaPp,
+      id: sp.id, label: sp.label, practitionerLabel: sp.practitionerLabel, displayLabel: sp.practitionerLabel,
+      shortLabel: sp.shortLabel, summary: sp.summary, ebtDeltaEur, hubPeakAfterPct, fillRateDeltaPp,
       co2DeltaTonnes, trustDelta: sp.trustDelta,
       effects: { ...sp.effects, directCostEur: Math.round(rawCost), hubPeakAfterPct, fillRateDeltaPp, co2DeltaTonnes },
     };

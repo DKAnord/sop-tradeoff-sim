@@ -7,6 +7,7 @@
 import { iconSvg } from './icons.mjs';
 import {
   escapeHtml,
+  formatCompactUnits,
   formatEur,
   formatPct,
   formatSignedEur,
@@ -16,6 +17,7 @@ import {
 } from './format.mjs';
 import { renderConstraintShadowChart } from './portfolio-charts.mjs';
 import { renderSupplyGraph } from './supply-graph.mjs';
+import { buildOpsBaselineBarHtml, buildStageContextBannerHtml, resolveDecisionContext } from './ibp-horizon-ticker.mjs';
 
 function meterFillClass(pct) {
   if (pct >= 100) return 'is-red';
@@ -24,9 +26,26 @@ function meterFillClass(pct) {
 }
 
 /**
- * Render clean flex-gap impact chips without orphan leading middots.
+ * Render clean flex-gap impact chips without orphan leading middots, exposing pipeline starvation truth.
  */
 export function buildOpsImpactChips(opt, { includeTrust = false } = {}) {
+  const hasNet = Number.isFinite(opt.netEnterpriseDeltaEur);
+  const showPipelineTruth = hasNet && (
+    Boolean(opt.isPipelineStarving)
+    || (opt.id === 'ration_defer' && opt.netEnterpriseDeltaEur < (opt.ebtDeltaEur ?? 0) - 5000)
+  );
+  if (showPipelineTruth) {
+    const netCls = opt.netEnterpriseDeltaEur < 0 ? 'badge-risk' : 'badge-warn';
+    const pipeVal = Number(opt.pipelineDeltaUnits) || 0;
+    const pipeTxt = `${pipeVal > 0 ? '+' : ''}${formatCompactUnits(pipeVal)} u`;
+    const trustTxt = `${opt.trustDelta >= 0 ? '+' : ''}${opt.trustDelta}`;
+    return [
+      `<span class="ops-impact-chip badge ${netCls}" style="padding:1px 7px">Net ${escapeHtml(formatSignedEur(opt.netEnterpriseDeltaEur))}</span>`,
+      `<span class="ops-impact-chip" style="color:var(--amber-ink);font-weight:650">Pipe ${escapeHtml(pipeTxt)}</span>`,
+      `<span class="ops-impact-chip">Hub ${escapeHtml(formatPct(opt.hubPeakAfterPct, 0))}</span>`,
+      `<span class="ops-impact-chip" style="color:${opt.trustDelta < 0 ? 'var(--crimson-ink)' : 'inherit'};font-weight:${opt.trustDelta < 0 ? 650 : 400}">Trust ${escapeHtml(trustTxt)}</span>`,
+    ].join('');
+  }
   const chips = [
     `EBT ${formatSignedEur(opt.ebtDeltaEur)}`,
     `Hub ${formatPct(opt.hubPeakAfterPct, 0)}`,
@@ -54,8 +73,9 @@ function buildTowerBadge(topObj) {
 export function renderOpsStage(host, ctx) {
   const {
     preview, decision, selectedNodeId,
-    onNodeSelect, onDecisionChange, onPrevStage, onNextStage,
+    onNodeSelect, onDecisionChange,
   } = ctx;
+  const dctx = ctx.dctx || resolveDecisionContext(ctx.game, preview, decision);
   const c = preview.constraints;
   const mc = preview.multiConstraints || { constraints: [], bindingCount: 0, topBottleneck: null };
   const mcRows = mc.constraints || [];
@@ -88,6 +108,7 @@ export function renderOpsStage(host, ctx) {
 
   host.innerHTML = `
     <div class="game-stack">
+      ${buildStageContextBannerHtml(4, dctx)}
       <div class="card">
         <div class="card-head">
           <div>
@@ -197,11 +218,11 @@ export function renderOpsStage(host, ctx) {
 
             <div class="lever-item">
               <div class="lever-top">
-                <label class="lever-label" for="s4-air">Air-Chase Expedite Share</label>
+                <label class="lever-label" for="s4-air">Air-Bridge Surge Share (0% = Ocean Base)</label>
                 <span class="lever-val tabular" id="s4-air-val">${Math.round(decision.airChasePct)}%</span>
               </div>
               <input id="s4-air" type="range" min="0" max="40" step="1" value="${Math.round(decision.airChasePct)}" />
-              <p class="lever-help">Immediate supply protection at steep freight &amp; GLEC CO₂e cost (${c.co2Tonnes.toFixed(1)} t total${instantAirUnits > 0 ? `, incl. ${formatUnits(instantAirUnits)} shock air u` : ''}${safNote}).</p>
+              <p class="lever-help">Immediate surge protection above Ocean Base at steep freight &amp; GLEC CO₂e cost (${c.co2Tonnes.toFixed(1)} t total${instantAirUnits > 0 ? `, incl. ${formatUnits(instantAirUnits)} shock air u` : ''}${safNote}).</p>
             </div>
           </div>
         </div>
@@ -210,23 +231,26 @@ export function renderOpsStage(host, ctx) {
           <div class="card-head">
             <div>
               <h2 class="card-title">${iconSvg('shield', 17)} Operations Pushback Responses</h2>
-              <p class="card-subtitle">Choose how Ops resolves capacity constraints before customer tier allocation.</p>
+              <p class="card-subtitle">Choose baseline schedule stability or a tactical capacity posture before customer tier allocation.</p>
             </div>
             <span class="badge badge-neutral">Before mitigation: ${formatPct(preMitPeak, 0)}</span>
           </div>
 
           ${c.pushbackReasons?.length
-            ? `<div class="card-subtle" style="margin-bottom:12px;font-size:0.8rem;color:var(--ink-secondary);line-height:1.45"><strong style="display:block;margin-bottom:3px;color:var(--ink)">Unmitigated risks (before mitigation)</strong>${c.pushbackReasons.map((r) => `• ${escapeHtml(r)}`).join('<br/>')}</div>`
+            ? `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-bottom:9px"><span style="font-size:0.8rem;font-weight:650;color:var(--ink-secondary)">Unmitigated risks:</span>${c.pushbackReasons.map((r) => `<span class="badge badge-warn" style="white-space:normal">${escapeHtml(r)}</span>`).join('')}</div>`
             : ''}
+
+          ${buildOpsBaselineBarHtml(dctx, decision.opsResponseId, 'data-ops-opt')}
 
           <div class="ops-cards-grid">
             ${c.pushbackOptions.map((opt) => {
               const isSel = opt.id === decision.opsResponseId;
               const isAlert = (redCount > 0 || c.pushbackSeverity === 'red') && !isSel;
+              const heading = opt.practitionerLabel || opt.label;
               return `
                 <button type="button" class="ops-card ${isSel ? 'is-selected' : ''} ${isAlert ? 'is-alert' : ''}" data-ops-opt="${escapeHtml(opt.id)}" aria-pressed="${isSel}">
                   <div class="lever-top">
-                    <strong style="font-size:0.84rem">${escapeHtml(opt.label)}</strong>
+                    <strong style="font-size:0.84rem">${escapeHtml(heading)}</strong>
                     ${isSel ? '<span class="badge badge-good">Active</span>' : ''}
                   </div>
                   <p style="font-size:0.8rem;color:var(--ink-secondary);line-height:1.38">${escapeHtml(opt.summary)}</p>
@@ -235,11 +259,6 @@ export function renderOpsStage(host, ctx) {
             }).join('')}
           </div>
         </div>
-      </div>
-
-      <div class="card-subtle" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
-        <button type="button" class="btn" id="s4-prev">← Stage 3: Sales Consensus</button>
-        <button type="button" class="btn btn-primary" id="s4-next">Stage 5: Customer &amp; CTS ${iconSvg('chevronRight', 16)}</button>
       </div>
     </div>
   `;
@@ -267,8 +286,9 @@ export function renderOpsStage(host, ctx) {
   bindRange('#s4-air', '#s4-air-val', 'airChasePct', (v) => `${Math.round(v)}%`);
 
   host.querySelectorAll('[data-ops-opt]').forEach((btn) => {
-    btn.addEventListener('click', () => onDecisionChange({ opsResponseId: btn.dataset.opsOpt }));
+    btn.addEventListener('click', () => {
+      const picked = btn.dataset.opsOpt || null;
+      onDecisionChange({ opsResponseId: decision.opsResponseId === picked ? null : picked });
+    });
   });
-  host.querySelector('#s4-prev').addEventListener('click', onPrevStage);
-  host.querySelector('#s4-next').addEventListener('click', onNextStage);
 }

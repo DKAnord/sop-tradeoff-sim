@@ -2,6 +2,7 @@
  * ChainCraft — Boardroom End-of-Year Review & 1200×675 Score Card Studio
  */
 
+import { IBP_RESEARCH_NOTES } from '../engine/decision-context.mjs';
 import { MODEL_CATALOG } from '../engine/forecast-models.mjs';
 import { summarizeRoleplayYear } from '../engine/roleplay-silos.mjs';
 import { iconSvg } from './icons.mjs';
@@ -189,6 +190,12 @@ export function renderBoardroomReview(
             ${(r.insights || []).slice(0, 3).map((note, idx) => `
               <div class="insight-card"><strong>${idx + 1}.</strong> ${escapeHtml(note)}</div>`).join('')}
           </div>
+          <details class="ibp-research-drawer" style="margin-top:10px">
+            <summary>Academic &amp; Practitioner IBP Grounding (6 Primers)</summary>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
+              ${Object.values(IBP_RESEARCH_NOTES || {}).map((n) => `<div class="ibp-research-card"><strong>${escapeHtml(n.shortTitle)} <span class="mp-label-sub">(${escapeHtml(n.citation)})</span></strong><span>${escapeHtml(n.summary)} <strong>Practice:</strong> ${escapeHtml(n.implication)}</span></div>`).join('')}
+            </div>
+          </details>
         </div>
       </div>
 

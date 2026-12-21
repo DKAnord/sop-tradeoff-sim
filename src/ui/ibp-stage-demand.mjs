@@ -14,6 +14,7 @@ import {
   formatUnits,
 } from './format.mjs';
 import { renderForecastFanChart } from './charts.mjs';
+import { buildStageContextBannerHtml, resolveDecisionContext } from './ibp-horizon-ticker.mjs';
 
 const EVIDENCE_META = {
   strong: { cls: 'is-strong', badge: 'badge-good', label: 'Strong Evidence', desc: 'Backed by locked bookings, ad ROAS, or confirmed buyer orders.' },
@@ -34,7 +35,8 @@ function humanizeFamilies(ids, proposals) {
 }
 
 function renderStage2Arena(container, ctx) {
-  const { preview, onSelectModel, onPrevStage, onNextStage } = ctx;
+  const { preview, onSelectModel } = ctx;
+  const dctx = ctx.dctx || resolveDecisionContext(ctx.game, preview, ctx.decision);
   const arena = preview.arena;
   const sel = preview.selectedModel;
   const wapeBonusPp = Number(arena.effectiveWapeDeltaPp ?? sel.effectiveWapeDeltaPp ?? preview.portfolio?.wapeDeltaPp ?? 0);
@@ -42,7 +44,9 @@ function renderStage2Arena(container, ctx) {
   const recName = arena.models.find((m) => m.id === arena.recommendedModelId)?.shortName || 'Ensemble';
 
   container.innerHTML = `
-    <div class="ibp-stage-grid">
+    <div class="game-stack">
+      ${buildStageContextBannerHtml(2, dctx)}
+      <div class="ibp-stage-grid">
       <div class="card">
         <div class="card-head">
           <div>
@@ -106,11 +110,6 @@ function renderStage2Arena(container, ctx) {
         </div>
         <div id="s2-fan-chart"></div>
       </div>
-
-      <div class="card-subtle" style="grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
-        <button type="button" class="btn" id="s2-prev">← Stage 1: Portfolio &amp; SKU</button>
-        <span style="font-size:0.84rem;color:var(--ink-secondary)">Baseline selected: <strong>${escapeHtml(sel.name)}</strong> · WAPE ${formatPct(effWapeOf(sel), 2)}${wapeBonusPp < -0.005 ? ` (${formatSignedPp(wapeBonusPp, 2)} pruning)` : ''}</span>
-        <button type="button" class="btn btn-primary" id="s2-next">Stage 3: Sales Consensus ${iconSvg('chevronRight', 16)}</button>
       </div>
     </div>
   `;
@@ -131,16 +130,14 @@ function renderStage2Arena(container, ctx) {
   container.querySelectorAll('button[data-model-id]').forEach((btn) => {
     btn.addEventListener('click', () => onSelectModel(btn.dataset.modelId));
   });
-
-  container.querySelector('#s2-prev').addEventListener('click', onPrevStage);
-  container.querySelector('#s2-next').addEventListener('click', onNextStage);
 }
 
 function renderStage3Consensus(container, ctx) {
   const {
     preview, decision, onSalesWeightChange, onFamilyWeightChange, onResetFamilyWeights,
-    onToggleAutoDebias, onAuditProposal, onPrevStage, onNextStage,
+    onToggleAutoDebias, onAuditProposal,
   } = ctx;
+  const dctx = ctx.dctx || resolveDecisionContext(ctx.game, preview, decision);
   const cons = preview.consensus;
   const proposals = cons.prunedProposals || preview.salesInputs.proposals;
   const auditedSet = new Set(decision.auditedIds || []);
@@ -156,6 +153,7 @@ function renderStage3Consensus(container, ctx) {
 
   container.innerHTML = `
     <div class="game-stack">
+      ${buildStageContextBannerHtml(3, dctx)}
       <div class="card">
         <div class="card-head">
           <div>
@@ -254,11 +252,6 @@ function renderStage3Consensus(container, ctx) {
           }).join('')}
         </div>
       </div>
-
-      <div class="card-subtle" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
-        <button type="button" class="btn" id="s3-prev">← Stage 2: Statistical Fit</button>
-        <button type="button" class="btn btn-primary" id="s3-next">Stage 4: Constraints &amp; Ops ${iconSvg('chevronRight', 16)}</button>
-      </div>
     </div>
   `;
 
@@ -289,9 +282,6 @@ function renderStage3Consensus(container, ctx) {
       onFamilyWeightChange(fid, Number(e.target.value));
     });
   });
-
-  container.querySelector('#s3-prev').addEventListener('click', onPrevStage);
-  container.querySelector('#s3-next').addEventListener('click', onNextStage);
 }
 
 /**

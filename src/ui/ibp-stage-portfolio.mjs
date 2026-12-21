@@ -20,6 +20,7 @@ import {
   formatUnits,
 } from './format.mjs';
 import { renderSkuParetoChart } from './portfolio-charts.mjs';
+import { buildStageContextBannerHtml, resolveDecisionContext } from './ibp-horizon-ticker.mjs';
 
 const SWEET_META = {
   optimal_zone: { cls: 'is-optimal', badgeCls: 'badge-good', label: 'Optimal Zone 12–20%' },
@@ -43,7 +44,8 @@ function formatAspDelta(val) {
  * Render Stage 1: Portfolio, SKU Rationalization, NPI Gate & Pre-Pack Standardization.
  */
 export function renderPortfolioStage(host, ctx) {
-  const { preview, decision, onDecisionChange, onNextStage } = ctx;
+  const { preview, decision, onDecisionChange } = ctx;
+  const dctx = ctx.dctx || resolveDecisionContext(ctx.game, preview, decision);
   const pf = preview.portfolio || {};
   const baseSkus = BASE_SKU_COUNT || 1200;
   const tailCut = Math.round(Number(decision.tailCutPct ?? pf.tailCutPct ?? 0));
@@ -70,6 +72,7 @@ export function renderPortfolioStage(host, ctx) {
 
   host.innerHTML = `
     <div class="game-stack">
+      ${buildStageContextBannerHtml(1, dctx)}
       <div class="portfolio-kpi-row">
         <div class="kpi-card">
           <div class="kpi-label">Active Assortment <span>${formatUnits(prunedSkus)} pruned</span></div>
@@ -180,11 +183,6 @@ export function renderPortfolioStage(host, ctx) {
           </div>
         </div>
       </div>
-
-      <div class="card-subtle" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
-        <span style="font-size:0.84rem;color:var(--ink-secondary)">Portfolio locked: <strong>${formatUnits(activeSkus)} active SKUs</strong> (${tailCut}% cut) · <strong>${escapeHtml(NPI_CATALOG?.[activeNpiId]?.shortLabel || NPI_CATALOG?.[activeNpiId]?.label || 'Full Launch')}</strong> · <strong>${escapeHtml(PREPACK_SHORT[activePrepackId] || 'Balanced Packs')}</strong></span>
-        <button type="button" class="btn btn-primary" id="s1-next">Stage 2: Statistical Model Fit ${iconSvg('chevronRight', 16)}</button>
-      </div>
     </div>
   `;
 
@@ -208,5 +206,4 @@ export function renderPortfolioStage(host, ctx) {
   host.querySelectorAll('[data-prepack]').forEach((btn) => {
     btn.addEventListener('click', () => onDecisionChange({ prepackRatio: btn.dataset.prepack }));
   });
-  host.querySelector('#s1-next').addEventListener('click', onNextStage);
 }

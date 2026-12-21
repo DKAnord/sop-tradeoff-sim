@@ -69,7 +69,8 @@ export function buildBudgetBaseline(scenario) {
 /** Shared physical availability & demand window for Stage 4/5/6 parity */
 export function computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx = {}, decision = {}, constraints }) {
   const md = MARKDOWN_ACTIONS[decision?.markdownAction] || MARKDOWN_ACTIONS.hold;
-  const demandMult = Number(shockFx?.demandMult ?? 1.0) * md.demandLift;
+  const baseDemMult = Number(shockFx?.demandMult ?? 1.0);
+  const demandMult = baseDemMult * md.demandLift;
   const arrivalsThisMonth = FAMILY_IDS.reduce((s, f) => s + (actor.pipelineByFamily[f][monthIdx] || 0), 0);
   const onHandStart = sumFamilyUnits(actor.onHandByFamily);
   const instantAir = Number(shockFx?.instantAirUnits ?? 0);
@@ -77,12 +78,19 @@ export function computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx =
   const sameMonthOcean = leadMonths < 1 ? constraints.oceanUnits * (1 - leadMonths) : 0;
   const physicalAvailable = onHandStart + arrivalsThisMonth + sameMonthOcean
     + constraints.airUnits + constraints.nearshoreUnits + instantAir;
-  const baseThroughputCap = Math.max(0, constraints.constrainedSupplyUnits + onHandStart * 0.88);
-  const demandTotal = Math.max(4_000, Math.round(sumFamilyUnits(demandByFamily) * demandMult));
+  const preClearCap = Math.max(0, constraints.constrainedSupplyUnits + onHandStart * 0.88);
+  const rawFamUnits = sumFamilyUnits(demandByFamily);
+  const baseDemandTotal = Math.max(4_000, Math.round(rawFamUnits * baseDemMult));
+  const decSurplus = monthIdx === 11 ? Math.max(0, physicalAvailable - baseDemandTotal - 22_000) : 0;
+  const decClearCap = (monthIdx === 11 && md.demandLift > 1 && preClearCap >= baseDemandTotal * 0.96)
+    ? decSurplus * 0.92 * ((md.demandLift - 1) / 0.28)
+    : 0;
+  const baseThroughputCap = preClearCap + decClearCap;
+  const demandTotal = Math.max(4_000, Math.round(rawFamUnits * demandMult));
   const pipeNow = sumActorPipeline(actor, monthIdx) + constraints.oceanUnits - sameMonthOcean;
   return {
     md, demandMult, arrivalsThisMonth, onHandStart, instantAir, leadMonths,
-    sameMonthOcean, physicalAvailable, baseThroughputCap, demandTotal, pipeNow,
+    sameMonthOcean, physicalAvailable, baseThroughputCap, baseDemandTotal, demandTotal, pipeNow,
   };
 }
 
@@ -111,14 +119,27 @@ export function computeMonthPnl({
     endOnHand = 22_000;
   }
 
+  let effPriceFactor = win.md.priceFactor;
+  if (isDec && win.md.demandLift > 1 && salesTotal > win.baseDemandTotal) {
+    const baseSold = win.baseDemandTotal;
+    const liftSold = salesTotal - baseSold;
+    const prePromoOverhang = Math.max(0, win.physicalAvailable - baseSold - 22_000);
+    const fenceShare = clamp(Math.min(liftSold, Math.max(0, prePromoOverhang - 400)) / Math.max(1, liftSold), 0, 1);
+    const minLeak = win.md.id === 'targeted' ? 0.34 : 0.56;
+    const baseFactor = 1 - (1 - win.md.priceFactor) * (1 - (1 - minLeak) * fenceShare);
+    effPriceFactor = (baseSold * baseFactor + liftSold * win.md.priceFactor) / salesTotal;
+  }
+  const glutHaircut = isDec && liquidated > 0 ? clamp((liquidated - 18_000) / 20_000, 0, 1) * 14.5 : 0;
+
   let revenueEur = 0;
   let cogsEur = 0;
   let liquidationLossEur = 0;
   for (const fam of FAMILIES) {
     const share = (demandByFamily[fam.id] || 0) / rawDemSum;
-    revenueEur += salesTotal * share * (fam.aspEur + priceBonus + aspMixDelta) * CHANNEL_MARGIN_MULT * win.md.priceFactor;
+    revenueEur += salesTotal * share * (fam.aspEur + priceBonus + aspMixDelta) * CHANNEL_MARGIN_MULT * effPriceFactor;
     cogsEur += salesTotal * share * fam.cogsEur;
-    liquidationLossEur += liquidated * share * (fam.cogsEur * fam.markdownLoss + 2.5) * effLiqMult;
+    const unitLiqWriteOff = fam.cogsEur * (0.96 + 0.55 * fam.markdownLoss) + 4.8 + glutHaircut;
+    liquidationLossEur += liquidated * share * unitLiqWriteOff * effLiqMult;
   }
   revenueEur = Math.round(revenueEur);
   cogsEur = Math.round(cogsEur);

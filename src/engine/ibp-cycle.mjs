@@ -7,6 +7,7 @@
 
 import { ANNUAL_BASE_UNITS, FAMILIES, FAMILY_BY_ID, FAMILY_IDS, MONTH_NAMES, SEASONALITY_WEIGHTS } from './catalog.mjs';
 import { DEFAULT_CUSTOMER_PRIORITIES, allocateCustomerSupply } from './customer-cts.mjs';
+import { IBP_RESEARCH_NOTES, buildDecisionContext, getResearchNote } from './decision-context.mjs';
 import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
 import { computeZeroPlugBridge, runExecutiveDebate } from './finance-bridge.mjs';
 import { generateDemandHistory, runForecastArena } from './forecast-models.mjs';
@@ -26,7 +27,7 @@ import { getScenario, getShockForMonth } from './shocks.mjs';
 import { attributeTurnDecisions } from './turn-attribution.mjs';
 import { realizeMonthVintage, recordCycleVintage, summarizeVintageMetrics } from './vintage-fva.mjs';
 
-export { MARKDOWN_ACTIONS, MONTH_NAMES, FAMILY_BY_ID };
+export { MARKDOWN_ACTIONS, MONTH_NAMES, FAMILY_BY_ID, IBP_RESEARCH_NOTES, buildDecisionContext, getResearchNote };
 
 const OPS_LABELS = Object.freeze({
   overtime_3pl: 'Approve Overtime & 3PL Overflow', air_nearshore: 'Activate Air-Chase & Nearshore Flex',
@@ -139,7 +140,7 @@ export function getDefaultMonthDecision(game) {
   const { shock, arena } = getArenaAndShock(game);
   return {
     modelId: arena.recommendedModelId, salesWeightPct: 40, familyWeights: {}, autoDebias: false,
-    auditedIds: [], opsResponseId: null, airChasePct: 6, hubShiftPct: 0,
+    auditedIds: [], opsResponseId: null, airChasePct: 0, hubShiftPct: 0,
     pullForwardPct: 0, markdownAction: 'hold', shockOptionId: shock?.options[0]?.id ?? null,
     tailCutPct: 0, npiGate: 'full_launch', prepackRatio: 'balanced_packs',
     customerPolicy: 'fair_share', customerPriorities: { ...DEFAULT_CUSTOMER_PRIORITIES },
@@ -152,8 +153,8 @@ export function previewMonthPlan(game, decision = {}) {
   const { shock, arena } = getArenaAndShock(game);
   const p = evalStagePreview(game, game.human, arena, shock, decision, true);
   const b = evalStagePreview(game, game.bot, arena, shock, pickBotDecision(game, game.bot, shock), false);
-  return {
-    monthIdx: m, monthLabel: MONTH_NAMES[m], scenario: game.scenario, shock, arena: p.arena,
+  const resultObj = {
+    monthIdx: m, monthLabel: MONTH_NAMES[m], scenario: game.scenario, shock, shockFx: p.shockFx, arena: p.arena,
     portfolio: p.portfolio, selectedModel: p.selectedModel, salesInputs: p.salesInputs, consensus: p.consensus,
     constraints: p.constraints, multiConstraints: p.multiConstraints, customerAllocation: p.customerAllocation,
     bridge: p.bridge, debate: p.debate, projectedMetrics: p.projectedMetrics,
@@ -164,6 +165,8 @@ export function previewMonthPlan(game, decision = {}) {
     },
     decisionSummary: p.decision,
   };
+  resultObj.decisionContext = buildDecisionContext(game, resultObj, p.decision);
+  return resultObj;
 }
 
 function advanceActor(game, actorIn, arena, shock, rawDecision) {

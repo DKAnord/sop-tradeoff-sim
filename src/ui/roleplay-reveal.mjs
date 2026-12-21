@@ -18,7 +18,12 @@ const FALLBACK_SEATS = Object.freeze({
   customer: { num: 5, shortTitle: 'Customer & CTS', title: 'Customer & Key-Account VP' },
 });
 
-const OPS_SHORT = { overtime_3pl: 'Overtime & 3PL', air_nearshore: 'Air & Nearshore Flex', rebalance_smooth: 'Rebalance & Pull-Fwd', ration_defer: 'Ration & Defer Promo' };
+const OPS_SHORT = {
+  overtime_3pl: 'Authorize Overtime & 3PL',
+  air_nearshore: 'Nearshore & Air-Bridge Flex',
+  rebalance_smooth: 'Pre-Build & Rebalance DCs',
+  ration_defer: 'Shortage Triage (Defer & Cap)',
+};
 const NPI_SHORT = { full_launch: 'Full NPI Drop', phased_focus: 'Phased Top-Doors', defer_hold: 'Defer NPI' };
 const PREPACK_SHORT = { flexible_eaches: 'Flex Eaches', balanced_packs: 'Balanced Packs', strict_prepack: 'Strict Pre-Pack' };
 const CTS_SHORT = { fair_share: 'Pro-Rata Fair Share', pocket_margin_lp: 'Pocket-Margin LP', sla_shield: 'Wholesale SLA Shield', d2c_cash_first: 'D2C Cash First', custom: 'Custom Tier Priorities' };
@@ -36,13 +41,14 @@ export function formatSeatPatchSummary(seatId, patch = {}) {
   if (seatId === 'portfolio') return `${Math.round(Number(patch.tailCutPct) || 0)}% SKU cut · ${NPI_SHORT[patch.npiGate] || 'Full NPI'} · ${PREPACK_SHORT[patch.prepackRatio] || 'Balanced Packs'}`;
   if (seatId === 'sales') {
     const mdl = String(patch.modelId || 'ensemble').replace('_', ' ').toUpperCase();
-    const md = patch.markdownAction === 'clearance' ? 'Clearance -18%' : patch.markdownAction === 'targeted' ? 'Promo -8%' : 'Hold Price';
+    const md = patch.markdownAction === 'clearance' ? 'End-of-Season -30%' : patch.markdownAction === 'targeted' ? 'Tactical Promo -15%' : 'Hold List Price';
     return `${mdl} · ${Math.round(Number(patch.salesWeightPct ?? 40))}% Sales · ${patch.autoDebias ? 'Debias On' : 'Debias Off'} · ${md}`;
   }
-  if (seatId === 'operations') return `${patch.opsResponseId ? (OPS_SHORT[patch.opsResponseId] || patch.opsResponseId) : 'Hold Standard Schedule'} · ${Math.round(Number(patch.pullForwardPct) || 0)}% Pull-Fwd`;
+  if (seatId === 'operations') return `${patch.opsResponseId ? (OPS_SHORT[patch.opsResponseId] || patch.opsResponseId) : 'Hold Baseline (€0 flex)'} · ${Math.round(Number(patch.pullForwardPct) || 0)}% Pull-Fwd`;
   if (seatId === 'logistics') {
+    const air = Math.round(Number(patch.airChasePct) || 0);
     const hub = Math.round(Number(patch.hubShiftPct) || 0);
-    return `${Math.round(Number(patch.airChasePct) || 0)}% Air-Chase · ${hub > 0 ? '+' : ''}${hub}% Hub Shift`;
+    return `${air === 0 ? '0% Ocean Base' : `${air}% Air Surge`} · ${hub > 0 ? '+' : ''}${hub}% Hub Shift`;
   }
   return seatId === 'customer' ? (CTS_SHORT[patch.customerPolicy] || 'Pro-Rata Fair Share') : 'Functional plan locked';
 }
