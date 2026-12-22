@@ -20,6 +20,7 @@ import {
   computeUnifiedTrust, createActor, evaluatePlanPhysics, normalizeDecision, pickBotDecision,
   reconcilePushbackOptions, resolveRealizedDemand,
 } from './ibp-helpers.mjs';
+import { computeEconomicServiceTarget, computeRegimeOrderJumpDemo } from './inventory-science.mjs';
 import { evaluatePortfolioPolicy, evaluateSleeperBreakout } from './portfolio-engine.mjs';
 import { buildScenarioRunSchedule } from './probabilistic-run.mjs';
 import { clamp, round } from './rng.mjs';
@@ -40,6 +41,7 @@ function getArenaAndShock(game) {
   const arena = game.currentArena || runForecastArena({
     historyByFamily: game.historyByFamily, promoSignals: game.promoSignals, macroSignals: game.macroSignals,
     monthIdx: m, volatilityPct: game.scenario.effectiveVolatility ?? game.scenario.baseVolatility, seed: game.seed,
+    leadTimeDays: game.human?.leadTimeDays ?? game.scenario?.baseLeadTimeDays ?? 34,
   });
   return { shock, arena };
 }
@@ -51,10 +53,12 @@ function evalStagePreview(game, actor, arena, shock, rawDecision, includeDebate)
     statByFamily: rawModel.forecastByFamily, monthIdx: game.monthIndex,
     scenarioId: game.scenario.id, shock, seed: game.seed,
   });
+  const budgetUnits = game.budgetBaseline[game.monthIndex]?.unitsSold ?? null;
   const rawConsensus = computeConsensusDemand({
     statByFamily: rawModel.forecastByFamily, proposals: rawSalesInputs.proposals,
     salesWeightPct: decision.salesWeightPct, familyWeights: decision.familyWeights,
     autoDebias: decision.autoDebias, auditedIds: decision.auditedIds, currentTrust: actor.trust,
+    budgetUnits, blindConsensus: decision.blindConsensus,
   });
   const portfolio = evaluatePortfolioPolicy({
     tailCutPct: decision.tailCutPct, npiGate: decision.npiGate, prepackRatio: decision.prepackRatio,
@@ -66,7 +70,7 @@ function evalStagePreview(game, actor, arena, shock, rawDecision, includeDebate)
     arena: scaledArena, selectedModel, salesInputs, consensus: baseConsensus, statByFamily, salesByFamily,
   } = applyPortfolioDemand({
     rawConsensus, arena, selectedModel: rawModel, salesInputs: rawSalesInputs,
-    portfolio, decision, currentTrust: actor.trust,
+    portfolio, decision, currentTrust: actor.trust, budgetUnits,
   });
 
   const shockOpt = shock ? shock.options.find((o) => o.id === decision.shockOptionId) || shock.options[0] : null;
@@ -74,10 +78,15 @@ function evalStagePreview(game, actor, arena, shock, rawDecision, includeDebate)
   const effLead = clamp(actor.leadTimeDays + (shockFx.leadTimeDelta || 0), 25, 75);
   const effCarbon = shockFx.carbonPriceSet ?? shockFx.carbonPriceEur ?? actor.carbonPriceEur;
   const effAirScale = clamp(Number(shockFx.airDistanceScale ?? actor.airEmissionScale ?? 1.0), 0.5, 1.5);
+  const horizonRmseUnits = Math.round(
+    selectedModel.rmseTotal ?? selectedModel.rmse
+    ?? (((selectedModel.effectiveWapePct ?? selectedModel.wapePct ?? 12) / 100) * (selectedModel.totalUnits || 50_000) * 1.25),
+  );
 
   const physArgs = {
     actor, monthIdx: game.monthIndex, decision, consensusByFamily: baseConsensus.consensusByFamily,
     vintageConsensusUnits: baseConsensus.totalConsensusUnits, shock, shockFx, effLead, effCarbon, effAirScale, portfolio,
+    horizonRmseUnits,
   };
   const evaluated = evaluatePlanPhysics({
     ...physArgs, opsResponseId: decision.opsResponseId, skipPushbackOptions: !includeDebate,
@@ -128,6 +137,7 @@ export function createIbpGame({ scenarioId = 'balanced_year', seed = null } = {}
     : rawActual;
   const currentArena = runForecastArena({
     historyByFamily, promoSignals, macroSignals, monthIdx: 0, volatilityPct: effVol, seed: resolvedSeed,
+    leadTimeDays: baseScenario.baseLeadTimeDays,
   });
   const initOnHand = Math.round((ANNUAL_BASE_UNITS / 12) * SEASONALITY_WEIGHTS[0] * 0.72);
   return {
@@ -146,6 +156,7 @@ export function getDefaultMonthDecision(game) {
     pullForwardPct: 0, markdownAction: 'hold', shockOptionId: shock?.options[0]?.id ?? null,
     tailCutPct: Math.round(game.human?.committedTailCutPct || 0), npiGate: 'full_launch', prepackRatio: 'balanced_packs',
     customerPolicy: 'fair_share', customerPriorities: { ...DEFAULT_CUSTOMER_PRIORITIES },
+    censoredHistory: false, blindConsensus: false, demandRegime: 'lost_sales', policyMaturity: 'default',
   };
 }
 
@@ -155,11 +166,28 @@ export function previewMonthPlan(game, decision = {}) {
   const { shock, arena } = getArenaAndShock(game);
   const p = evalStagePreview(game, game.human, arena, shock, decision, true);
   const b = evalStagePreview(game, game.bot, arena, shock, pickBotDecision(game, game.bot, shock), false);
+  const economicTarget = computeEconomicServiceTarget({
+    demandRegime: p.decision.demandRegime, leadTimeDays: game.human.leadTimeDays,
+    unitAspEur: game.budgetBaseline[m]?.avgAspEur ?? 41, unitCogsEur: 17.8,
+    annualWacc: 0.18, holdingFeePerUnitMo: 0.18, stockoutPenaltyEur: 6.5, backorderCostPerUnitMo: 3.2,
+  });
+  const orderJumpDemo = computeRegimeOrderJumpDemo({
+    baseDemand: 100, spikeUnits: 65, initialStock: 100, demandRegime: p.decision.demandRegime,
+  });
   const resultObj = {
     monthIdx: m, monthLabel: MONTH_NAMES[m], scenario: game.scenario, shock, shockFx: p.shockFx, arena: p.arena,
     portfolio: p.portfolio, selectedModel: p.selectedModel, salesInputs: p.salesInputs, consensus: p.consensus,
     constraints: p.constraints, multiConstraints: p.multiConstraints, customerAllocation: p.customerAllocation,
     bridge: p.bridge, debate: p.debate, projectedMetrics: p.projectedMetrics,
+    inventoryScience: {
+      demandRegime: p.decision.demandRegime,
+      policyMaturity: p.decision.policyMaturity,
+      economicTarget,
+      orderJumpDemo,
+      backlogCarryUnits: Math.round(game.human.backlogUnits || 0),
+      censoredMonthsCount: game.human.censoredMonthsCount || 0,
+      cumulativeLostSignalUnits: Math.round(game.human.cumulativeLostSignalUnits || 0),
+    },
     botPreview: {
       decision: b.decision, ebtEur: b.projectedMetrics.ebtEur, serviceLevelPct: b.projectedMetrics.serviceLevelPct,
       co2Tonnes: b.projectedMetrics.co2Tonnes, peakHubUtilPct: b.constraints.peakHubUtilPct,
@@ -231,6 +259,9 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
   const vEntry = recordCycleVintage(actor.vintage, {
     monthIdx: m, statByFamily, salesByFamily,
     consensusByFamily: consensus.consensusByFamily, prevLag1Total: actor.prevLag1Total, prevLag2Total: actor.prevLag2Total,
+    p10Total: selectedModel.p10Total ?? null,
+    p50Total: selectedModel.p50Total ?? null,
+    p90Total: selectedModel.p90Total ?? null,
   });
   const realizedVintage = realizeMonthVintage(actor.vintage, { monthIdx: m, actualByFamily: actualByFam });
 
@@ -239,6 +270,7 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
   });
   const { opsTrustDelta, portfolioTrustDelta, customerTrustDelta } = commitTrust;
 
+  actor.backlogUnits = realized.nextBacklogUnits || 0;
   actor.prevLag2Total = actor.prevLag1Total;
   actor.prevLag1Total = consensus.totalConsensusUnits;
   actor.frozenCommitmentUnits = Math.round(constraints.plannedOrderUnits * 0.90);
@@ -307,6 +339,9 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     reintroSetupFeeEur: portfolio.reintroSetupFeeEur || 0,
     missedBreakoutEur: missedBreakout.occurred && !missedBreakout.captured ? missedBreakout.missedMarginEur : 0,
     npiGate: effDecision.npiGate, prepackRatio: effDecision.prepackRatio, customerPolicy: effDecision.customerPolicy,
+    demandRegime: effDecision.demandRegime, policyMaturity: effDecision.policyMaturity,
+    nextBacklogUnits: realized.nextBacklogUnits || 0, lostUnits: realized.lostUnits ?? realized.stockoutUnits,
+    backorderFeeEur: realized.backorderFeeEur || 0,
     topBottleneck, bindingCount: multiConstraints.bindingCount, trust: actor.trust,
   };
   actor.monthlyLog.push(monthEntry);
@@ -314,7 +349,10 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
   const meta = {
     salesTotal: sumFamilyUnits(salesByFamily), planEbtEur: projectedMetrics.ebtEur,
     ebtDeltaVsPlanEur: realized.ebtEur - projectedMetrics.ebtEur,
+    demandUnits: realized.demandUnits,
     stockoutUnits: realized.stockoutUnits, liquidatedUnits: realized.liquidatedUnits,
+    nextBacklogUnits: realized.nextBacklogUnits || 0, lostUnits: realized.lostUnits ?? realized.stockoutUnits,
+    backorderFeeEur: realized.backorderFeeEur || 0,
     trustBefore: actorIn.trust, shockTitle: shock ? shock.title : null,
     shockOptionLabel: shockOpt?.label ?? null, modelName: selectedModel.name,
     opsResponseLabel: effDecision.opsResponseId ? (OPS_LABELS[effDecision.opsResponseId] ?? null) : null,
@@ -350,9 +388,30 @@ export function commitIbpMonth(game, decision = {}) {
     topPositive: attribution.topPositive, topNegative: attribution.topNegative,
     headlineTakeaway: attribution.headlineTakeaway,
   });
+  const actualTot = sumFamilyUnits(game.actualByFamily[m]);
+  const stockoutU = humanRes.meta.stockoutUnits || 0;
+  const isCensoredThisMonth = Boolean(humanRes.decision.censoredHistory) && stockoutU > 0;
+  const fillRatio = isCensoredThisMonth
+    ? clamp(1 - stockoutU / Math.max(1, humanRes.meta.demandUnits || actualTot), 0.25, 0.995)
+    : 1.0;
+  if (isCensoredThisMonth) {
+    humanRes.actor.censoredMonthsCount = (humanRes.actor.censoredMonthsCount || 0) + 1;
+    humanRes.actor.cumulativeLostSignalUnits = Math.round((humanRes.actor.cumulativeLostSignalUnits || 0) + stockoutU);
+  }
+  const obsUnitsThisMo = isCensoredThisMonth ? Math.round(actualTot * fillRatio) : actualTot;
+  const apparentAccuracyPct = obsUnitsThisMo > 0
+    ? round(clamp(100 - (Math.abs(humanRes.monthEntry.consensusTotal - obsUnitsThisMo) / obsUnitsThisMo) * 100, 0, 100), 1)
+    : 100;
+  humanRes.actor.apparentAccuracyPct = apparentAccuracyPct;
+  humanRes.monthEntry.censoredThisMonth = isCensoredThisMonth;
+  humanRes.monthEntry.censoredMonthsCount = humanRes.actor.censoredMonthsCount || 0;
+  humanRes.monthEntry.cumulativeLostSignalUnits = Math.round(humanRes.actor.cumulativeLostSignalUnits || 0);
+  humanRes.monthEntry.apparentAccuracyPct = apparentAccuracyPct;
+
   const nextHistory = Object.fromEntries(FAMILY_IDS.map((fid) => [
     fid, [...game.historyByFamily[fid].slice(1), {
-      t: 24 + m, monthIdx: m, label: `${MONTH_NAMES[m]} Y3`, units: game.actualByFamily[m][fid],
+      t: 24 + m, monthIdx: m, label: `${MONTH_NAMES[m]} Y3`,
+      units: isCensoredThisMonth ? Math.round(game.actualByFamily[m][fid] * fillRatio) : game.actualByFamily[m][fid],
       promo: game.promoSignals[m], macro: game.macroSignals[m], priceIdx: 1.0 - game.promoSignals[m] * 0.06,
     }],
   ]));
@@ -361,6 +420,7 @@ export function commitIbpMonth(game, decision = {}) {
   const nextArena = finished ? null : runForecastArena({
     historyByFamily: nextHistory, promoSignals: game.promoSignals, macroSignals: game.macroSignals,
     monthIdx: nextMonth, volatilityPct: game.scenario.effectiveVolatility ?? game.scenario.baseVolatility, seed: game.seed,
+    leadTimeDays: humanRes.actor.leadTimeDays,
   });
   const cumSeries = (log) => log.reduce((arr, r) => (arr.push((arr.at(-1) ?? 0) + r.ebtEur), arr), []);
   const monthResult = {

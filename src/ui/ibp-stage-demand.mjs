@@ -14,7 +14,14 @@ import {
   formatUnits,
 } from './format.mjs';
 import { renderForecastFanChart } from './charts.mjs';
-import { buildStageContextBannerHtml, resolveDecisionContext } from './ibp-horizon-ticker.mjs';
+import { buildStageContextBannerHtml, getResearchNote, resolveDecisionContext } from './ibp-horizon-ticker.mjs';
+import {
+  buildStage2EvalBarHtml,
+  buildStage2ProbStripHtml,
+  buildStage3FourNumberStripHtml,
+  resolveActiveRecommendedId,
+  resolveModelTableMetrics,
+} from './ibp-demand-panels.mjs';
 
 const EVIDENCE_META = {
   strong: { cls: 'is-strong', badge: 'badge-good', label: 'Strong Evidence', desc: 'Backed by locked bookings, ad ROAS, or confirmed buyer orders.' },
@@ -35,23 +42,28 @@ function humanizeFamilies(ids, proposals) {
 }
 
 function renderStage2Arena(container, ctx) {
-  const { preview, onSelectModel } = ctx;
+  const { preview, onSelectModel, onStage2ViewChange, onDecisionChange } = ctx;
   const dctx = ctx.dctx || resolveDecisionContext(ctx.game, preview, ctx.decision);
   const arena = preview.arena;
   const sel = preview.selectedModel;
+  const horizonMode = ctx.stage2Horizon === 'cum' ? 'cum' : 'lag1';
+  const kpiLens = ['units', 'value', 'mape'].includes(ctx.stage2KpiLens) ? ctx.stage2KpiLens : 'units';
+  const censoredHistory = Boolean(ctx.decision?.censoredHistory);
   const wapeBonusPp = Number(arena.effectiveWapeDeltaPp ?? sel.effectiveWapeDeltaPp ?? preview.portfolio?.wapeDeltaPp ?? 0);
-  const effWapeOf = (m) => Number(m.effectiveWapePct ?? Math.max(3.5, Number(m.wapePct ?? 0) + wapeBonusPp));
-  const recName = arena.models.find((m) => m.id === arena.recommendedModelId)?.shortName || 'Ensemble';
+  const activeRecId = resolveActiveRecommendedId(arena, horizonMode, kpiLens);
+  const recName = arena.models.find((m) => m.id === activeRecId)?.shortName || 'Ensemble';
+  const headerMeta = resolveModelTableMetrics(arena.models[0] || sel, horizonMode, kpiLens, wapeBonusPp);
+  const resNote = getResearchNote('value_weighted_kpis');
 
   container.innerHTML = `
     <div class="game-stack">
       ${buildStageContextBannerHtml(2, dctx)}
-      <div class="ibp-stage-grid">
+      <div class="ibp-stage-grid v10-s2-stage-grid">
       <div class="card">
         <div class="card-head">
           <div>
             <h2 class="card-title">${iconSvg('cpu', 17)} Stage 2 · Statistical Model Fit Arena</h2>
-            <p class="card-subtitle">Expanding 1-step holdout backtest across 3 product families. Select a model to set your statistical baseline.</p>
+            <p class="card-subtitle">Expanding holdout backtest across 3 product families. Compare Lag-1 vs. cumulative risk-horizon accuracy and margin-weighted Score%.</p>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
             ${wapeBonusPp < -0.005 ? `<span class="badge badge-good">SKU Pruning Bonus: ${formatSignedPp(wapeBonusPp, 2)} WAPE</span>` : ''}
@@ -59,14 +71,17 @@ function renderStage2Arena(container, ctx) {
           </div>
         </div>
 
+        ${buildStage2EvalBarHtml({ arena, horizonMode, kpiLens, censoredHistory, invSci: preview.inventoryScience })}
+
         <div class="table-scroll">
           <table class="data-table" id="s2-model-table">
             <thead>
               <tr>
                 <th>Model</th>
-                <th>WAPE</th>
-                <th>Bias</th>
-                <th>FVA vs Naive</th>
+                <th>${escapeHtml(headerMeta.primaryLabel)}</th>
+                <th>${escapeHtml(headerMeta.maeLabel)}</th>
+                <th>${escapeHtml(headerMeta.biasLabel)}</th>
+                <th>${escapeHtml(headerMeta.extraLabel)}</th>
                 <th>P50 Forecast</th>
                 <th>P10–P90 Band</th>
               </tr>
@@ -74,8 +89,8 @@ function renderStage2Arena(container, ctx) {
             <tbody>
               ${arena.models.map((m) => {
                 const isSel = m.id === sel.id;
-                const isRec = m.id === arena.recommendedModelId;
-                const fvaCls = m.fvaVsNaivePp > 0.05 ? 'badge-good' : m.fvaVsNaivePp < -0.05 ? 'badge-risk' : 'badge-neutral';
+                const isRec = m.id === activeRecId;
+                const rowM = resolveModelTableMetrics(m, horizonMode, kpiLens, wapeBonusPp);
                 return `
                   <tr class="is-selectable ${isSel ? 'is-selected' : ''}" data-model-row="${escapeHtml(m.id)}">
                     <td>
@@ -88,9 +103,10 @@ function renderStage2Arena(container, ctx) {
                         <span style="font-size:0.8rem;color:var(--ink-muted);white-space:normal;max-width:290px;font-weight:400">${escapeHtml(m.description)}</span>
                       </button>
                     </td>
-                    <td><strong>${formatPct(effWapeOf(m), 2)}</strong></td>
-                    <td>${formatSignedPct(m.biasPct, 1)}</td>
-                    <td><span class="badge ${fvaCls}">${formatSignedPp(m.fvaVsNaivePp)}</span></td>
+                    <td><strong>${escapeHtml(rowM.primaryVal)}</strong></td>
+                    <td>${escapeHtml(rowM.maeVal)}</td>
+                    <td>${escapeHtml(rowM.biasVal)}</td>
+                    <td><span class="badge ${rowM.extraBadgeCls}"${rowM.flipNote ? ` title="${escapeHtml(rowM.flipNote)}"` : ''}>${escapeHtml(rowM.extraVal)}</span></td>
                     <td><strong>${formatUnits(m.totalUnits)}</strong></td>
                     <td>${formatCompactUnits(m.p10Total)} – ${formatCompactUnits(m.p90Total)}</td>
                   </tr>`;
@@ -98,6 +114,11 @@ function renderStage2Arena(container, ctx) {
             </tbody>
           </table>
         </div>
+
+        <details class="ibp-research-drawer" style="margin-top:10px">
+          <summary>${iconSvg('info', 14)} Research Backing: ${escapeHtml(resNote.shortTitle)} (${escapeHtml(resNote.citation)})</summary>
+          <p>${escapeHtml(resNote.summary)} <strong>Practice:</strong> ${escapeHtml(resNote.implication)}</p>
+        </details>
       </div>
 
       <div class="card">
@@ -109,6 +130,7 @@ function renderStage2Arena(container, ctx) {
           <span class="badge badge-neutral" title="Core Essentials / Seasonal Line / Hero Launches">Split: ${formatUnits(sel.forecastByFamily.core)} / ${formatUnits(sel.forecastByFamily.seasonal)} / ${formatUnits(sel.forecastByFamily.hero)}</span>
         </div>
         <div id="s2-fan-chart"></div>
+        ${buildStage2ProbStripHtml(sel)}
       </div>
       </div>
     </div>
@@ -129,6 +151,15 @@ function renderStage2Arena(container, ctx) {
   });
   container.querySelectorAll('button[data-model-id]').forEach((btn) => {
     btn.addEventListener('click', () => onSelectModel(btn.dataset.modelId));
+  });
+  container.querySelectorAll('[data-s2-horizon]').forEach((btn) => {
+    btn.addEventListener('click', () => onStage2ViewChange?.({ stage2Horizon: btn.dataset.s2Horizon }));
+  });
+  container.querySelectorAll('[data-s2-lens]').forEach((btn) => {
+    btn.addEventListener('click', () => onStage2ViewChange?.({ stage2KpiLens: btn.dataset.s2Lens }));
+  });
+  container.querySelectorAll('[data-s2-feed]').forEach((btn) => {
+    btn.addEventListener('click', () => onDecisionChange?.({ censoredHistory: btn.dataset.s2Feed === 'censored' }));
   });
 }
 
@@ -165,6 +196,12 @@ function renderStage3Consensus(container, ctx) {
             <span class="badge badge-cobalt" id="s3-trust-pill">Trust: ${trustPct}/100 (${trustDeltaTxt})</span>
           </div>
         </div>
+
+        ${buildStage3FourNumberStripHtml({
+          fourNumbers: dctx?.situation?.fourNumbers,
+          consensus: cons,
+          blindConsensus: Boolean(decision.blindConsensus),
+        })}
 
         <div class="ibp-split" style="margin-bottom:14px">
           <div class="card-subtle">
@@ -267,6 +304,9 @@ function renderStage3Consensus(container, ctx) {
   });
   container.querySelector('#s3-autodebias').addEventListener('change', (e) => {
     onToggleAutoDebias(Boolean(e.target.checked));
+  });
+  container.querySelector('#s3-blind-consensus')?.addEventListener('change', (e) => {
+    ctx.onDecisionChange?.({ blindConsensus: Boolean(e.target.checked) });
   });
   container.querySelectorAll('[data-audit-id]').forEach((btn) => {
     btn.addEventListener('click', () => onAuditProposal(btn.dataset.auditId));

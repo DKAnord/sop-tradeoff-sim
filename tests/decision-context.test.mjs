@@ -22,6 +22,8 @@ const EXPECTED_NOTE_IDS = [
   'tailored_base_surge',
   'cts_otif_allocation',
   'decision_centric_ibp',
+  'value_weighted_kpis',
+  'sim_first_inventory',
 ];
 
 function assertAllFinite(value, label = 'root') {

@@ -29,6 +29,15 @@ import {
   generateSalesInputs,
 } from '../src/engine/demand-consensus.mjs';
 import {
+  FAMILY_ASP_WEIGHTS,
+  FAMILY_VALUE_WEIGHTS,
+  computeNonAdditiveP90,
+  computePinballLoss,
+  computePortfolioValueMetrics,
+  computeProbabilisticScores,
+  computeUnitMetrics,
+} from '../src/engine/forecast-metrics.mjs';
+import {
   CHURN_TAX_RATES,
   createVintageTracker,
   realizeMonthVintage,
@@ -357,4 +366,156 @@ test('vintage tracker enforces Lag-1/Lag-2 churn tax rates and accurate FVA acco
   assert.equal(summary.familyAccountability.length, 3);
   const famChurnSum = summary.familyAccountability.reduce((s, f) => s + f.churnTaxEur, 0);
   assert.ok(Math.abs(famChurnSum - 36_000) < 0.05, `Family churn sum mismatch: ${famChurnSum}`);
+});
+
+test('forecast-metrics derives catalog weights, Score%, sign-flip, Pinball Loss & non-additive P90', () => {
+  // Weights derive directly from FAMILIES (core 32-14.5=17.5, seasonal 44-19.5=24.5, hero 58-23=35).
+  for (const fam of FAMILIES) {
+    assert.equal(FAMILY_VALUE_WEIGHTS[fam.id], round(fam.aspEur - fam.cogsEur, 2));
+    assert.equal(FAMILY_ASP_WEIGHTS[fam.id], fam.aspEur);
+  }
+
+  // Score% = MAE% + |Bias%| and positive bias = over-forecast.
+  const um = computeUnitMetrics([110, 90], [100, 100]);
+  assert.equal(um.wapePct, um.maePct);
+  assert.equal(um.wapePct, 10);
+  assert.equal(um.biasPct, 0);
+  assert.equal(um.scorePct, 10);
+  assert.equal(um.mapePct, 10);
+  const umBias = computeUnitMetrics([120, 100], [100, 100]);
+  assert.equal(umBias.biasPct, 10);
+  assert.equal(umBias.scorePct, round(umBias.maePct + Math.abs(umBias.biasPct), 2));
+
+  // Unit-vs-EUR gross margin sign flip: Core (+1000 u @ €17.50) vs Hero (-700 u @ €35.00).
+  const flip = computePortfolioValueMetrics(
+    [{ core: 21_000, seasonal: 16_000, hero: 9_300 }],
+    [{ core: 20_000, seasonal: 16_000, hero: 10_000 }],
+    'margin',
+  );
+  assert.ok(flip.unitBiasPct > 0.3, `Expected positive unitBiasPct, got ${flip.unitBiasPct}`);
+  assert.ok(flip.valueBiasPct < -0.3, `Expected negative valueBiasPct, got ${flip.valueBiasPct}`);
+  assert.equal(flip.signFlipDetected, true);
+  assert.match(flip.signFlipNote, /margin/i);
+  assert.equal(flip.unitScorePct, round(flip.unitMaePct + Math.abs(flip.unitBiasPct), 2));
+  assert.equal(flip.valueScorePct, round(flip.valueMaePct + Math.abs(flip.valueBiasPct), 2));
+
+  // Pinball Loss exact formula & probabilistic scoring.
+  assert.ok(Math.abs(computePinballLoss(110, 100, 0.9) - 9) < 1e-9);
+  assert.ok(Math.abs(computePinballLoss(90, 100, 0.9) - 1) < 1e-9);
+  assert.ok(Math.abs(computePinballLoss(110, 100, 0.1) - 1) < 1e-9);
+  const ps = computeProbabilisticScores([
+    { actual: 100, p10: 80, p50: 100, p90: 120 },
+    { actual: 130, p10: 80, p50: 100, p90: 120 },
+  ]);
+  assert.equal(ps.sampleCount, 2);
+  assert.equal(ps.coveragePct, 50);
+  assert.equal(ps.targetCoveragePct, 80);
+  assert.ok(ps.pinballTotal > 0 && ps.pinballLossPct > 0);
+  assertFiniteTree(ps);
+
+  // Non-additive P90: correlated portfolio P90 strictly below sum of family P90s.
+  const na = computeNonAdditiveP90({
+    core: { p10: 18_000, p50: 20_000, p90: 22_000 },
+    seasonal: { p10: 14_000, p50: 16_000, p90: 18_000 },
+    hero: { p10: 7_500, p50: 10_000, p90: 12_500 },
+  });
+  assert.ok(na.p10Total <= na.p50Total && na.p50Total <= na.p90Total);
+  assert.ok(na.sumFamilyP90 > na.p90Total, `Expected sumFamilyP90 (${na.sumFamilyP90}) > p90Total (${na.p90Total})`);
+  assert.equal(na.nonAdditivitySpreadUnits, na.sumFamilyP90 - na.p90Total);
+});
+
+test('v10 taxonomy, cumulative risk-horizon arena, non-additive bands & backtest coverage', () => {
+  assert.match(MODEL_CATALOG.ets.description, /Additive level & trend with multiplicative/i);
+  assert.equal(MODEL_CATALOG.ml_driver.name, 'Driver Regression (Ridge OLS)');
+  assert.equal(MODEL_CATALOG.ml_driver.shortName, 'Ridge OLS');
+  assert.match(MODEL_CATALOG.ml_driver.description, /Ridge OLS/i);
+  assert.match(MODEL_CATALOG.ensemble.description, /Driver Regression \(Ridge OLS\)/i);
+
+  const hist = generateDemandHistory(2026, 18);
+  const arena = runForecastArena({ historyByFamily: hist, monthIdx: 4, volatilityPct: 18, seed: 2026 });
+  assert.equal(arena.horizonMonths, 3);
+  assert.equal(typeof arena.hasHorizonRankReversal, 'boolean');
+  assert.equal(typeof arena.hasValueRankReversal, 'boolean');
+  assert.equal(arena.hasHorizonRankReversal, arena.cumRecommendedModelId !== arena.recommendedModelId);
+  assert.equal(arena.hasValueRankReversal, arena.valueRecommendedModelId !== arena.recommendedModelId);
+  assert.ok(MODEL_IDS.includes(arena.cumRecommendedModelId));
+  assert.ok(MODEL_IDS.includes(arena.valueRecommendedModelId));
+
+  // Lead-time horizon scaling.
+  assert.equal(runForecastArena({ historyByFamily: hist, monthIdx: 4, leadTimeDays: 25 }).horizonMonths, 2);
+  assert.equal(runForecastArena({ historyByFamily: hist, monthIdx: 4, leadTimeDays: 65 }).horizonMonths, 4);
+
+  for (const m of arena.models) {
+    assert.equal(m.scorePct, round(m.wapePct + Math.abs(m.biasPct), 2));
+    assert.equal(m.valueScorePct, round(m.valueWapePct + Math.abs(m.valueBiasPct), 2));
+    assert.equal(m.cumScorePct, round(m.cumWapePct + Math.abs(m.cumBiasPct), 2));
+    assert.ok(m.sumFamilyP90 > m.p90Total, `${m.id} expected sumFamilyP90 > p90Total`);
+    assert.equal(m.nonAdditivitySpreadUnits, m.sumFamilyP90 - m.p90Total);
+    assert.ok(m.p10Total <= m.p50Total && m.p50Total <= m.p90Total);
+    assert.ok(m.backtestCoveragePct >= 0 && m.backtestCoveragePct <= 100);
+    assert.ok(m.backtestPinballPct >= 0);
+  }
+});
+
+test('vintage-fva tracks probabilistic bands, value metrics & Blind Consensus enforcing bias', () => {
+  const tracker = createVintageTracker();
+  recordCycleVintage(tracker, {
+    monthIdx: 0,
+    statByFamily: { core: 20_000, seasonal: 16_000, hero: 10_000 },
+    salesByFamily: { core: 20_000, seasonal: 16_000, hero: 10_000 },
+    consensusByFamily: { core: 21_000, seasonal: 16_000, hero: 9_300 },
+    p10Total: 42_000,
+    p50Total: 46_300,
+    p90Total: 51_000,
+  });
+  const r0 = realizeMonthVintage(tracker, {
+    monthIdx: 0,
+    actualByFamily: { core: 20_000, seasonal: 16_000, hero: 10_000 },
+  });
+  assert.equal(r0.inP10P90, true);
+  assert.ok(r0.pinballLoss > 0 && r0.pinballLossPct > 0);
+  assert.ok(r0.unitBiasPct > 0 && r0.valueBiasPct < 0);
+
+  recordCycleVintage(tracker, {
+    monthIdx: 1,
+    statByFamily: { core: 20_000, seasonal: 16_000, hero: 10_000 },
+    salesByFamily: { core: 20_000, seasonal: 16_000, hero: 10_000 },
+    consensusByFamily: { core: 20_000, seasonal: 16_000, hero: 10_000 },
+    p10Total: 44_000,
+    p50Total: 46_000,
+    p90Total: 48_000,
+  });
+  const r1 = realizeMonthVintage(tracker, {
+    monthIdx: 1,
+    actualByFamily: { core: 24_000, seasonal: 17_000, hero: 11_000 },
+  });
+  assert.equal(r1.inP10P90, false);
+
+  const summary = summarizeVintageMetrics(tracker);
+  assertFiniteTree(summary);
+  assert.equal(summary.probabilisticMonths, 2);
+  assert.equal(summary.p10p90CoveragePct, 50);
+  assert.ok(summary.pinballLossPct > 0);
+  assert.equal(summary.realizedUnitScorePct, round(summary.realizedUnitMaePct + Math.abs(summary.realizedUnitBiasPct), 2));
+  assert.equal(summary.realizedValueScorePct, round(summary.realizedValueMaePct + Math.abs(summary.realizedValueBiasPct), 2));
+
+  // Enforcing Bias detection vs Blind Consensus.
+  const statByFamily = { core: 20_000, seasonal: 16_000, hero: 10_000 }; // 46,000 u
+  const proposals = [
+    { stakeholderId: 'sales_vp', familyId: 'hero', statUnits: 10_000, salesUnits: 12_500, deltaPct: 25, evidenceQuality: 'weak', trueSignalPct: 0, historicalBiasPct: 12.5, historicalFvaPp: -2.4 },
+    { stakeholderId: 'ecom_lead', familyId: 'seasonal', statUnits: 16_000, salesUnits: 18_500, deltaPct: 15.6, evidenceQuality: 'mixed', trueSignalPct: 2, historicalBiasPct: 2.8, historicalFvaPp: 3.6 },
+    { stakeholderId: 'ka_dir', familyId: 'core', statUnits: 20_000, salesUnits: 20_000, deltaPct: 0, evidenceQuality: 'weak', trueSignalPct: 0, historicalBiasPct: -6.5, historicalFvaPp: -1.1 },
+  ];
+  const openTarget = computeConsensusDemand({
+    statByFamily, proposals, salesWeightPct: 100, autoDebias: false, budgetUnits: 51_000, blindConsensus: false,
+  });
+  const blind = computeConsensusDemand({
+    statByFamily, proposals, salesWeightPct: 100, autoDebias: false, budgetUnits: 51_000, blindConsensus: true,
+  });
+  assert.equal(openTarget.enforcingBiasDetected, true);
+  assert.match(openTarget.enforcingBiasNote, /Enforcing Bias/i);
+  assert.equal(openTarget.budgetUnits, 51_000);
+  assert.equal(openTarget.budgetGapUnits, openTarget.totalConsensusUnits - 51_000);
+  assert.equal(blind.enforcingBiasDetected, false);
+  assert.equal(blind.blindConsensus, true);
 });

@@ -3,7 +3,18 @@
  * Interactive 6-lever + collapsible Advanced (Portfolio, Constraints & Customer Mix) S&OP workbench with live OR Pareto frontier.
  */
 
-import { DEFAULT_LEVERS, LEVER_BOUNDS, MODEL, SANDBOX_CUSTOMER_POLICY_CATALOG } from '../engine/model.mjs';
+import {
+  DEFAULT_LEVERS,
+  DEMAND_REGIME_CATALOG,
+  DEMAND_REGIME_IDS,
+  LEVER_BOUNDS,
+  MODEL,
+  POLICY_MATURITY_CATALOG,
+  POLICY_MATURITY_IDS,
+  SANDBOX_CUSTOMER_POLICY_CATALOG,
+  computeRegimeOrderJumpDemo,
+  runVn2Replay,
+} from '../engine/model.mjs';
 import { solvePareto } from '../engine/optimizer.mjs';
 import { SANDBOX_PRESETS } from '../engine/shocks.mjs';
 import { getResearchNote } from '../engine/decision-context.mjs';
@@ -13,6 +24,7 @@ import {
   fmtCo2, fmtSignedCo2, escapeHtml,
 } from './format.mjs';
 import { renderParetoChart, renderTrajectoryChart } from './charts.mjs';
+import { renderSandboxSciencePanel } from './sandbox-science-panel.mjs';
 
 const LEVER_META = [
   { key: 'airChasePct', label: 'Air-Bridge Surge Share', unit: '%', help: '0% = Ocean Base (€0.85/u, 0.44 kg CO₂e/u) vs air-bridge surge (€5.50/u, 9.1 kg).' },
@@ -47,6 +59,14 @@ export function createSandboxView(rootEl) {
 
   const policyOptsHtml = ADV_POLICY_IDS.map((id) => {
     const item = SANDBOX_CUSTOMER_POLICY_CATALOG[id] || { id, label: id };
+    return `<option value="${escapeHtml(item.id)}">${escapeHtml(item.label)}</option>`;
+  }).join('');
+  const regimeOptsHtml = DEMAND_REGIME_IDS.map((id) => {
+    const item = DEMAND_REGIME_CATALOG[id] || { id, label: id };
+    return `<option value="${escapeHtml(item.id)}">${escapeHtml(item.label)}</option>`;
+  }).join('');
+  const maturityOptsHtml = POLICY_MATURITY_IDS.map((id) => {
+    const item = POLICY_MATURITY_CATALOG[id] || { id, label: id };
     return `<option value="${escapeHtml(item.id)}">${escapeHtml(item.label)}</option>`;
   }).join('');
   const tailBounds = LEVER_BOUNDS.tailCutPct || { min: 0, max: 35, step: 1 };
@@ -86,7 +106,7 @@ export function createSandboxView(rootEl) {
         </label>
 
         <details class="sandbox-adv-details" id="sb-adv-details">
-          <summary><span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap"><span>Advanced: Portfolio, Constraints &amp; Customer Mix</span><span class="adv-active-pill" id="sb-adv-pill" hidden>Active</span></span></summary>
+          <summary><span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap"><span>Advanced: Portfolio, Constraints, Inventory Science &amp; Customer Mix</span><span class="adv-active-pill" id="sb-adv-pill" hidden>Active</span></span></summary>
           <div class="sandbox-adv-body">
             <div class="lever-item">
               <div class="lever-top"><label class="lever-label" for="lever-tailCutPct">Long-Tail SKU Cut</label><span class="lever-val tabular" id="val-tailCutPct">0% (1,200 SKUs)</span></div>
@@ -103,6 +123,23 @@ export function createSandboxView(rootEl) {
               <input id="lever-materialCapPct" name="materialCapPct" data-adv-lever="materialCapPct" type="range" min="${matBounds.min}" max="${matBounds.max}" step="${matBounds.step}" value="${state.levers.materialCapPct}" />
               <p class="lever-help">Upstream specialty trim &amp; fabric cap (&lt;100% throttles surge; &gt;100% pays retainer).</p>
             </div>
+            <div class="lever-item">
+              <div class="lever-top"><label class="lever-label" for="lever-demandRegime">Demand Regime</label><span class="lever-val tabular" id="val-demandRegime">Lost Sales</span></div>
+              <select id="lever-demandRegime" name="demandRegime" data-adv-select="demandRegime" class="field-select">${regimeOptsHtml}</select>
+              <p class="lever-help">Sets whether stockouts vanish (B2C) or carry forward as backorders (B2B / Hybrid).</p>
+            </div>
+            <div class="lever-item">
+              <div class="lever-top"><label class="lever-label" for="lever-policyMaturity">Inventory Policy Maturity</label><span class="lever-val tabular" id="val-policyMaturity">Standard</span></div>
+              <select id="lever-policyMaturity" name="policyMaturity" data-adv-select="policyMaturity" class="field-select">${maturityOptsHtml}</select>
+              <p class="lever-help">Compare static z·σ·√L (L1), risk-horizon RMSE (L2), and dynamic coverage (L3).</p>
+            </div>
+            <label class="toggle-row sb-adv-check-row" for="lever-censoredHistory">
+              <input id="lever-censoredHistory" name="censoredHistory" data-adv-check="censoredHistory" type="checkbox" ${state.levers.censoredHistory ? 'checked' : ''} />
+              <span class="toggle-copy">
+                <strong>Censored ERP Sales Feed</strong>
+                <span>Feeds clipped sales instead of true demand into forecasts, triggering the stockout-poisoning death spiral.</span>
+              </span>
+            </label>
           </div>
         </details>
 
@@ -150,6 +187,8 @@ export function createSandboxView(rootEl) {
           </div>
           <div id="sb-trajectory-chart"></div>
         </div>
+
+        <div class="card" id="sb-science-card"></div>
       </div>
     </div>
   `;
@@ -162,6 +201,7 @@ export function createSandboxView(rootEl) {
   const advPillEl = rootEl.querySelector('#sb-adv-pill');
   const paretoEl = rootEl.querySelector('#sb-pareto-chart');
   const trajEl = rootEl.querySelector('#sb-trajectory-chart');
+  const scienceEl = rootEl.querySelector('#sb-science-card');
   const policiesEl = rootEl.querySelector('#sb-policies');
   const scoreBadge = rootEl.querySelector('#sb-score-badge');
   const scoreFill = rootEl.querySelector('#sb-score-fill');
@@ -207,6 +247,11 @@ export function createSandboxView(rootEl) {
     const polId = state.levers.customerPolicy || 'fair_share';
     const polMeta = SANDBOX_CUSTOMER_POLICY_CATALOG[polId] || SANDBOX_CUSTOMER_POLICY_CATALOG.fair_share;
     const matCap = Math.round(Number(state.levers.materialCapPct ?? 100));
+    const regimeId = state.levers.demandRegime || 'lost_sales';
+    const regimeMeta = DEMAND_REGIME_CATALOG[regimeId] || DEMAND_REGIME_CATALOG.lost_sales;
+    const matId = state.levers.policyMaturity || 'default';
+    const matMeta = POLICY_MATURITY_CATALOG[matId] || POLICY_MATURITY_CATALOG.default;
+    const censored = Boolean(state.levers.censoredHistory);
 
     const tailInput = rootEl.querySelector('#lever-tailCutPct');
     const tailVal = rootEl.querySelector('#val-tailCutPct');
@@ -214,17 +259,30 @@ export function createSandboxView(rootEl) {
     const polVal = rootEl.querySelector('#val-customerPolicy');
     const matInput = rootEl.querySelector('#lever-materialCapPct');
     const matVal = rootEl.querySelector('#val-materialCapPct');
+    const regimeSelect = rootEl.querySelector('#lever-demandRegime');
+    const regimeVal = rootEl.querySelector('#val-demandRegime');
+    const maturitySelect = rootEl.querySelector('#lever-policyMaturity');
+    const maturityVal = rootEl.querySelector('#val-policyMaturity');
+    const censoredCheck = rootEl.querySelector('#lever-censoredHistory');
     if (tailInput) tailInput.value = String(tailCut);
     if (tailVal) tailVal.textContent = `${tailCut}% (${activeSkus.toLocaleString('en-US')} SKUs)`;
     if (polSelect) polSelect.value = polId;
     if (polVal) polVal.textContent = polMeta.shortLabel;
     if (matInput) matInput.value = String(matCap);
     if (matVal) matVal.textContent = `${matCap}%`;
+    if (regimeSelect) regimeSelect.value = regimeId;
+    if (regimeVal) regimeVal.textContent = regimeMeta.shortLabel;
+    if (maturitySelect) maturitySelect.value = matId;
+    if (maturityVal) maturityVal.textContent = matMeta.shortLabel;
+    if (censoredCheck) censoredCheck.checked = censored;
 
     const advTags = [];
     if (tailCut > 0) advTags.push(`-${tailCut}% SKUs`);
     if (polId !== 'fair_share') advTags.push(polMeta.shortLabel);
     if (matCap !== 100) advTags.push(`Mat ${matCap}%`);
+    if (regimeId !== 'lost_sales') advTags.push(regimeMeta.shortLabel);
+    if (matId !== 'default') advTags.push(matMeta.shortLabel);
+    if (censored) advTags.push('Censored ERP');
     advPillEl.hidden = advTags.length === 0;
     advPillEl.textContent = advTags.join(' · ');
   }
@@ -281,6 +339,12 @@ export function createSandboxView(rootEl) {
 
     renderParetoChart(paretoEl, res, state.paretoMetric);
     renderTrajectoryChart(trajEl, res.human.monthly, 'Your Policy');
+    renderSandboxSciencePanel(scienceEl, {
+      levers: state.levers,
+      kpis: h,
+      replay: runVn2Replay(state.levers, state.options),
+      orderJumpDemo: computeRegimeOrderJumpDemo({ demandRegime: state.levers.demandRegime }),
+    });
   }
 
   renderPresets();
@@ -301,8 +365,10 @@ export function createSandboxView(rootEl) {
   const onAdvChange = (e) => {
     const sliderKey = e.target.getAttribute('data-adv-lever');
     const selectKey = e.target.getAttribute('data-adv-select');
+    const checkKey = e.target.getAttribute('data-adv-check');
     if (sliderKey) state.levers[sliderKey] = Number(e.target.value);
     else if (selectKey) state.levers[selectKey] = e.target.value;
+    else if (checkKey) state.levers[checkKey] = Boolean(e.target.checked);
     else return;
     state.activePresetId = null;
     syncLeverValues();
@@ -324,13 +390,19 @@ export function createSandboxView(rootEl) {
     if (!btn) return;
     const preset = SANDBOX_PRESETS.find((p) => p.id === btn.dataset.preset);
     if (!preset) return;
-    const { tailCutPct, customerPolicy, materialCapPct } = state.levers;
+    const {
+      tailCutPct, customerPolicy, materialCapPct,
+      demandRegime, policyMaturity, censoredHistory,
+    } = state.levers;
     state.activePresetId = preset.id;
     state.levers = {
       ...DEFAULT_LEVERS,
       tailCutPct,
       customerPolicy,
       materialCapPct,
+      demandRegime,
+      policyMaturity,
+      censoredHistory,
       ...preset.levers,
     };
     state.options = {

@@ -10,6 +10,7 @@ import { ALLOCATION_POLICIES, DEFAULT_CUSTOMER_PRIORITIES, allocateCustomerSuppl
 import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
 import { FAMILY_DRIVERS, MODEL_IDS } from './forecast-models.mjs';
 import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow, sumFamilyUnits } from './game-eval.mjs';
+import { DEMAND_REGIME_IDS, POLICY_MATURITY_IDS } from './inventory-science.mjs';
 import { NPI_GATES, PREPACK_MODES, SKU_REINTRO_MAX_PCT_PER_MO } from './portfolio-engine.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 import { getShockForMonth } from './shocks.mjs';
@@ -45,6 +46,7 @@ export function createActor(scenario, onHandTotal) {
     cumRevenueEur: 0, cumEbtEur: 0, cumDemand: 0, cumStockouts: 0, cumSold: 0, cumLiquidated: 0,
     cumMoved: 0, cumCo2Kg: 0, cumChurnTaxEur: 0, cumSlaChargebacksEur: 0, cumCustomerAdvantageEur: 0,
     committedTailCutPct: 0, cumReintroFeeEur: 0, cumMissedBreakoutUnits: 0, cumMissedBreakoutEur: 0, sleeperHits: [],
+    backlogUnits: 0, censoredMonthsCount: 0, cumulativeLostSignalUnits: 0,
     peakWorkingCapitalEur: 0, peakHubUtilPct: 0,
     monthlyLog: [], decisionLog: [], vintage: createVintageTracker(),
   };
@@ -85,6 +87,10 @@ export function normalizeDecision(decision, arena, shock) {
     prepackRatio: PREPACK_MODES.includes(decision?.prepackRatio) ? decision.prepackRatio : 'balanced_packs',
     customerPolicy: ALLOCATION_POLICIES.includes(decision?.customerPolicy) ? decision.customerPolicy : 'fair_share',
     customerPriorities,
+    censoredHistory: Boolean(decision?.censoredHistory),
+    blindConsensus: Boolean(decision?.blindConsensus),
+    demandRegime: DEMAND_REGIME_IDS.includes(decision?.demandRegime) ? decision.demandRegime : 'lost_sales',
+    policyMaturity: POLICY_MATURITY_IDS.includes(decision?.policyMaturity) ? decision.policyMaturity : 'default',
   };
 }
 
@@ -160,7 +166,7 @@ export function isNeutralPortfolio(pf) {
   return !pf || (pf.tailCutPct === 0 && pf.npiGate === 'full_launch' && pf.prepackRatio === 'balanced_packs');
 }
 
-export function applyPortfolioDemand({ rawConsensus, arena = null, selectedModel, salesInputs, portfolio, decision = {}, currentTrust = 70 }) {
+export function applyPortfolioDemand({ rawConsensus, arena = null, selectedModel, salesInputs, portfolio, decision = {}, currentTrust = 70, budgetUnits = null }) {
   const rawSalesByFam = Object.fromEntries(FAMILY_IDS.map((f) => [f, salesInputs.proposals.find((p) => p.familyId === f)?.salesUnits ?? selectedModel.forecastByFamily[f]]));
   const wapeDeltaPp = round(Number(portfolio?.wapeDeltaPp ?? 0), 2);
   if (isNeutralPortfolio(portfolio)) {
@@ -189,7 +195,11 @@ export function applyPortfolioDemand({ rawConsensus, arena = null, selectedModel
   const nextArena = arena ? { ...arena, effectiveWapeDeltaPp: wapeDeltaPp, models: arena.models.map(scaleModel) } : arena;
   const nextSel = nextArena?.models?.find((m) => m.id === selectedModel.id) || scaleModel(selectedModel), statByFamily = nextSel.forecastByFamily;
   const scaledProposals = salesInputs.proposals.map((p) => ({ ...p, rawStatUnits: p.statUnits, rawSalesUnits: p.salesUnits, statUnits: statByFamily[p.familyId], salesUnits: Math.max(0, Math.round(p.salesUnits * Number(mults?.[p.familyId] ?? 1))) }));
-  const scaledConsensus = computeConsensusDemand({ statByFamily, proposals: scaledProposals, salesWeightPct: decision.salesWeightPct, familyWeights: decision.familyWeights, autoDebias: decision.autoDebias, auditedIds: decision.auditedIds, currentTrust });
+  const scaledConsensus = computeConsensusDemand({
+    statByFamily, proposals: scaledProposals, salesWeightPct: decision.salesWeightPct,
+    familyWeights: decision.familyWeights, autoDebias: decision.autoDebias, auditedIds: decision.auditedIds,
+    currentTrust, budgetUnits, blindConsensus: Boolean(decision.blindConsensus),
+  });
   const proposals = scaledProposals.map((p) => {
     const debiasedUnits = scaledConsensus.debiasedByFamily?.[p.familyId] ?? p.salesUnits;
     return { ...p, debiasedUnits, trimmedUnits: Math.abs(p.salesUnits - debiasedUnits) };
@@ -238,6 +248,7 @@ export function resolveRealizedDemand({ rawActualByFam, rawStatByFam, portfolio 
 export function evaluatePlanPhysics({
   actor, monthIdx, decision, consensusByFamily, vintageConsensusUnits,
   shock, shockFx, effLead, effCarbon, effAirScale, portfolio, opsResponseId, skipPushbackOptions,
+  horizonRmseUnits = 0,
 }) {
   const supplyDemandByFamily = scaleFamilyMap(consensusByFamily, Number(shockFx.demandMult ?? 1.0));
   const constraints = evaluateSupplyConstraints({
@@ -249,6 +260,9 @@ export function evaluatePlanPhysics({
     frozenCommitmentUnits: actor.frozenCommitmentUnits, prevLag1Total: actor.prevLag1Total,
     prevLag2Total: actor.prevLag2Total, useVintageChurn: true,
     vintageConsensusUnits, opsResponseId, skipPushbackOptions, portfolioMeta: portfolio,
+    backlogUnits: decision.demandRegime === 'lost_sales' ? 0 : (actor.backlogUnits || 0),
+    policyMaturity: decision.policyMaturity || 'default',
+    monthIdx, horizonRmseUnits,
   });
 
   const win = computeSupplyWindow({ actor, monthIdx, demandByFamily: consensusByFamily, shockFx, decision, constraints });

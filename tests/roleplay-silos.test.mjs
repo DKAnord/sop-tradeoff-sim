@@ -185,7 +185,7 @@ test('Test 3: buildSiloVisibleSignals enforces fog blind spots and calibrates lo
     sales: { patch: { modelId: 'ml_driver', salesWeightPct: 80, autoDebias: false, markdownAction: 'hold' } },
     operations: { patch: { opsResponseId: 'ration_defer', pullForwardPct: 0 } },
   }, { fogActive: true }).roleplayReport;
-  assert.match(rep.seatReports.sales.callSummary, /ML Driver/);
+  assert.match(rep.seatReports.sales.callSummary, /Ridge OLS/);
   assert.match(rep.seatReports.operations.callSummary, /Ration & Defer/);
   for (const sr of rep.seatReports) assert.doesNotMatch(sr.callSummary, /NaN|undefined|ration defer|ml_driver/);
 });

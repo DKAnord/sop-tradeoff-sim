@@ -4,6 +4,8 @@
  * while keeping default baseline levers 100% bit-identical.
  */
 
+import { DEMAND_REGIME_IDS, POLICY_MATURITY_IDS } from './inventory-science.mjs';
+
 export const SANDBOX_CUSTOMER_POLICIES = Object.freeze([
   'fair_share', 'pocket_margin_lp', 'sla_shield', 'd2c_cash_first', 'custom',
 ]);
@@ -31,6 +33,9 @@ export function normalizeSandboxAdvanced(input = {}) {
     tailCutPct: clampNum(input.tailCutPct, ADVANCED_LEVER_BOUNDS.tailCutPct.min, ADVANCED_LEVER_BOUNDS.tailCutPct.max, 0),
     customerPolicy: SANDBOX_CUSTOMER_POLICIES.includes(input.customerPolicy) ? input.customerPolicy : 'fair_share',
     materialCapPct: clampNum(input.materialCapPct, ADVANCED_LEVER_BOUNDS.materialCapPct.min, ADVANCED_LEVER_BOUNDS.materialCapPct.max, 100),
+    demandRegime: DEMAND_REGIME_IDS.includes(input.demandRegime) ? input.demandRegime : 'lost_sales',
+    policyMaturity: POLICY_MATURITY_IDS.includes(input.policyMaturity) ? input.policyMaturity : 'default',
+    censoredHistory: Boolean(input.censoredHistory),
   };
 }
 

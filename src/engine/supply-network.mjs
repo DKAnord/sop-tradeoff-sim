@@ -5,7 +5,8 @@
  */
 
 import {
-  CHANNELS, DEFAULT_HUBS, FACTORY_OVERTIME_CAP, FACTORY_REGULAR_CAP, GLEC_FACTORS, FAMILY_IDS,
+  ANNUAL_BASE_UNITS, CHANNELS, DEFAULT_HUBS, FACTORY_OVERTIME_CAP, FACTORY_REGULAR_CAP,
+  GLEC_FACTORS, FAMILY_IDS, SEASONALITY_WEIGHTS,
 } from './catalog.mjs';
 import { clamp, round } from './rng.mjs';
 import { computeLateChurn } from './vintage-fva.mjs';
@@ -40,6 +41,7 @@ function buildCoreFlow({
   demand, onHand, airChasePct, hubShiftPct, pullForwardPct, factoryCapMult, hubCapMult,
   factoryCapReliefMult = 1.0, palletCapReliefMult = 1.0,
   nearshoreShare, extraAirUnits, overtimeFlex, overflow3pl, rationShare, equalizeHubs = false, instantAirUnits = 0,
+  backlogUnits = 0, policyMaturity = 'default', monthIdx = 0, horizonRmseUnits = 0,
 }) {
   const regCap = Math.max(20_000, Math.round(FACTORY_REGULAR_CAP * factoryCapMult * factoryCapReliefMult));
   const otCap = Math.max(regCap + 5_000, Math.round(FACTORY_OVERTIME_CAP * factoryCapMult * factoryCapReliefMult));
@@ -48,8 +50,27 @@ function buildCoreFlow({
 
   const effectiveDemand = Math.max(4_000, demand * (1 - rationShare));
   const smoothFactor = 1 - (clamp(pullForwardPct, 0, 30) / 100) * 0.45;
-  const invGap = clamp(effectiveDemand * 0.16 - onHand * 0.18, 0, 18_000);
-  const rawOrder = Math.max(4_000, effectiveDemand * smoothFactor + invGap);
+  const effBacklog = Math.max(0, Number(backlogUnits) || 0);
+  let invGap;
+  if (policyMaturity === 'default' && effBacklog === 0) {
+    invGap = clamp(effectiveDemand * 0.16 - onHand * 0.18, 0, 18_000);
+  } else if (policyMaturity === 'l1_static') {
+    invGap = clamp((ANNUAL_BASE_UNITS / 12) * 0.16 - onHand * 0.18, 0, 18_000);
+  } else if (policyMaturity === 'l2_error') {
+    const errBuf = horizonRmseUnits > 0 ? horizonRmseUnits * 1.15 : effectiveDemand * 0.18;
+    invGap = clamp(errBuf - onHand * 0.18, 0, 22_000);
+  } else if (policyMaturity === 'l3_dynamic') {
+    const m = clamp(Math.trunc(Number(monthIdx) || 0), 0, 11);
+    const curW = SEASONALITY_WEIGHTS[m] || 1;
+    const nextW1 = m + 1 < 12 ? SEASONALITY_WEIGHTS[m + 1] : 0.72;
+    const nextW2 = m + 2 < 12 ? SEASONALITY_WEIGHTS[m + 2] : 0.70;
+    const slopeRatio = (nextW1 * 0.65 + nextW2 * 0.35) / curW;
+    const targetBuf = m >= 10 ? effectiveDemand * 0.06 : effectiveDemand * 0.18 * clamp(slopeRatio, 0.78, 1.32);
+    invGap = clamp(targetBuf - onHand * 0.18, 0, 24_000);
+  } else {
+    invGap = clamp(effectiveDemand * 0.16 - onHand * 0.18, 0, 18_000);
+  }
+  const rawOrder = Math.max(4_000, effectiveDemand * smoothFactor + invGap + effBacklog);
 
   const airUnits = Math.round(rawOrder * (clamp(airChasePct, 0, 40) / 100) + extraAirUnits);
   const nearshoreUnits = Math.round(rawOrder * nearshoreShare);
@@ -213,6 +234,7 @@ function buildPushbackOptions(baseFlow, args, baseCo2) {
     demand, onHand, airChasePct, hubShiftPct, pullForwardPct, factoryCapMult, hubCapMult,
     factoryCapReliefMult = 1.0, palletCapReliefMult = 1.0,
     leadTimeDays, carbonPriceEur, airEmissionScale, instantAirUnits,
+    backlogUnits = 0, policyMaturity = 'default', monthIdx = 0, horizonRmseUnits = 0,
   } = args;
   const baseFill = Math.min(100, (baseFlow.constrainedSupplyUnits / Math.max(1, demand)) * 100);
   const specs = [
@@ -262,6 +284,7 @@ function buildPushbackOptions(baseFlow, args, baseCo2) {
       nearshoreShare: sp.nearshoreShare, extraAirUnits: sp.extraAirUnits,
       overtimeFlex: sp.overtimeFlex, overflow3pl: sp.overflow3pl, rationShare: sp.rationShare,
       equalizeHubs: Boolean(sp.equalizeHubs), instantAirUnits,
+      backlogUnits, policyMaturity, monthIdx, horizonRmseUnits,
     });
     const co2DeltaTonnes = round(calcCo2Tonnes(f.oceanUnits, f.airUnits, f.nearshoreUnits, leadTimeDays, airEmissionScale, instantAirUnits) - baseCo2, 1);
     const rawCost = sp.costFn(f);
@@ -287,6 +310,7 @@ export function evaluateSupplyConstraints({
   shock = null, frozenCommitmentUnits = 0, prevLag1Total = null, prevLag2Total = null,
   useVintageChurn = false, vintageConsensusUnits = null, opsResponseId = null, skipPushbackOptions = false,
   portfolioMeta = null,
+  backlogUnits = 0, policyMaturity = 'default', monthIdx = 0, horizonRmseUnits = 0,
 } = {}) {
   const demand = Math.max(4_000, sumFamilyMap(consensusByFamily, totalConsensusUnits));
   const onHand = Math.max(0, sumFamilyMap(onHandByFamily, demand * 0.65));
@@ -301,17 +325,25 @@ export function evaluateSupplyConstraints({
   const effPull = clamp(Number(pullForwardPct ?? 0), 0, 30);
   const effAirScale = clamp(Number(airEmissionScale ?? 1.0), 0.5, 1.5);
   const effInstantAir = Math.max(0, Math.round(Number(instantAirUnits) || 0));
+  const sciArgs = {
+    backlogUnits: Math.max(0, Number(backlogUnits) || 0),
+    policyMaturity: policyMaturity || 'default',
+    monthIdx: clamp(Math.trunc(Number(monthIdx) || 0), 0, 11),
+    horizonRmseUnits: Math.max(0, Number(horizonRmseUnits) || 0),
+  };
 
   const baseFlow = buildCoreFlow({
     demand, onHand, airChasePct: effAirPct, hubShiftPct: effShift, pullForwardPct: effPull,
     factoryCapMult, hubCapMult, factoryCapReliefMult, palletCapReliefMult,
-    nearshoreShare: 0.08, extraAirUnits: 0, overtimeFlex: false, overflow3pl: false, rationShare: 0, instantAirUnits: effInstantAir,
+    nearshoreShare: 0.08, extraAirUnits: 0, overtimeFlex: false, overflow3pl: false, rationShare: 0,
+    instantAirUnits: effInstantAir, ...sciArgs,
   });
   const baseCo2 = calcCo2Tonnes(baseFlow.oceanUnits, baseFlow.airUnits, baseFlow.nearshoreUnits, effLead, effAirScale, effInstantAir);
   const pbArgs = {
     demand, onHand, airChasePct: effAirPct, hubShiftPct: effShift, pullForwardPct: effPull,
     factoryCapMult, hubCapMult, factoryCapReliefMult, palletCapReliefMult,
     leadTimeDays: effLead, carbonPriceEur: effCarbon, airEmissionScale: effAirScale, instantAirUnits: effInstantAir,
+    ...sciArgs,
   };
   const pushbackOptions = skipPushbackOptions ? [] : buildPushbackOptions(baseFlow, pbArgs, baseCo2);
 
@@ -334,7 +366,7 @@ export function evaluateSupplyConstraints({
       nearshoreShare: 0.08 + (sel.effects.nearshoreDelta || 0),
       extraAirUnits: sel.effects.airUnitsDelta || 0, overtimeFlex: Boolean(sel.effects.overtimeFlex),
       overflow3pl: Boolean(sel.effects.overflow3pl), rationShare: sel.effects.rationShare || 0,
-      equalizeHubs: Boolean(sel.effects.equalizeHubs), instantAirUnits: effInstantAir,
+      equalizeHubs: Boolean(sel.effects.equalizeHubs), instantAirUnits: effInstantAir, ...sciArgs,
     })
     : baseFlow;
 

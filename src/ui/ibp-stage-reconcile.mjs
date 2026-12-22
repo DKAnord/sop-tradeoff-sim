@@ -92,6 +92,18 @@ export function renderReconcileStage(host, ctx) {
   const vintageSummary = summarizeVintageMetrics(game.human.vintage);
   const decLog = game.human.decisionLog || [];
   const hasPriorMonths = game.monthIndex >= 1 || decLog.length > 0;
+  const s6Lens = ctx.stage6KpiLens === 'value' ? 'value' : 'units';
+  const s6Score = s6Lens === 'value' ? vintageSummary.realizedValueScorePct : vintageSummary.realizedUnitScorePct;
+  const s6Mae = s6Lens === 'value' ? vintageSummary.realizedValueMaePct : vintageSummary.realizedUnitMaePct;
+  const s6Bias = s6Lens === 'value' ? vintageSummary.realizedValueBiasPct : vintageSummary.realizedUnitBiasPct;
+  const hasProb = vintageSummary.probabilisticMonths > 0 && vintageSummary.p10p90CoveragePct != null;
+  const hasPinball = vintageSummary.probabilisticMonths > 0 && vintageSummary.pinballLossPct != null;
+  const covCls = hasProb
+    ? (Math.abs(vintageSummary.p10p90CoveragePct - 80) <= 10 ? 'badge-good' : Math.abs(vintageSummary.p10p90CoveragePct - 80) <= 20 ? 'badge-warn' : 'badge-risk')
+    : 'badge-neutral';
+  const s6BiasTxt = Number.isFinite(Number(s6Bias))
+    ? `${Number(s6Bias) > 0 ? '+' : ''}${Number(s6Bias).toFixed(1)}%`
+    : '—';
   const turnLocked = Boolean(ctx.turnLocked);
   const commitLabel = turnLocked ? '✓ Locked In — Waiting for Peers...' : `Sign Off & Commit ${mName}`;
 
@@ -215,7 +227,39 @@ export function renderReconcileStage(host, ctx) {
                 <h2 class="card-title">${iconSvg('trending', 17)} Vintage Sailing FVA vs. Late-Churn</h2>
                 <p class="card-subtitle">Realized consensus value-add net of Lag-1/Lag-2 frozen-window revision penalties across committed cycles.</p>
               </div>
-              <span class="badge badge-neutral">Gross ${formatSignedEur(vintageSummary.grossFvaEur)} · Net ${formatSignedEur(vintageSummary.netFvaEur)}</span>
+              <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px">
+                <div class="v10-seg-group" role="group" aria-label="Realized accuracy KPI lens">
+                  <button type="button" class="v10-seg-btn ${s6Lens === 'units' ? 'is-active' : ''}" data-s6-lens="units" aria-pressed="${s6Lens === 'units'}">Units</button>
+                  <button type="button" class="v10-seg-btn ${s6Lens === 'value' ? 'is-active' : ''}" data-s6-lens="value" aria-pressed="${s6Lens === 'value'}">Value €</button>
+                </div>
+                <span class="badge badge-neutral">Gross ${formatSignedEur(vintageSummary.grossFvaEur)} · Net ${formatSignedEur(vintageSummary.netFvaEur)}</span>
+              </div>
+            </div>
+            <div class="v10-s6-quality-strip" aria-label="Realized forecast quality metrics">
+              <div class="v10-s6-stat">
+                <span>${s6Lens === 'value' ? 'Value € Score%' : 'Unit Score%'}</span>
+                <strong class="tabular">${formatPct(s6Score, 1)}</strong>
+                <small>MAE% + |Bias%|</small>
+              </div>
+              <div class="v10-s6-stat">
+                <span>${s6Lens === 'value' ? 'Value € MAE%' : 'Unit MAE%'}</span>
+                <strong class="tabular">${formatPct(s6Mae, 1)}</strong>
+              </div>
+              <div class="v10-s6-stat">
+                <span>${s6Lens === 'value' ? 'Value € Bias%' : 'Unit Bias%'}</span>
+                <strong class="tabular">${escapeHtml(s6BiasTxt)}</strong>
+              </div>
+              <div class="v10-s6-stat">
+                <span>P10–P90 Coverage</span>
+                <strong class="tabular"><span class="badge ${covCls}">${hasProb ? formatPct(vintageSummary.p10p90CoveragePct, 1) : 'Pending'}</span></strong>
+                <small>${hasProb ? 'vs 80% target' : 'Needs probabilistic cycles'}</small>
+              </div>
+              <div class="v10-s6-stat">
+                <span>Pinball Loss %</span>
+                <strong class="tabular">${hasPinball ? formatPct(vintageSummary.pinballLossPct, 2) : 'Pending'}</strong>
+                ${hasPinball ? `<small>${vintageSummary.probabilisticMonths} mo tracked</small>` : ''}
+              </div>
+              ${vintageSummary.valueSignFlipDetected ? `<span class="badge badge-warn v10-wrap-badge">${iconSvg('alert', 13)} Value Sign-Flip Detected</span>` : ''}
             </div>
             <div id="s6-vintage-chart"></div>
           </div>`
@@ -262,6 +306,9 @@ export function renderReconcileStage(host, ctx) {
       const pkg = debate.packages.find((p) => p.id === btn.dataset.adoptPkg);
       if (pkg) onAdoptPackage(pkg);
     });
+  });
+  host.querySelectorAll('[data-s6-lens]').forEach((btn) => {
+    btn.addEventListener('click', () => ctx.onStage6LensChange?.(btn.dataset.s6Lens));
   });
   host.querySelector('#s6-commit').addEventListener('click', onCommitMonth);
 }

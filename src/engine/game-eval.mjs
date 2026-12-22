@@ -4,6 +4,7 @@
  */
 
 import { ANNUAL_BASE_UNITS, CHANNELS, FAMILIES, FAMILY_IDS, GLEC_FACTORS, SEASONALITY_WEIGHTS } from './catalog.mjs';
+import { getRegimeCarryShare } from './inventory-science.mjs';
 import { clamp, round } from './rng.mjs';
 import { summarizeVintageMetrics } from './vintage-fva.mjs';
 
@@ -12,6 +13,7 @@ export const FIXED_OPEX_EUR = 740_000;
 export const ANNUAL_WACC = 0.18;
 export const HOLDING_FEE_PER_UNIT_MO = 0.18;
 export const STOCKOUT_PENALTY_EUR = 6.5;
+export const BACKORDER_FEE_PER_UNIT_MO = 3.2;
 const BASE_NPI_LIQ_MULT = 1.08;
 
 export const MARKDOWN_ACTIONS = Object.freeze({
@@ -109,12 +111,14 @@ export function computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx =
     ? decSurplus * 0.92 * ((md.demandLift - 1) / 0.28)
     : 0;
   const baseThroughputCap = preClearCap + decClearCap;
-  const demandTotal = Math.max(4_000, Math.round(rawFamUnits * demandMult));
+  const carryShare = getRegimeCarryShare(decision?.demandRegime);
+  const prevBacklog = carryShare > 0 ? Math.max(0, Number(actor.backlogUnits) || 0) : 0;
+  const demandTotal = Math.max(4_000, Math.round(rawFamUnits * demandMult) + (prevBacklog > 0 ? Math.round(prevBacklog) : 0));
   const rawPipeNow = sumActorPipeline(actor, monthIdx) + constraints.oceanUnits - sameMonthOcean;
   const trimmedPipelineUnits = Math.min(Math.max(0, rawPipeNow), Math.max(0, Number(shockFx?.trimPipelineUnits || 0)));
   const pipeNow = Math.max(0, rawPipeNow - trimmedPipelineUnits);
   return {
-    md, demandMult, arrivalsThisMonth, onHandStart, instantAir, leadMonths,
+    md, demandMult, arrivalsThisMonth, onHandStart, instantAir, leadMonths, carryShare, prevBacklog,
     sameMonthOcean, physicalAvailable, baseThroughputCap, baseDemandTotal, demandTotal, pipeNow, trimmedPipelineUnits,
   };
 }
@@ -137,6 +141,10 @@ export function computeMonthPnl({
   const rawDemSum = Math.max(1, sumFamilyUnits(demandByFamily));
   const salesTotal = Math.min(win.physicalAvailable, throughputCap, win.demandTotal);
   const stockoutTotal = Math.max(0, win.demandTotal - salesTotal);
+  const carryShare = win.carryShare ?? 0;
+  const nextBacklogUnits = carryShare > 0 ? Math.round(stockoutTotal * carryShare) : 0;
+  const lostUnits = carryShare > 0 ? Math.max(0, Math.round(stockoutTotal - nextBacklogUnits)) : Math.round(stockoutTotal);
+  const backorderFeeEur = carryShare > 0 ? Math.round(nextBacklogUnits * BACKORDER_FEE_PER_UNIT_MO) : 0;
   let endOnHand = Math.max(0, win.physicalAvailable - salesTotal);
   let liquidated = 0;
   if (isDec && endOnHand > 22_000) {
@@ -187,7 +195,9 @@ export function computeMonthPnl({
   // Shortage receivables WACC is already accounted in pocketMarginTotalEur / portfolioCtsNetCostEur.
   const holdingWcBaseEur = shortageDsoWcDelta !== 0 ? invWorkingCapitalEur : workingCapitalEur;
   const holdingEur = Math.round(holdingWcBaseEur * (ANNUAL_WACC / 12) + ((win.onHandStart + endOnHand) * 0.5) * HOLDING_FEE_PER_UNIT_MO * whFactor);
-  const stockoutPenaltyEur = Math.round(stockoutTotal * STOCKOUT_PENALTY_EUR);
+  const stockoutPenaltyEur = carryShare > 0
+    ? Math.round(lostUnits * STOCKOUT_PENALTY_EUR) + backorderFeeEur
+    : Math.round(stockoutTotal * STOCKOUT_PENALTY_EUR);
   const lateChurnTaxEur = Math.round(constraints.frozenChurnTaxEur || 0);
   const opsResponseCostEur = Math.round(constraints.opsResponseCostEur || 0);
   const shockFeeEur = shockFx.cashDeltaEur ? -Math.round(shockFx.cashDeltaEur) : 0;
@@ -214,6 +224,7 @@ export function computeMonthPnl({
     unitsSold: Math.round(salesTotal), exactSold: salesTotal, exactLiquidated: liquidated, exactEndOnHand: endOnHand,
     exactSameMonthOcean: win.sameMonthOcean, exactInstantAir: win.instantAir,
     demandUnits: win.demandTotal, stockoutUnits: Math.round(stockoutTotal), liquidatedUnits: Math.round(liquidated),
+    nextBacklogUnits, lostUnits, backorderFeeEur,
     endOnHand: Math.round(endOnHand), workingCapitalEur, revenueEur, cogsEur, freightEur, carbonCostEur,
     holdingEur, stockoutPenaltyEur, liquidationLossEur, lateChurnTaxEur, opsResponseCostEur, shockFeeEur,
     churnAndOpsEur, complexitySavedEur, handlingCostDeltaEur, pickOvertimeCostEur, reintroSetupFeeEur,

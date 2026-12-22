@@ -17,7 +17,13 @@ import {
 } from './format.mjs';
 import { renderConstraintShadowChart } from './portfolio-charts.mjs';
 import { renderSupplyGraph } from './supply-graph.mjs';
-import { buildOpsBaselineBarHtml, buildStageContextBannerHtml, resolveDecisionContext } from './ibp-horizon-ticker.mjs';
+import { buildOpsBaselineBarHtml, buildStageContextBannerHtml, getResearchNote, resolveDecisionContext } from './ibp-horizon-ticker.mjs';
+import {
+  DEMAND_REGIME_CATALOG,
+  DEMAND_REGIME_IDS,
+  POLICY_MATURITY_CATALOG,
+  POLICY_MATURITY_IDS,
+} from '../engine/inventory-science.mjs';
 
 function meterFillClass(pct) {
   if (pct >= 100) return 'is-red';
@@ -105,6 +111,26 @@ export function renderOpsStage(host, ctx) {
   const millUtil = c.factoryEffUtilPct ?? c.factoryUtilPct;
   const extraShortfall = Math.round(mc.extraCapShortfallUnits || 0);
   const pickOtEur = Math.round(mc.pickOvertimeCostEur || 0);
+  const invSci = preview.inventoryScience || {};
+  const activeRegime = DEMAND_REGIME_IDS.includes(decision.demandRegime) ? decision.demandRegime : (invSci.demandRegime || 'lost_sales');
+  const activeMaturity = POLICY_MATURITY_IDS.includes(decision.policyMaturity) ? decision.policyMaturity : (invSci.policyMaturity || 'default');
+  const econ = invSci.economicTarget || null;
+  const ojd = invSci.orderJumpDemo || null;
+  const backlogCarry = Math.round(Number(invSci.backlogCarryUnits) || 0);
+  const simNote = getResearchNote('sim_first_inventory');
+  const regimePills = DEMAND_REGIME_IDS.map((rid) => {
+    const meta = DEMAND_REGIME_CATALOG[rid];
+    const isSel = rid === activeRegime;
+    return `<button type="button" class="v10-seg-btn ${isSel ? 'is-active' : ''}" data-s4-regime="${escapeHtml(rid)}" aria-pressed="${isSel}" title="${escapeHtml(meta.description)}">${escapeHtml(meta.label)}</button>`;
+  }).join('');
+  const maturityPills = POLICY_MATURITY_IDS.map((mid) => {
+    const meta = POLICY_MATURITY_CATALOG[mid];
+    const isSel = mid === activeMaturity;
+    return `<button type="button" class="v10-seg-btn ${isSel ? 'is-active' : ''}" data-s4-maturity="${escapeHtml(mid)}" aria-pressed="${isSel}" title="${escapeHtml(meta.description)}">${escapeHtml(meta.shortLabel === 'Standard' ? 'Standard' : meta.label)}</button>`;
+  }).join('');
+  const driverChips = (econ?.sixDrivers || []).map((drv) => (
+    `<span class="v10-driver-chip" title="${escapeHtml(drv.detail || '')}"><strong>${escapeHtml(drv.label)}:</strong> ${escapeHtml(drv.valueLabel)}</span>`
+  )).join('');
 
   host.innerHTML = `
     <div class="game-stack">
@@ -260,6 +286,52 @@ export function renderOpsStage(host, ctx) {
           </div>
         </div>
       </div>
+
+      <div class="card v10-regime-card" aria-label="Inventory policy maturity and demand regime">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">${iconSvg('layers', 17)} Inventory Policy &amp; Demand Regime</h2>
+            <p class="card-subtitle">Compare Lost Sales vs. B2B Backorder carry physics, policy maturity tiers (L1–L3), and economic service-level targets (Vandeput 2020).</p>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            ${backlogCarry > 0 ? `<span class="badge badge-warn">Active Backlog Carry: ${formatUnits(backlogCarry)} u</span>` : ''}
+            ${econ ? `<span class="badge badge-cobalt v10-econ-badge">${escapeHtml(econ.formulaLabel)} = ${formatPct(econ.recommendedTargetPct, 1)}</span>` : ''}
+          </div>
+        </div>
+
+        <div class="v10-regime-grid">
+          <div class="v10-regime-block">
+            <span class="v10-seg-label">Demand Regime (Unmet-Order Carry)</span>
+            <div class="v10-seg-group v10-seg-wrap" role="group" aria-label="Demand regime">
+              ${regimePills}
+            </div>
+            ${ojd
+              ? `<p class="v10-regime-note"><strong>Order-Jump Physics:</strong> ${escapeHtml(ojd.explanation)} (Lost Sales <strong>+${formatUnits(ojd.lostSalesNextOrder - ojd.baseDemand)}</strong> carry vs Backorder <strong>+${formatUnits(ojd.orderJumpDelta)} u</strong> carry.)</p>`
+              : ''}
+          </div>
+
+          <div class="v10-regime-block">
+            <span class="v10-seg-label">Inventory Policy Maturity</span>
+            <div class="v10-seg-group v10-seg-wrap" role="group" aria-label="Inventory policy maturity">
+              ${maturityPills}
+            </div>
+            ${econ
+              ? `<div class="v10-econ-summary">
+                  <span class="badge badge-neutral">Backorder α* = <strong>${formatPct(econ.alphaBackorderPct, 1)}</strong></span>
+                  <span class="badge badge-neutral">Newsvendor CR* = <strong>${formatPct(econ.newsvendorCriticalRatioPct, 1)}</strong></span>
+                  <span class="badge badge-good">Target = <strong>${formatPct(econ.recommendedTargetPct, 1)}</strong></span>
+                </div>`
+              : ''}
+          </div>
+        </div>
+
+        ${driverChips ? `<div class="v10-driver-row" aria-label="Six economic service-level drivers">${driverChips}</div>` : ''}
+
+        <details class="ibp-research-drawer" style="margin-top:8px">
+          <summary>${iconSvg('info', 14)} Research Backing: ${escapeHtml(simNote.shortTitle)} (${escapeHtml(simNote.citation)})</summary>
+          <p>${escapeHtml(simNote.summary)} <strong>Practice:</strong> ${escapeHtml(simNote.implication)}</p>
+        </details>
+      </div>
     </div>
   `;
 
@@ -290,5 +362,11 @@ export function renderOpsStage(host, ctx) {
       const picked = btn.dataset.opsOpt || null;
       onDecisionChange({ opsResponseId: decision.opsResponseId === picked ? null : picked });
     });
+  });
+  host.querySelectorAll('[data-s4-regime]').forEach((btn) => {
+    btn.addEventListener('click', () => onDecisionChange({ demandRegime: btn.dataset.s4Regime }));
+  });
+  host.querySelectorAll('[data-s4-maturity]').forEach((btn) => {
+    btn.addEventListener('click', () => onDecisionChange({ policyMaturity: btn.dataset.s4Maturity }));
   });
 }

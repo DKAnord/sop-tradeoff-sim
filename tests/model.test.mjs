@@ -22,6 +22,20 @@ test('seeded PRNG demand generation is deterministic', () => {
   assert.notDeepEqual(a.actual, c.actual);
 });
 
+function assertNumericKpisFinite(val, label = 'kpis') {
+  if (typeof val === 'number') {
+    assert.ok(Number.isFinite(val), `non-finite KPI at ${label}: ${val}`);
+    return;
+  }
+  if (Array.isArray(val)) {
+    val.forEach((v, idx) => assertNumericKpisFinite(v, `${label}[${idx}]`));
+    return;
+  }
+  if (val && typeof val === 'object') {
+    for (const [k, v] of Object.entries(val)) assertNumericKpisFinite(v, `${label}.${k}`);
+  }
+}
+
 test('inventory conservation holds strictly across levers and extremes', () => {
   const cases = [
     DEFAULT_LEVERS,
@@ -33,9 +47,7 @@ test('inventory conservation holds strictly across levers and extremes', () => {
     const res = simulateSeason(levers, { seed: 4242 });
     assert.ok(res.conservation.residual < 1e-5, `residual too high: ${res.conservation.residual}`);
     assert.equal(res.monthly.length, 12);
-    for (const val of Object.values(res.kpis)) {
-      assert.ok(Number.isFinite(val), `non-finite KPI: ${val}`);
-    }
+    assertNumericKpisFinite(res.kpis);
   }
 });
 
@@ -87,9 +99,7 @@ test('extreme / NaN inputs are cleanly clamped with zero NaN or Infinity', () =>
     demandVolatility: -10,
   });
   const res = simulateSeason(levers, { carbonPriceEur: Infinity, oceanDistanceKm: -5 });
-  for (const val of Object.values(res.kpis)) {
-    assert.ok(Number.isFinite(val), `expected finite KPI, got ${val}`);
-  }
+  assertNumericKpisFinite(res.kpis);
 });
 
 test('sales optimism bias inflates working capital while autoDebias restores efficiency', () => {

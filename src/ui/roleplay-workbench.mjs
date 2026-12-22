@@ -65,7 +65,7 @@ const renderSlider = (key, label, val, min, max, step, help, dis) => `<div class
   ${help ? `<p class="lever-help">${help}</p>` : ''}
 </div></div>`;
 
-function buildSeatControlsHtml(seatId, patch, signals, dept, dis) {
+function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVeil = false) {
   const { activePreview, dctx } = dept;
   if (seatId === 'portfolio') {
     const pf = activePreview?.portfolio || {};
@@ -110,7 +110,12 @@ function buildSeatControlsHtml(seatId, patch, signals, dept, dis) {
       const subTxt = ev.id === 'hold' ? `€0 · ${ev.endWosWeeks}w WOS` : `${formatSignedEur(ev.ebtDeltaVsHoldEur)}${ev.volLiftTxt ? ` · ${ev.volLiftTxt}` : ` · ${ev.endWosWeeks}w`}`;
       return `<button type="button" class="seg-btn${sel ? ' is-active' : ''}" data-rp-choice="markdownAction" data-rp-val="${escapeHtml(ev.id)}" aria-pressed="${sel}"${dis}><span>${escapeHtml(ev.shortLabel || MD_LABELS[ev.id] || ev.label)}</span><small class="seg-sub">${escapeHtml(subTxt)}</small></button>`;
     }).join('');
-    return `<div class="rp-ctrl-group"><span class="lever-label">Statistical Baseline Model (★ = Lowest Backtest WAPE)</span><div class="rp-option-grid is-5" role="group" aria-label="Statistical forecast model">${mdlBtns}</div></div>
+    const budgetU = dctx?.situation?.fourNumbers?.budgetUnits ?? null;
+    const budgetVeilNote = blindBudgetVeil
+      ? `<div class="v10-info-note" role="status">${iconSvg('shield', 14)}<span><strong>Budget Hidden (Blind Consensus):</strong> separate the unbiased Demand Forecast from Financial Budget to avoid enforcing bias (Vandeput 2023).</span></div>`
+      : (budgetU !== null ? `<div class="rp-budget-peek">Ref. Budget Target: <strong class="tabular">${formatUnits(budgetU)} u</strong> <span class="mp-label-sub">(view-only reference)</span></div>` : '');
+    return `<div class="rp-ctrl-group"><div class="lever-top"><span class="lever-label">Statistical Baseline Model (★ = Lowest Backtest WAPE)</span><label class="rp-inline-toggle" for="rp-blind-budget-veil" title="View-only: hides budget figures inside the Commercial seat card"><input id="rp-blind-budget-veil" type="checkbox" ${blindBudgetVeil ? 'checked' : ''} /><span>Blind Budget Veil</span></label></div><div class="rp-option-grid is-5" role="group" aria-label="Statistical forecast model">${mdlBtns}</div></div>
+      ${budgetVeilNote}
       <div class="rp-ctrl-group"><div class="lever-item">
         <div class="rp-slider-head"><label class="lever-label" for="rp-range-salesWeightPct">Field Sales Consensus &amp; Debias</label><div class="rp-slider-meta"><span class="lever-val tabular" id="rp-val-salesWeightPct">${formatRangeVal('salesWeightPct', wt)}</span><label class="rp-inline-toggle" for="rp-toggle-autoDebias" title="Clips chronic sales optimism while keeping verified signals"><input id="rp-toggle-autoDebias" type="checkbox" ${patch.autoDebias ? 'checked' : ''}${dis} /><span>Auto-Debias</span></label></div></div>
         <input id="rp-range-salesWeightPct" data-rp-range="salesWeightPct" type="range" min="0" max="100" step="5" value="${wt}"${dis} />
@@ -225,6 +230,7 @@ export function renderRoleplayWorkbench(rootEl, ctx = {}) {
 
   const prevActive = typeof document !== 'undefined' && rootEl.contains(document.activeElement) ? document.activeElement : null;
   const wasResearchOpen = Boolean(rootEl.querySelector('.rp-research-details')?.open);
+  const blindBudgetVeil = Boolean(rootEl._rpBlindBudgetVeil);
   const savedFocus = prevActive?.id ? {
     id: prevActive.id, start: typeof prevActive.selectionStart === 'number' ? prevActive.selectionStart : null,
     end: typeof prevActive.selectionEnd === 'number' ? prevActive.selectionEnd : null,
@@ -289,7 +295,7 @@ export function renderRoleplayWorkbench(rootEl, ctx = {}) {
         <div class="card-head" style="margin-bottom:0"><h2 class="card-title" style="font-size:1rem">Seat ${seat.seatNum} · ${escapeHtml(seat.title)}</h2><span class="badge badge-cobalt">IBP Stage ${seat.stageNum}</span></div>
         <div class="rp-mandate-strip"><span class="rp-mandate-eyebrow">Mandate</span><span class="rp-mandate-text">${escapeHtml(seat.mandate)}</span></div>
         ${ctxStripHtml}
-        <div class="rp-controls-stack">${buildSeatControlsHtml(activeSeatId, patch, signals, dept, dis)}</div>
+        <div class="rp-controls-stack">${buildSeatControlsHtml(activeSeatId, patch, signals, dept, dis, blindBudgetVeil)}</div>
         <div class="rp-action-dock">
           <div class="rp-rationale-inline" role="group" aria-label="Role intent presets"><span class="rp-why-tag">Why:</span>${chipBtns}</div>
           <div class="rp-dock-submit-row">
@@ -315,6 +321,10 @@ export function renderRoleplayWorkbench(rootEl, ctx = {}) {
   };
 
   rootEl.querySelector('#rp-toggle-fog')?.addEventListener('click', () => ctx.onToggleFog?.(fogActive ? 'clear' : 'fog', !fogActive));
+  rootEl.querySelector('#rp-blind-budget-veil')?.addEventListener('change', (e) => {
+    rootEl._rpBlindBudgetVeil = Boolean(e.target.checked);
+    renderRoleplayWorkbench(rootEl, { ...ctx, peerDrafts: rootEl._rpPeerDrafts || peerDrafts, seatDraft: { seatId: activeSeatId, patch: { ...patch }, rationaleId, rationaleText }, signals });
+  });
   rootEl.querySelector('#rp-open-lobby')?.addEventListener('click', () => ctx.onOpenLobby?.());
   rootEl.querySelector('#rp-force-reveal')?.addEventListener('click', () => ctx.onForceReveal?.());
   rootEl.querySelector('#rp-exit-btn')?.addEventListener('click', () => ctx.onExitRoleplay?.());

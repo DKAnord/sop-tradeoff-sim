@@ -18,34 +18,44 @@ const mkNote = (id, shortTitle, title, citation, summary, implication) =>
 export const IBP_RESEARCH_NOTES = frz({
   fva_debiasing: mkNote('fva_debiasing', 'Judgmental Adjustments & FVA',
     'Judgmental Forecast Adjustments & Forecast Value Added (FVA)',
-    'Fildes et al. 2009; Fildes, Goodwin & De Baets 2025; Gilliland',
+    'Fildes et al. 2009; Fildes, Goodwin & De Baets 2025; Gilliland 2002; 2010',
     'Across 147,000+ industrial forecasts, small intuitive tweaks and upward commercial optimism degrade statistical accuracy, whereas structured debiasing and large evidence-backed exceptions add positive FVA.',
     'Blend 35–45% commercial weight with Auto-Debias & Evidence Audit ON to preserve high-signal D2C intelligence while stripping chronic Hero hype.'),
   time_fences_bullwhip: mkNote('time_fences_bullwhip', 'Rolling Time-Fences & Bullwhip',
     'Rolling Time-Fence Governance & Schedule Stability',
-    'Oliver Wight IBP; ASCM S&OP; Sterman 1989; Lee et al. 1997',
+    'Sterman 1989; Lee et al. 1997; Oliva & Watson 2009; 2011; Vandeput 2023',
     'Revising supply orders inside the M+0 frozen commitment fence whipsaws Tier-1 mills, triggers schedule-churn penalties, and amplifies multi-tier bullwhip oscillation.',
     'Respect M+0 Frozen (90% PO locked), use M+1 Slushy for shift/3PL or pull-forward smoothing, and place base ocean pre-builds in M+2+ Liquid horizons.'),
-  whale_curve_portfolio: mkNote('whale_curve_portfolio', 'Whale Curves & SKU Complexity',
-    'SKU Profitability Whale Curves & Assortment Complexity',
-    'Kaplan & Narayanan 2001; Fisher 1997',
-    'Activity-based costing shows the top 20% of SKUs generate 150–200% of operating profit while the bottom 20–30% long tail erodes 50–100% via line setups, forecast WAPE noise, and markdowns. Delisting carries a forward commitment ratchet (max 4% / ~48 SKUs re-onboardable/mo at €2.5k/% setup fee) and asymmetric sleeper-breakout tail optionality.',
-    'Prune 12–20% low-velocity tail SKUs (retaining ~98% demand via halo substitution) while respecting prior-cut lock-in and keeping tail optionality against seasonal breakout sleepers.'),
+  whale_curve_portfolio: mkNote('whale_curve_portfolio', 'Whale Curves & 6-Driver Policies',
+    'SKU Profitability Whale Curves & 6-Driver Service Policies',
+    'Kaplan & Narayanan 2001; Fisher 1997; Vandeput 2020; Desmet 2018',
+    'Static ABC-XYZ buckets ignore economics; service tiers should be set via 6 drivers: lead time, review period, holding cost, shortage cost, margin/overage, and demand uncertainty. Activity-based costing shows top SKUs drive most profit while the bottom long tail erodes margin via setups, WAPE noise, and markdowns, with a forward ratchet (max 4%/mo re-onboarding at €2.5k/% setup fee) and sleeper-breakout optionality.',
+    'Prune 12–20% low-velocity tail SKUs using the 6-driver margin-vs-uncertainty lens (retaining ~98% halo demand) while respecting prior-cut lock-in and sleeper breakout optionality.'),
   tailored_base_surge: mkNote('tailored_base_surge', 'Tailored Base-Surge & Shadow Pricing',
     'Tailored Base-Surge Dual Sourcing & Bottleneck Shadow Pricing',
-    'Allon & Van Mieghem 2010; Cachon & Terwiesch',
+    'Allon & Van Mieghem 2010; Cachon & Terwiesch 2019; Vandeput 2020',
     'Optimal dual-mode supply networks push predictable base demand onto low-cost, low-carbon ocean lanes and pull fast nearshore or air surge capacity only when stock cover breaches a threshold.',
     'Hold 0% Air-Chase when available cover is >= 4.0 weeks with zero stockouts; deploy an 8–16% air bridge only when cover drops below 3.8 weeks or transit shocks threaten fill.'),
   cts_otif_allocation: mkNote('cts_otif_allocation', 'Cost-to-Serve & OTIF Triage',
     'Pocket-Margin Cost-to-Serve (CTS) & Contractual OTIF Triage',
-    'Shapiro et al. 1987; Kaplan & Cooper 1998',
+    'Shapiro et al. 1987; Kaplan & Cooper 1998; Desmet 2018',
     'Pro-rata fair-share rationing during supply shortages destroys enterprise value by breaching step-function 95% retail OTIF SLA cliffs while feeding low-pocket-margin tiers.',
     'Switch constrained months to Pocket-Margin LP to shield 95% Key-Account (€11.50/u) and 90% Boutique OTIF floors first and ration thin-margin Off-Price pallets.'),
   decision_centric_ibp: mkNote('decision_centric_ibp', 'Decision-Centric IBP Alignment',
     'Decision-Centric Integrated Business Planning & Silo Alignment',
-    'Oliva & Watson 2011; Tuomikangas & Kaipia 2014',
+    'Oliva & Watson 2009; 2011; Tuomikangas & Kaipia 2014; Desmet 2018',
     'Cross-functional S&OP achieves alignment across conflicting departmental KPIs only when seats share one rolling-horizon Situation Packet tying WOS cover, bottlenecks, and P&L budget gaps together.',
     'Anchor monthly sign-off on projected End-WOS cover (2.2–4.8w healthy band), shadow-price relief, and Zero-Plug P&L reconciliation rather than isolated silo targets.'),
+  value_weighted_kpis: mkNote('value_weighted_kpis', 'Value-Weighted (€) & Score% KPIs',
+    'Value-Weighted (€) Error, Score% = MAE% + |Bias%| & 4-Number Separation',
+    'Vandeput 2023; Gilliland 2010; Hyndman & Athanasopoulos 2021',
+    'Unweighted unit metrics let low-margin volume mask high-margin misses, while MAPE penalizes over-forecasts asymmetrically near zero. Evaluating value-weighted (€) Score% = MAE% + |Bias%| and separating forecast, supply plan, sales target, and budget eliminates enforcing bias.',
+    'Rank models on gross-margin-weighted Score% alongside unit error, audit unit-vs-€ bias sign flips, and toggle Blind Consensus so targets never corrupt the demand forecast.'),
+  sim_first_inventory: mkNote('sim_first_inventory', 'Sim-First & Risk-Horizon Forecasting',
+    'Simulation-First Inventory Policies, Lost-Sales & Risk-Horizon Forecasting',
+    'Vandeput 2020; 2021; Makridakis et al. 2022',
+    'Closed-form normal safety-stock rules miss lost-sales censoring, intermittent spikes, and multi-period lead-time demand correlation. Evaluating policies directly by simulation and ranking models on cumulative M1..M(H) risk-horizon accuracy sharpens working-capital vs. fill-rate frontiers.',
+    'Compare Lag-1 and cumulative risk-horizon winners for rank reversals, calibrate P10–P90 bands via Pinball Loss, and account for non-additive portfolio variance across correlated families.'),
 });
 
 export function getResearchNote(noteId) {
@@ -314,9 +324,25 @@ export function buildDecisionContext(game, preview = null, decision = null) {
     customer: { headline: shortage > 0 ? `${fmtK(shortage)} u shortage · ${polShort} (${fmtEurShort(slaEur)} SLA risk)` : `${coverBadge} · ${polShort} (${ca?.totals?.weightedDsoDays ?? 28}d DSO)`, horizonCue: windowCallout, guardrail: cards.customer_cts.ruleOfThumb, noteId: 'cts_otif_allocation' },
   };
 
+  const budgetUnitsRaw = game?.budgetBaseline?.[m]?.unitsSold ?? null;
+  const budgetUnits = budgetUnitsRaw !== null && Number.isFinite(Number(budgetUnitsRaw))
+    ? Math.round(Number(budgetUnitsRaw))
+    : null;
+  const demandForecastUnits = Math.round(Number(cons.totalConsensusUnits ?? pm.demandUnits ?? 0));
+  const supplyPlanUnits = Math.round(Number(c.constrainedSupplyUnits ?? win.physicalAvailable ?? 0));
+  const salesTargetUnits = Math.round(Number(preview.salesInputs?.totalSalesUnits ?? demandForecastUnits));
+  const fourNumbers = {
+    demandForecastUnits,
+    supplyPlanUnits,
+    salesTargetUnits,
+    budgetUnits,
+    budgetGapUnits: budgetUnits !== null ? demandForecastUnits - budgetUnits : null,
+    blindConsensus: Boolean(dec?.blindConsensus),
+  };
+
   return {
     monthIdx: m, monthLabel,
-    situation: { wosWeeks, availableWosWeeks, projectedEndWosWeeks, coverStatus, coverBadge, coverSummary, decOverhangUnits, timeFence, horizon, commercialBrief, supplyBrief, financeBrief },
+    situation: { wosWeeks, availableWosWeeks, projectedEndWosWeeks, coverStatus, coverBadge, coverSummary, decOverhangUnits, timeFence, horizon, commercialBrief, supplyBrief, financeBrief, fourNumbers },
     cards, markdownEvaluations, baselineOpsPosture, roleContextBySeat,
   };
 }

@@ -166,6 +166,8 @@ export function computeConsensusDemand({
   autoDebias = false,
   auditedIds = [],
   currentTrust = 70,
+  budgetUnits = null,
+  blindConsensus = false,
 } = {}) {
   const audited = normalizeAuditedSet(auditedIds);
   const byFamily = Object.fromEntries(proposals.map((p) => [p.familyId, p]));
@@ -299,6 +301,19 @@ export function computeConsensusDemand({
       : 'Auto-debiasing active — minor net offset across families at current commercial weight.';
   }
 
+  const hasBudget = budgetUnits !== null && budgetUnits !== undefined
+    && Number.isFinite(Number(budgetUnits)) && Number(budgetUnits) > 0;
+  const resolvedBudgetUnits = hasBudget ? Math.round(Number(budgetUnits)) : null;
+  const budgetGapUnits = hasBudget ? Math.round(totalConsensusUnits - resolvedBudgetUnits) : null;
+  const isBlind = Boolean(blindConsensus);
+  const enforcingBiasDetected = !isBlind
+    && hasBudget
+    && Math.abs(totalConsensusUnits - resolvedBudgetUnits) < Math.abs(totalStatUnits - resolvedBudgetUnits) * 0.75
+    && Math.abs(biasWarningPct) >= 2.5;
+  const enforcingBiasNote = enforcingBiasDetected
+    ? `Enforcing Bias alert: consensus (${Math.round(totalConsensusUnits).toLocaleString('en-US')} u) bends toward the ${resolvedBudgetUnits.toLocaleString('en-US')} u budget target while diverging ${biasWarningPct >= 0 ? '+' : ''}${biasWarningPct.toFixed(1)}% from market signal. Enable Blind Consensus to separate forecast from target.`
+    : '';
+
   return {
     consensusByFamily,
     debiasedByFamily,
@@ -318,5 +333,10 @@ export function computeConsensusDemand({
     hasBiasOffsetMasking,
     biasSeverity,
     fvaRiskNote,
+    blindConsensus: isBlind,
+    budgetUnits: resolvedBudgetUnits,
+    budgetGapUnits,
+    enforcingBiasDetected,
+    enforcingBiasNote,
   };
 }

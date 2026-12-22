@@ -52,6 +52,23 @@ ChainCraft boots into the **Begin Game Mission Setup Launchpad** (skipped automa
 
 ---
 
+## Forecast & Inventory Science (v10)
+
+ChainCraft pairs its executive S&OP loop with transparent, simulation-verified forecasting and inventory economics grounded in peer-reviewed operations research:
+
+- **Corrected Model Taxonomy:** Separates **Driver Regression (Ridge OLS)** from **additive-trend × multiplicative-seasonality ETS** so participants compare true econometric vs. exponential-smoothing mechanics rather than mislabeled black boxes.
+- **Value-Weighted (`€`) `Score% = MAE% + |Bias%|` & MAPE Trap:** Tracks gross-margin-weighted `Score%` alongside unit error, flags asymmetric **MAPE Trap** distortions on low-volume items, and detects **Unit-vs-Margin Bias Sign Flips** where high-volume SKUs mask expensive misses.
+- **Cumulative Risk-Horizon (`M1..M(LT+R)`) vs. Lag-1 Evaluation:** Ranks models over the full replenishment lead-time plus review window (`L+R`), exposing **ranking reversals** where the Lag-1 winner loses across the cumulative horizon that actually drives stockouts.
+- **Censored ERP Sales vs. Unconstrained Demand:** Toggle **Censored ERP Sales Feed** in the Sandbox to watch clipped stockout sales trigger the **"100% Accuracy" Stockout Death Spiral** — apparent ERP accuracy rises while true demand fill rate collapses.
+- **4-Number Separation Strip & Blind Consensus Guard:** Isolates *Unconstrained Demand Forecast*, *Supply Plan*, *Sales Target*, and *Financial Budget* so commercial quota pressure cannot silently contaminate the statistical baseline.
+- **B2C Lost-Sales vs. B2B Backorder / Hybrid Regimes & Ch. 6 Order Jump:** Switch demand-regime carry physics (`0%` / `100%` / `50%` backlog carry) and inspect the next-period order jump after an unbuffered `+65 u` spike.
+- **Inventory Policy Maturity (`L1 → L2 → L3`) & Live VN2 Replay:** Sweeps `L1 Static (z·σ·√L)`, `L2 Risk-Horizon (k·RMSE, L+R)`, and `L3 Dynamic Forecast-Coverage` across `1–7` safety cover weeks in `< 10 ms`, benchmarked against **Economic Optimal Targets** (`α* = 1 − hR/b` for backorder regimes and Newsvendor `CR* = Cᵤ/(Cᵤ+Cₒ)` for lost sales).
+- **`P10–P90` Coverage, Pinball Loss & Non-Additivity:** Calibrates probabilistic intervals directly via Pinball Loss and empirical coverage while illustrating portfolio pooling (`P90(Total) < Σ P90(Families)`).
+
+**Academic References:** *Vandeput 2020; 2021; 2023* · *Gilliland 2002; 2010* · *Hyndman & Athanasopoulos 2021* · *Makridakis et al. 2022* · *Desmet 2018* · *Oliva & Watson 2009; 2011*.
+
+---
+
 ## Core Physics & Mathematical Invariants
 
 ```mermaid

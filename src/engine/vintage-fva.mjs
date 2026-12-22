@@ -3,6 +3,7 @@
  * Tracks Lag-1 frozen (16%), Lag-2 slushy (8%), and Lag-3/4 liquid (0%) revisions.
  */
 import { FAMILIES, FAMILY_BY_ID, FAMILY_IDS, MONTH_NAMES } from './catalog.mjs';
+import { computePortfolioValueMetrics, computeProbabilisticScores } from './forecast-metrics.mjs';
 import { round } from './rng.mjs';
 
 export const CHURN_TAX_RATES = Object.freeze({
@@ -79,6 +80,9 @@ export function recordCycleVintage(
     consensusByFamily = {},
     prevLag1Total = null,
     prevLag2Total = null,
+    p10Total = null,
+    p50Total = null,
+    p90Total = null,
   } = {},
 ) {
   const m = ((Math.trunc(monthIdx) % 12) + 12) % 12;
@@ -89,6 +93,15 @@ export function recordCycleVintage(
   const statUnits = sumFamilies(stat);
   const salesUnits = sumFamilies(sales);
   const consensusUnits = sumFamilies(consensus);
+
+  const hasProb = p10Total !== null && p10Total !== undefined
+    && p90Total !== null && p90Total !== undefined
+    && Number.isFinite(Number(p10Total)) && Number.isFinite(Number(p90Total));
+  const recP10 = hasProb ? Math.max(0, Math.round(Number(p10Total))) : null;
+  const recP90 = hasProb ? Math.max(recP10, Math.round(Number(p90Total))) : null;
+  const recP50 = hasProb
+    ? Math.min(recP90, Math.max(recP10, Math.round(Number(p50Total ?? consensusUnits))))
+    : null;
 
   const { lag1ChurnUnits, lag2ChurnUnits, lateChurnTaxEur } = computeLateChurn({
     consensusUnits,
@@ -121,6 +134,9 @@ export function recordCycleVintage(
     statUnits,
     salesUnits,
     consensusUnits,
+    p10Total: recP10,
+    p50Total: recP50,
+    p90Total: recP90,
     lag1ChurnUnits: Math.round(lag1ChurnUnits),
     lag2ChurnUnits: Math.round(lag2ChurnUnits),
     lateChurnTaxEur,
@@ -128,6 +144,15 @@ export function recordCycleVintage(
     realized: false,
     actualByFamily: null,
     actualUnits: null,
+    unitMaePct: null,
+    unitBiasPct: null,
+    unitScorePct: null,
+    valueMaePct: null,
+    valueBiasPct: null,
+    valueScorePct: null,
+    inP10P90: null,
+    pinballLoss: null,
+    pinballLossPct: null,
     grossFvaEur: 0,
     netFvaEur: round(-lateChurnTaxEur, 2),
   };
@@ -156,9 +181,34 @@ export function realizeMonthVintage(tracker, { monthIdx = 0, actualByFamily = {}
     grossFva += statCost - consCost;
   }
 
+  const val = computePortfolioValueMetrics([entry.consensusByFamily], [actual], 'margin');
   entry.realized = true;
   entry.actualByFamily = actual;
   entry.actualUnits = sumFamilies(actual);
+  entry.unitMaePct = val.unitMaePct;
+  entry.unitBiasPct = val.unitBiasPct;
+  entry.unitScorePct = val.unitScorePct;
+  entry.valueMaePct = val.valueMaePct;
+  entry.valueBiasPct = val.valueBiasPct;
+  entry.valueScorePct = val.valueScorePct;
+
+  if (entry.p10Total !== null && entry.p10Total !== undefined && entry.p90Total !== null && entry.p90Total !== undefined) {
+    const p50 = entry.p50Total ?? entry.consensusUnits;
+    entry.inP10P90 = entry.actualUnits >= entry.p10Total && entry.actualUnits <= entry.p90Total;
+    const ps = computeProbabilisticScores([{
+      actual: entry.actualUnits,
+      p10: entry.p10Total,
+      p50,
+      p90: entry.p90Total,
+    }]);
+    entry.pinballLoss = ps.pinballTotal;
+    entry.pinballLossPct = ps.pinballLossPct;
+  } else {
+    entry.inP10P90 = null;
+    entry.pinballLoss = null;
+    entry.pinballLossPct = null;
+  }
+
   entry.grossFvaEur = round(grossFva, 2);
   entry.netFvaEur = round(entry.grossFvaEur - entry.lateChurnTaxEur, 2);
   return entry;
@@ -265,6 +315,23 @@ export function summarizeVintageMetrics(tracker) {
     };
   });
 
+  const realizedVal = computePortfolioValueMetrics(
+    realized.map((c) => c.consensusByFamily),
+    realized.map((c) => c.actualByFamily),
+    'margin',
+  );
+  const probCycles = realized.filter(
+    (c) => c.p10Total !== null && c.p10Total !== undefined && c.p90Total !== null && c.p90Total !== undefined,
+  );
+  const probAgg = computeProbabilisticScores(
+    probCycles.map((c) => ({
+      actual: c.actualUnits,
+      p10: c.p10Total,
+      p50: c.p50Total ?? c.consensusUnits,
+      p90: c.p90Total,
+    })),
+  );
+
   return {
     statWapePct,
     salesWapePct,
@@ -276,5 +343,15 @@ export function summarizeVintageMetrics(tracker) {
     netFvaEur,
     familyAccountability,
     monthlyVintages,
+    realizedUnitMaePct: realizedVal.unitMaePct,
+    realizedUnitBiasPct: realizedVal.unitBiasPct,
+    realizedUnitScorePct: realizedVal.unitScorePct,
+    realizedValueMaePct: realizedVal.valueMaePct,
+    realizedValueBiasPct: realizedVal.valueBiasPct,
+    realizedValueScorePct: realizedVal.valueScorePct,
+    valueSignFlipDetected: realizedVal.signFlipDetected,
+    p10p90CoveragePct: probCycles.length > 0 ? probAgg.coveragePct : null,
+    pinballLossPct: probCycles.length > 0 ? probAgg.pinballLossPct : null,
+    probabilisticMonths: probCycles.length,
   };
 }

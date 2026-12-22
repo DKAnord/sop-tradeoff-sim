@@ -51,7 +51,8 @@ export function createIbpCockpit(rootEl, {
     scenarioId: savedSlot?.scenarioId || fallbackSc.id, seed: initSeed, seedError: '',
     game: initGame, decision: { ...getDefaultMonthDecision(initGame), ...(savedSlot?.decision || {}) },
     adoptedPackageId: savedSlot?.adoptedPackageId || null, depth: savedSlot?.depth === 'deep' ? 'deep' : 'simple',
-    stage: savedSlot?.stage || 1, dirty: Boolean(savedSlot), showResearch: false,
+    stage: savedSlot?.stage || 1, stage2Horizon: 'lag1', stage2KpiLens: 'units', stage6KpiLens: 'units',
+    dirty: Boolean(savedSlot), showResearch: false,
     selectedNodeId: savedSlot?.selectedNodeId || null, lastMonthResult: savedSlot?.lastMonthResult || null,
     showMonthClose: false, inspectMonthIdx: null, isHistoricalModal: false,
     skipRecaps: readSkipRecapsPref(), confirmAction: null, sessionNotice: '',
@@ -219,8 +220,14 @@ export function createIbpCockpit(rootEl, {
 
   function commitTurn() {
     if (isTurnLocked()) return;
-    const { tailCutPct, npiGate, prepackRatio, customerPolicy, customerPriorities } = ui.decision;
-    const carryProps = { tailCutPct, npiGate, prepackRatio, customerPolicy, customerPriorities };
+    const {
+      tailCutPct, npiGate, prepackRatio, customerPolicy, customerPriorities,
+      censoredHistory, blindConsensus, demandRegime, policyMaturity,
+    } = ui.decision;
+    const carryProps = {
+      tailCutPct, npiGate, prepackRatio, customerPolicy, customerPriorities,
+      censoredHistory, blindConsensus, demandRegime, policyMaturity,
+    };
     if (mpHooks?.onCommitTurn?.(ui.game, ui.decision, carryProps)) return;
     applyCommittedResult(commitIbpMonth(ui.game, ui.decision), carryProps);
   }
@@ -343,6 +350,9 @@ export function createIbpCockpit(rootEl, {
     const ctx = {
       game: g, preview, dctx, decision: ui.decision, stage: ui.stage, selectedNodeId: ui.selectedNodeId,
       adoptedPackageId: ui.adoptedPackageId, turnLocked,
+      stage2Horizon: ui.stage2Horizon, stage2KpiLens: ui.stage2KpiLens, stage6KpiLens: ui.stage6KpiLens,
+      onStage2ViewChange: (patch) => { Object.assign(ui, patch); renderDeep({ keepFocus: true }); },
+      onStage6LensChange: (lens) => { ui.stage6KpiLens = lens; renderDeep({ keepFocus: true }); },
       onPrevStage: () => goStage(ui.stage - 1), onNextStage: () => goStage(ui.stage + 1),
       onSelectModel: (modelId) => mutateDeep(() => { ui.decision.modelId = modelId; resetAdopted(); }),
       onSalesWeightChange: (val) => mutateDeep(() => { ui.decision.salesWeightPct = val; ui.decision.familyWeights = {}; resetAdopted(); }),
