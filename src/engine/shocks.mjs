@@ -50,7 +50,7 @@ export const SHOCK_DECK = Object.freeze({
     factoryCapMult: 0.95,
     hubCapMult: 0.96,
     promoBoost: 0.22,
-    summary: 'A flagship seasonal product breaks out across regional retail chains, driving demand 35% above baseline for this month.',
+    summary: 'A flagship seasonal product breaks out across wholesale and retail channels, driving demand 35% above baseline for this month.',
     options: [
       {
         id: 'protect_fill',

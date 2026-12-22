@@ -9,6 +9,7 @@ import {
   CUSTOMER_TIERS,
   allocateCustomerSupply,
 } from '../engine/customer-cts.mjs';
+import { resolvePackLabel } from '../engine/label-pack.mjs';
 import { iconSvg } from './icons.mjs';
 import {
   escapeHtml,
@@ -75,6 +76,7 @@ export function renderCustomerStage(host, ctx) {
   const basePrios = defaultPrioritiesMap();
   const activePrios = { ...basePrios, ...(decision.customerPriorities || {}) };
 
+  const orgName = ctx.labelPack ? resolvePackLabel(ctx.labelPack, 'orgName', '') : '';
   const shortageBadge = shortage > 0
     ? `<span class="badge ${overallFill < 88 ? 'badge-risk' : 'badge-warn'}">Shortage: ${formatUnits(shortage)} u (${formatPct(overallFill, 1)} fill)</span>`
     : '<span class="badge badge-good">100% Demand Covered</span>';
@@ -89,6 +91,7 @@ export function renderCustomerStage(host, ctx) {
             <p class="card-subtitle">Ration constrained inventory across B2C and wholesale tiers by true Pocket Margin (net of pick-pack, returns, last-mile &amp; DSO carry) and contractual OTIF SLA floors.</p>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
+            ${orgName ? `<span class="badge badge-neutral">${escapeHtml(orgName)}</span>` : ''}
             ${shortageBadge}
             <span class="badge ${advBadgeCls}" id="s5-policy-adv-badge">${escapeHtml(advBadgeText)}</span>
             <span class="badge ${slaChargebackEur > 0 ? 'badge-risk' : 'badge-good'}">SLA Chargebacks: <span style="white-space:nowrap">${slaChargebackEur > 0 ? `-€${formatUnits(slaChargebackEur)}` : '€0'}</span></span>

@@ -31,7 +31,7 @@ export const IBP_RESEARCH_NOTES = frz({
     'SKU Profitability Whale Curves & 6-Driver Service Policies',
     'Kaplan & Narayanan 2001; Fisher 1997; Vandeput 2020; Desmet 2018',
     'Static ABC-XYZ buckets ignore economics; service tiers should be set via 6 drivers: lead time, review period, holding cost, shortage cost, margin/overage, and demand uncertainty. Activity-based costing shows top SKUs drive most profit while the bottom long tail erodes margin via setups, WAPE noise, and markdowns, with a forward ratchet (max 4%/mo re-onboarding at €2.5k/% setup fee) and sleeper-breakout optionality.',
-    'Prune 12–20% low-velocity tail SKUs using the 6-driver margin-vs-uncertainty lens (retaining ~98% halo demand) while respecting prior-cut lock-in and sleeper breakout optionality.'),
+    'Prune 12–20% (Consumer Goods 80/20) or 18–30% (Fashion House 90/10) low-velocity tail SKUs using the 6-driver margin-vs-uncertainty lens (retaining ~98% halo demand) while respecting prior-cut lock-in and sleeper breakout optionality.'),
   tailored_base_surge: mkNote('tailored_base_surge', 'Tailored Base-Surge & Shadow Pricing',
     'Tailored Base-Surge Dual Sourcing & Bottleneck Shadow Pricing',
     'Allon & Van Mieghem 2010; Cachon & Terwiesch 2019; Vandeput 2020',

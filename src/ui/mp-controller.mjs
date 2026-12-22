@@ -176,7 +176,7 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
       playerName: mpClient.getIdentity().playerName, prefillCode, tab: modalTab,
       matchType: modalMatchType || soloDraft?.matchType || 'arena', draftConfig: effectiveDraft,
       soloRoleplay: Boolean(rpController?.isSoloActive()),
-      scenarioId: modalScenarioId || runInfo.scenarioId, seed: modalSeed ?? runInfo.seed, inviteUrl,
+      scenarioId: modalScenarioId || runInfo.launchScenarioId || runInfo.scenarioId, seed: modalSeed ?? runInfo.seed, inviteUrl,
       activePack, includePackInInvite, onToggleIncludePack: (v) => { includePackInInvite = Boolean(v); renderModal(); },
       error: st.error, onClose: closeModal,
       onCreateRoom: async ({ name, config }) => {
@@ -331,7 +331,7 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
   });
 
   syncTopbar();
-  openBtnEl?.addEventListener('click', () => openModal());
+  openBtnEl?.addEventListener('click', () => openModal({ scenarioId: cockpit.getRunInfo().launchScenarioId }));
   if (prefillCode) openModal({ tab: 'join' });
 
   return { openModal, closeModal, leaveRoom, rematch: (opts) => mpClient.rematch(opts), getState: () => mpClient.getState() };

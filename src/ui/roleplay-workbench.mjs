@@ -9,6 +9,7 @@ import { MODEL_CATALOG } from '../engine/forecast-models.mjs';
 import { MARKDOWN_ACTIONS, MONTH_NAMES, getDefaultMonthDecision, previewMonthPlan } from '../engine/ibp-cycle.mjs';
 import { NPI_CATALOG, NPI_GATES, PREPACK_CATALOG, PREPACK_MODES } from '../engine/portfolio-engine.mjs';
 import { SEAT_IDS, buildSiloVisibleSignals, getRoleplaySeatsForDomain, isFogActiveForMonth, pickAiSiloDecision } from '../engine/roleplay-silos.mjs';
+import { getDomainPack } from '../engine/domain-packs.mjs';
 import { resolvePackLabel } from '../engine/label-pack.mjs';
 import { escapeHtml, formatCompactEur, formatCompactUnits, formatEur, formatPct, formatSignedEur, formatSignedPp, formatTons, formatUnits } from './format.mjs';
 import { iconSvg } from './icons.mjs';
@@ -74,9 +75,12 @@ const renderSlider = (key, label, val, min, max, step, help, dis, domainId = 'co
   ${help ? `<p class="lever-help">${help}</p>` : ''}
 </div></div>`;
 
-function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVeil = false, isFashion = false) {
+function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVeil = false, isFashion = false, labelPack = null) {
   const { activePreview, dctx } = dept;
   const domainId = isFashion ? 'fashion_house' : 'consumer_goods';
+  const pack = getDomainPack(domainId);
+  const hub0 = resolvePackLabel(labelPack, 'hubs.auto', pack.hubs[0]?.name || (isFashion ? 'Automated Hub' : 'North Hub DC'));
+  const hub1 = resolvePackLabel(labelPack, 'hubs.manual', pack.hubs[1]?.name || (isFashion ? 'Manual Overflow Site' : 'Central Hub DC'));
   if (seatId === 'portfolio') {
     const pf = activePreview?.portfolio || {};
     const minCut = Math.round(pf.minAllowedTailCutPct ?? 0);
@@ -144,8 +148,9 @@ function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVei
     const opsCards = TACTICAL_OPS.map((o) => {
       const sel = curOps === o.id, live = optMap.get(o.id);
       const isStarve = Boolean(live && (live.isPipelineStarving || (o.id === 'ration_defer' && Number.isFinite(live.netEnterpriseDeltaEur) && live.netEnterpriseDeltaEur < (live.ebtDeltaEur || 0) - 5000)));
+      const fallbackSub = isFashion && o.id === 'rebalance_smooth' ? `Shift ${hub0} → ${hub1} flow & smooth early slots` : o.sub;
       const subTxt = isStarve ? `Net ${formatSignedEur(live.netEnterpriseDeltaEur)} · Pipe ${formatCompactUnits(live.pipelineDeltaUnits)} u · Trust ${live.trustDelta}`
-        : live ? `Net ${formatSignedEur(live.netEnterpriseDeltaEur ?? live.ebtDeltaEur)} · Fill ${formatSignedPp(live.fillRateDeltaPp)} · Trust ${live.trustDelta >= 0 ? `+${live.trustDelta}` : live.trustDelta}` : o.sub;
+        : live ? `Net ${formatSignedEur(live.netEnterpriseDeltaEur ?? live.ebtDeltaEur)} · Fill ${formatSignedPp(live.fillRateDeltaPp)} · Trust ${live.trustDelta >= 0 ? `+${live.trustDelta}` : live.trustDelta}` : fallbackSub;
       return `<button type="button" class="rp-opt-btn${sel ? ' is-selected' : ''}${isStarve ? ' is-warn-opt' : ''}" data-rp-choice="opsResponseId" data-rp-val="${escapeHtml(o.id)}" aria-pressed="${sel}"${dis}><strong>${escapeHtml(live?.practitionerLabel || o.label)}</strong><span>${escapeHtml(subTxt)}</span></button>`;
     }).join('');
     const fashionOffHtml = isFashion ? `<div class="rp-ctrl-group"><span class="lever-label">Proactive Manual Overflow Offload (4.0× vs 6.0×)</span><div class="seg-group" role="group" aria-label="Proactive manual overflow offload">${[0, 15, 30].map((pct) => {
@@ -159,8 +164,10 @@ function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVei
     const air = Math.round(Number(patch.airChasePct) || 0), hub = Math.round(Number(patch.hubShiftPct) || 0);
     const wosHint = dctx?.cards?.air_mode?.liveContext || 'Hold 0% Ocean Base when WOS >= 4.0w; deploy 8–16% Air-Bridge Surge only on <3.8w cover or lane shocks.';
     const shockNote = signals.shock ? `Active lane disruption: ${signals.shock.title} — pick your tactical response in the alert banner above.` : 'No acute transit shock — Ocean Base Load (€0.85/u · 0.44 kg CO₂e) & regional DC routing active.';
+    const hubLabel = isFashion ? `Hub Flow Rebalance (${hub0} → ${hub1})` : 'Regional DC Rebalance (North → Central)';
+    const hubHelp = isFashion ? `Shifts inbound flow from ${hub0} toward ${hub1} to ease wave saturation.` : 'Diverts inbound containers from North Hub toward Central Hub to prevent >95% dock saturation.';
     return `${renderSlider('airChasePct', 'Mode Split: Ocean Base (0%) vs. Air-Bridge Surge (0–40%)', air, 0, 40, 1, escapeHtml(wosHint), dis)}
-      ${renderSlider('hubShiftPct', 'Regional DC Rebalance (North → Central)', hub, -30, 40, 2, 'Diverts inbound containers from North Hub toward Central Hub to prevent >95% dock saturation.', dis)}
+      ${renderSlider('hubShiftPct', hubLabel, hub, -30, 40, 2, hubHelp, dis)}
       <div class="rp-ctrl-group"><span class="lever-help">${escapeHtml(shockNote)}</span></div>`;
   }
   const pol = patch.customerPolicy || 'fair_share', prios = { ...DEFAULT_CUSTOMER_PRIORITIES, ...(patch.customerPriorities || {}) };
@@ -323,7 +330,7 @@ export function renderRoleplayWorkbench(rootEl, ctx = {}) {
         <div class="card-head" style="margin-bottom:0"><h2 class="card-title" style="font-size:1rem">Seat ${seat.seatNum} · ${escapeHtml(seat.title)}</h2><span class="badge badge-cobalt">IBP Stage ${seat.stageNum}</span></div>
         <div class="rp-mandate-strip"><span class="rp-mandate-eyebrow">Mandate</span><span class="rp-mandate-text">${escapeHtml(seat.mandate)}</span></div>
         ${ctxStripHtml}
-        <div class="rp-controls-stack">${buildSeatControlsHtml(activeSeatId, patch, signals, dept, dis, blindBudgetVeil, isFashion)}</div>
+        <div class="rp-controls-stack">${buildSeatControlsHtml(activeSeatId, patch, signals, dept, dis, blindBudgetVeil, isFashion, labelPack)}</div>
         <div class="rp-action-dock">
           <div class="rp-rationale-inline" role="group" aria-label="Role intent presets"><span class="rp-why-tag">Why:</span>${chipBtns}</div>
           <div class="rp-dock-submit-row">

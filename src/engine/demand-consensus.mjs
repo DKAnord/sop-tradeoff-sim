@@ -4,7 +4,7 @@
  * auto-debiasing governance, and Commercial Trust dynamics.
  */
 import { FAMILY_BY_ID, FAMILY_IDS, STAKEHOLDERS } from './catalog.mjs';
-import { getDomainPack } from './domain-packs.mjs';
+import { getDomainPack, resolveDomainId } from './domain-packs.mjs';
 import { resolvePackLabel } from './label-pack.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 
@@ -70,10 +70,11 @@ export function generateSalesInputs({
   scenarioId = 'balanced_year',
   shock = null,
   seed = 2026,
-  domainId = 'consumer_goods',
+  domainId = null,
   labelPack = null,
 } = {}) {
-  const isFashion = domainId === 'fashion_house';
+  const effectiveDomainId = resolveDomainId({ domainId, scenarioId });
+  const isFashion = effectiveDomainId === 'fashion_house';
   const pack = isFashion ? getDomainPack('fashion_house') : null;
   const stakeholders = isFashion ? pack.stakeholders : STAKEHOLDERS;
   const famMap = isFashion ? Object.fromEntries(pack.families.map((f) => [f.id, f])) : FAMILY_BY_ID;

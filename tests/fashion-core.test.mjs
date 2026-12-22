@@ -361,3 +361,13 @@ test('v11.1 Fashion sleeper threshold (28%) and executive debate packages match 
   assert.deepEqual(fhDebate.packages.map((p) => p.decisionPatch.proactiveOffloadPct), [25, 15, 0]);
   assert.deepEqual(fhDebate.packages.map((p) => p.decisionPatch.skuClearancePct), [20, 10, 0]);
 });
+
+test('v11.1.1 generateSalesInputs infers Fashion domain from scenarioId when domainId omitted', () => {
+  const res = generateSalesInputs({
+    statByFamily: { core: 18_000, seasonal: 15_000, hero: 10_000 },
+    monthIdx: 2,
+    scenarioId: 'fashion_peak_overflow',
+    seed: 2026,
+  });
+  assert.deepEqual(res.proposals.map((p) => p.stakeholderName), FASHION_STAKEHOLDERS.map((s) => s.name));
+});

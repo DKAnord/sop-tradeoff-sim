@@ -160,7 +160,7 @@ export function scaleShockInstance(baseShock, intensityMult = 1.0, context = {})
     const hubCapMult = round(clamp(1 - 0.04 * m, 0.92, 0.98), 2);
     return freezeShock(baseShock, meta, {
       badge: `+${spikePct}% Demand`, demandMult, factoryCapMult, hubCapMult, promoBoost,
-      summary: `A flagship seasonal product breaks out across regional retail chains, driving demand ${spikePct}% above baseline for this month.`,
+      summary: `A flagship seasonal product breaks out across wholesale and retail channels, driving demand ${spikePct}% above baseline for this month.`,
     }, [
       { detail: `Immediately fly in ${airUnits.toLocaleString('en-US')} units to protect retail SLAs (+${airCo2} tCO₂e air impact; ${safCo2} t with SAF).`, effects: { demandMult, instantAirUnits: airUnits, airRateDelta: 0, promoBoost, hubCapMult } },
       { detail: `Keep full price and accept moderate spillover; demand tapers to +${taperPct}% effective.`, effects: { demandMult: round(1 + taperPct / 100, 2), cashDeltaEur: 0, promoBoost: round(0.14 * m, 2), hubCapMult: 1.0 } },

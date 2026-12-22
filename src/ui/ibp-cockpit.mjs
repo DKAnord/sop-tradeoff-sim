@@ -509,7 +509,7 @@ export function createIbpCockpit(rootEl, {
     setDepth, openLaunchMenu, openPackModal, getLabelPack: () => ui.activeLabelPack,
     getDepth: () => ui.depth, attachMultiplayer: (hooks) => { mpHooks = hooks; }, getHandles: () => ({ rootEl, ui }),
     syncTheme: (theme) => { ui.cardTheme = theme === 'dark' ? 'dark' : 'light'; if (ui.game.finished) render(); },
-    getRunInfo: () => ({ scenarioId: ui.scenarioId, seed: ui.seed, monthIndex: ui.game.monthIndex, finished: Boolean(ui.game.finished), game: ui.game, decision: ui.decision }),
+    getRunInfo: () => ({ scenarioId: ui.scenarioId, launchScenarioId: ui.showLaunchMenu ? ui.launchScenarioId : ui.scenarioId, seed: ui.seed, monthIndex: ui.game.monthIndex, finished: Boolean(ui.game.finished), game: ui.game, decision: ui.decision }),
     backupSoloSession: () => {
       if (soloBackup) return;
       snapshotActive();

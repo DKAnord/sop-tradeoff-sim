@@ -119,7 +119,7 @@ function buildDisconnectedHtml(draft, ctx) {
         <div class="mp-field"><label class="mp-label" for="mp-seed-input">Shared Seed</label><div class="mp-seed-controls"><input id="mp-seed-input" class="field-input field-input-seed tabular" type="number" min="1" max="99999" step="1" inputmode="numeric" value="${escapeHtml(String(draft.seed))}" /><button type="button" class="btn btn-sm" id="mp-roll-seed">${iconSvg('spark', 14)} Roll Fresh Odds</button></div></div>
       </div>
       <div class="mp-field"><label class="mp-label" for="mp-scenario-select">Scenario <span class="mp-label-sub">(${escapeHtml(activeSc.difficulty)} · ${escapeHtml(activeSc.subtitle)})</span></label>${scSelectHtml}</div>
-      ${isRoleplay ? buildRoleplayHostOptionsHtml(draft) : ''}${arenaRulesHtml}
+      ${isRoleplay ? buildRoleplayHostOptionsHtml(draft, { labelPack: ctx.activePack }) : ''}${arenaRulesHtml}
       <div class="mp-field"><span class="mp-label">Turn Timer <span class="mp-label-sub">${isRace ? '(Untimed in Free-Pace Race)' : '(Sync turn deadline)'}</span></span><div class="mp-pill-row" role="group" aria-label="Turn timer">${timerBtnsHtml}</div></div>
       <div class="mp-form-actions">${soloReturnBtn}${soloStartBtn}<button type="submit" class="btn btn-primary btn-lg mp-submit-btn" id="mp-create-submit"${isConnecting ? ' disabled' : ''}>${escapeHtml(getHostSubmitButtonLabel(draft, isConnecting))}</button></div>
     </form>`;
@@ -150,7 +150,7 @@ function buildConnectedLobbyHtml(hostEl, room, ctx) {
 
   let rosterBodyHtml = '';
   if (isRoleplay) {
-    rosterBodyHtml = `${buildRoleplaySeatTableHtml(room, selfId, isHost)}<div class="mp-config-lock">${iconSvg('lock', 14)}<span>${escapeHtml(configSummary)}</span></div>`;
+    rosterBodyHtml = `${buildRoleplaySeatTableHtml(room, selfId, isHost, { labelPack: ctx.activePack })}<div class="mp-config-lock">${iconSvg('lock', 14)}<span>${escapeHtml(configSummary)}</span></div>`;
   } else {
     const playerRowsHtml = players.map((p, idx) => {
       const isMe = Boolean(selfId && p.playerId === selfId), pHost = Boolean(p.isHost || p.playerId === room.hostPlayerId);
