@@ -6,7 +6,10 @@ import {
   NPI_CATALOG,
   PREPACK_MODES,
   PREPACK_CATALOG,
+  SKU_REINTRO_MAX_PCT_PER_MO,
+  SKU_REINTRO_FEE_PER_PCT_EUR,
   evaluatePortfolioPolicy,
+  evaluateSleeperBreakout,
 } from '../src/engine/portfolio-engine.mjs';
 
 function assertAllFinite(value, path = 'root') {
@@ -145,4 +148,73 @@ test('NPI gates, Pre-Pack modes, and adversarial inputs produce clean trade-offs
     assert.ok(out.tailCutPct >= 0 && out.tailCutPct <= 35);
     assert.ok(out.activeSkuCount >= 780 && out.activeSkuCount <= 1200);
   }
+});
+
+test('forward SKU ratchet clamps re-onboarding to 4%/mo and charges €2.5k/% setup fee', () => {
+  assert.equal(SKU_REINTRO_MAX_PCT_PER_MO, 4);
+  assert.equal(SKU_REINTRO_FEE_PER_PCT_EUR, 2_500);
+
+  const clamped = evaluatePortfolioPolicy({ tailCutPct: 10, priorCommittedCutPct: 24 });
+  assert.equal(clamped.priorCommittedCutPct, 24);
+  assert.equal(clamped.minAllowedTailCutPct, 20);
+  assert.equal(clamped.tailCutPct, 20);
+  assert.equal(clamped.reintroPct, 4);
+  assert.equal(clamped.reintroSetupFeeEur, 10_000);
+  assert.equal(clamped.activeSkuCount, Math.round(1200 * 0.8));
+
+  const partial = evaluatePortfolioPolicy({ tailCutPct: 22, priorCommittedCutPct: 24 });
+  assert.equal(partial.tailCutPct, 22);
+  assert.equal(partial.reintroPct, 2);
+  assert.equal(partial.reintroSetupFeeEur, 5_000);
+
+  const deeper = evaluatePortfolioPolicy({ tailCutPct: 28, priorCommittedCutPct: 24 });
+  assert.equal(deeper.tailCutPct, 28);
+  assert.equal(deeper.reintroPct, 0);
+  assert.equal(deeper.reintroSetupFeeEur, 0);
+
+  const floorZero = evaluatePortfolioPolicy({ tailCutPct: 0, priorCommittedCutPct: 2 });
+  assert.equal(floorZero.minAllowedTailCutPct, 0);
+  assert.equal(floorZero.tailCutPct, 0);
+  assert.equal(floorZero.reintroPct, 2);
+  assert.equal(floorZero.reintroSetupFeeEur, 5_000);
+  assertAllFinite(clamped);
+});
+
+test('evaluateSleeperBreakout is deterministic, silent in M0/null-seed, and contrasts 0%, 16%, and 32% cuts', () => {
+  // Ex-ante risk curve checks
+  assert.equal(evaluateSleeperBreakout({ seed: null, monthIdx: 5, tailCutPct: 0 }).sleeperMissRiskPct, 0);
+  assert.equal(evaluateSleeperBreakout({ seed: null, monthIdx: 5, tailCutPct: 16 }).sleeperMissRiskPct, 14.4);
+  assert.equal(evaluateSleeperBreakout({ seed: null, monthIdx: 5, tailCutPct: 18 }).sleeperMissRiskPct, 16.2);
+  assert.equal(evaluateSleeperBreakout({ seed: null, monthIdx: 5, tailCutPct: 32 }).sleeperMissRiskPct, 55.4);
+  assert.equal(evaluateSleeperBreakout({ seed: null, monthIdx: 5, tailCutPct: 35 }).sleeperMissRiskPct, 63.8);
+
+  // Never fires in Month 0 (Jan) or when seed is null
+  for (let s = 1; s <= 25; s += 1) {
+    assert.equal(evaluateSleeperBreakout({ seed: s * 97, monthIdx: 0, tailCutPct: 35 }).occurred, false);
+    assert.equal(evaluateSleeperBreakout({ seed: null, monthIdx: 5, tailCutPct: 35 }).occurred, false);
+  }
+
+  const scanYear = (seed, tailCutPct, priorCommittedCutPct = 0) => (
+    Array.from({ length: 12 }, (_, m) => evaluateSleeperBreakout({ seed, monthIdx: m, tailCutPct, priorCommittedCutPct }))
+      .filter((r) => r.occurred)
+  );
+  const w0 = scanYear(2026, 0);
+  const w16 = scanYear(2026, 16);
+  const w32 = scanYear(2026, 32, 32);
+  assert.deepEqual(w32, scanYear(2026, 32, 32), 'must be deterministic');
+  assert.ok(w0.length >= 2 && w0.length <= 3, `Expected 2-3 waves, got ${w0.length}`);
+  assert.equal(w0.length, w16.length);
+  assert.equal(w0.length, w32.length);
+  assert.ok(w0.every((w) => w.captured && w.bonusMarginEur > 0 && w.lostUnits === 0 && !w.lockedOutByPriorCut));
+
+  const misses32 = w32.filter((w) => !w.captured);
+  assert.ok(misses32.length >= 1, '32% deep cut should miss sleeper wave(s)');
+  for (const miss of misses32) {
+    assert.equal(typeof miss.title, 'string');
+    assert.ok(miss.lostUnits >= 1_400 && miss.lostUnits <= 4_200);
+    assert.equal(miss.missedMarginEur, Math.round(miss.lostUnits * 19.5));
+    // With priorCommittedCutPct = 32, floor is 28 -> locked out when threshold <= 28
+    assert.equal(miss.lockedOutByPriorCut, 28 >= miss.cutThresholdPct);
+  }
+  assertAllFinite(w32);
 });

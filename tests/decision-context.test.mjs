@@ -11,6 +11,7 @@ import { normalizeDecision } from '../src/engine/ibp-helpers.mjs';
 import { SEAT_IDS, buildSiloVisibleSignals, pickAiSiloDecision } from '../src/engine/roleplay-silos.mjs';
 import { SCENARIOS } from '../src/engine/shocks.mjs';
 import { evaluateSupplyConstraints } from '../src/engine/supply-network.mjs';
+import { simulateCounterfactualMonth } from '../src/engine/turn-attribution.mjs';
 
 const VALID_TONES = new Set(['good', 'warn', 'risk', 'neutral']);
 const VALID_COVER = new Set(['lean', 'healthy', 'heavy']);
@@ -267,4 +268,86 @@ test('buildSiloVisibleSignals attaches seatContext & researchNote without leakin
     assert.deepEqual(withPeers.seatContext, noPeers.seatContext, `${sid} seatContext leaked peerDrafts under fog`);
     assert.deepEqual(withPeers.markdownEvaluations, noPeers.markdownEvaluations);
   }
+});
+
+test('forward SKU ratchet & re-onboarding fee keep Zero-Plug PVM exact and expose decision-context signals', () => {
+  let g = createIbpGame({ scenarioId: 'balanced_year', seed: 2026 });
+  // M0: commit deep 24% cut
+  const m0Commit = commitIbpMonth(g, { ...getDefaultMonthDecision(g), tailCutPct: 24 });
+  g = m0Commit.game;
+  assert.equal(g.human.committedTailCutPct, 24);
+  assert.equal(m0Commit.monthResult.missedBreakout.occurred, false);
+  assert.deepEqual(
+    Object.keys(m0Commit.monthResult.missedBreakout).sort(),
+    ['bonusMarginEur', 'captured', 'capturedUnits', 'cutThresholdPct', 'lockedOutByPriorCut', 'lostUnits', 'missedMarginEur', 'occurred', 'title'],
+  );
+
+  // Default carries forward committed cut
+  assert.equal(getDefaultMonthDecision(g).tailCutPct, 24);
+
+  // M1: attempt reversing to 0% -> clamped to 20%, charges €10k re-intro fee, PVM residual === 0
+  const m1Prev = previewMonthPlan(g, { ...getDefaultMonthDecision(g), tailCutPct: 0 });
+  assert.equal(m1Prev.portfolio.priorCommittedCutPct, 24);
+  assert.equal(m1Prev.portfolio.minAllowedTailCutPct, 20);
+  assert.equal(m1Prev.portfolio.tailCutPct, 20);
+  assert.equal(m1Prev.portfolio.reintroPct, 4);
+  assert.equal(m1Prev.portfolio.reintroSetupFeeEur, 10_000);
+  assert.equal(m1Prev.projectedMetrics.reintroSetupFeeEur, 10_000);
+  assert.equal(m1Prev.bridge.residualEur, 0);
+  assert.match(m1Prev.decisionContext.cards.portfolio.liveContext, /ratchet floor 20%/i);
+  assert.match(m1Prev.decisionContext.cards.portfolio.liveContext, /re-intro fee/i);
+  assert.match(m1Prev.decisionContext.cards.portfolio.liveContext, /sleeper risk/i);
+  assert.match(m1Prev.decisionContext.roleContextBySeat.portfolio.headline, /sleeper risk/i);
+
+  // Counterfactual P&L parity with commit
+  const actorBefore = g.human;
+  const cf = simulateCounterfactualMonth(g, g.monthIndex, actorBefore, g.currentArena, m1Prev.shock, { ...getDefaultMonthDecision(g), tailCutPct: 0 });
+  const m1Commit = commitIbpMonth(g, { ...getDefaultMonthDecision(g), tailCutPct: 0 });
+  assert.equal(cf.ebtEur, m1Commit.monthResult.player.ebtEur);
+  assert.equal(m1Commit.monthResult.tailCutPct, 20);
+  assert.equal(m1Commit.game.human.committedTailCutPct, 20);
+  assert.equal(m1Commit.game.human.cumReintroFeeEur, 10_000);
+});
+
+test('multi-seed 16% sweet spot beats 0% & 32% while sleeper misses surface exact titles in turn attribution', () => {
+  const seeds = Array.from({ length: 24 }, (_, i) => 2000 + i * 37);
+  const runCut = (cutPct) => {
+    let ebt = 0;
+    let missEur = 0;
+    let missCount = 0;
+    let sawMissAttr = false;
+    for (const seed of seeds) {
+      let g = createIbpGame({ scenarioId: 'balanced_year', seed });
+      while (!g.finished) {
+        const res = commitIbpMonth(g, { ...getDefaultMonthDecision(g), tailCutPct: cutPct });
+        const mb = res.monthResult.missedBreakout;
+        if (mb.occurred && !mb.captured) {
+          const pfItems = [...res.monthResult.attribution.positives, ...res.monthResult.attribution.negatives]
+            .filter((item) => item.id === 'portfolio_sku');
+          assert.ok(pfItems.length >= 1, `Expected portfolio_sku attribution for missed sleeper in seed ${seed} m${res.monthResult.monthIdx}`);
+          assert.ok(
+            pfItems.some((item) => `${item.title} ${item.detail}`.includes(mb.title)),
+            `Expected sleeper title "${mb.title}" inside portfolio_sku attribution`,
+          );
+          sawMissAttr = true;
+        }
+        g = res.game;
+      }
+      ebt += g.human.cumEbtEur;
+      missEur += g.human.cumMissedBreakoutEur;
+      missCount += g.human.sleeperHits.filter((h) => !h.captured).length;
+    }
+    return { avgEbt: ebt / seeds.length, avgNet: (ebt - missEur) / seeds.length, avgMissCount: missCount / seeds.length, sawMissAttr };
+  };
+
+  const s0 = runCut(0);
+  const s16 = runCut(16);
+  const s32 = runCut(32);
+
+  assert.equal(s0.avgMissCount, 0);
+  assert.ok(s16.avgEbt > s0.avgEbt, '16% sweet spot must beat 0% on avg EBT');
+  assert.ok(s16.avgNet > s0.avgNet, '16% sweet spot must beat 0% even net of missed sleeper margin');
+  assert.ok(s32.avgMissCount > s16.avgMissCount * 2.5, '32% cut must incur far more sleeper misses than 16%');
+  assert.ok(s16.avgNet > s32.avgNet + 400_000, '16% sweet spot must crush 32% net of sleeper misses');
+  assert.equal(s32.sawMissAttr, true);
 });

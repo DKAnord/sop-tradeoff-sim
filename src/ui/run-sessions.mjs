@@ -282,10 +282,11 @@ export function buildShockBannerHtml(shock, activeOptId) {
 }
 
 export function bindMetaBarEvents(rootEl, ui, {
-  hasMidRunProgress, armConfirm, switchScenario, startRun, onReopenLast, onInspectMonth,
+  hasMidRunProgress, armConfirm, switchScenario, startRun, onReopenLast, onInspectMonth, onOpenMenu,
 }) {
   rootEl.querySelectorAll('[data-scenario]').forEach((btn) => btn.addEventListener('click', () => switchScenario(btn.dataset.scenario)));
   rootEl.querySelectorAll('[data-open-month]').forEach((btn) => btn.addEventListener('click', () => onInspectMonth?.(Number(btn.dataset.openMonth))));
+  rootEl.querySelector('#gm-open-menu')?.addEventListener('click', () => onOpenMenu?.());
   const seedInput = rootEl.querySelector('#gm-seed-input');
   const seedErr = rootEl.querySelector('#gm-seed-error');
   const setSeedErr = (msg) => {
@@ -373,4 +374,30 @@ export function buildMetaBarHtml(ui, scenarios, sessionStore, { confirmAction = 
   const restartTitle = mpLock ? lockTitle : (restartArmed ? 'Click again to reset and replay this exact seed from Jan' : 'Replay this exact deterministic seed from Jan');
 
   return `<div class="exec-meta-bar"><div class="scenario-picker-row" role="group" aria-label="Game scenarios">${scBtns}</div><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${radarPill}${lastChip}<div class="meta-seed-cluster"><label for="gm-seed-input" style="font-size:0.8rem;font-weight:620;color:var(--ink-muted)">Seed</label><input id="gm-seed-input" type="number" min="1" max="99999" step="1" inputmode="numeric" value="${ui.seed}" class="field-input field-input-seed tabular${ui.seedError ? ' is-invalid' : ''}" aria-describedby="gm-seed-error" aria-invalid="${Boolean(ui.seedError)}"${seedLockAttr} /><button type="button" class="btn btn-sm${shuffleArmed ? ' btn-confirm' : ''}" id="gm-shuffle" title="${escapeHtml(shuffleTitle)}"${mpLock ? ' disabled' : ''}>${shuffleArmed ? 'Confirm New Run?' : 'New Run'}</button><button type="button" class="btn btn-sm${restartArmed ? ' btn-confirm' : ''}" id="gm-restart" title="${escapeHtml(restartTitle)}"${mpLock ? ' disabled' : ''}>${iconSvg('reset', 14)} ${restartArmed ? 'Confirm Replay?' : 'Replay Seed'}</button></div><span id="gm-seed-error" class="field-error" role="alert"${ui.seedError ? '' : ' hidden'}>${escapeHtml(ui.seedError || '')}</span></div></div>${noticeHtml}`;
+}
+
+export const bindMissionStrip = bindMetaBarEvents;
+
+/**
+ * Compact single-line in-game mission strip reclaiming vertical space on mobile.
+ */
+export function buildCompactMissionStripHtml(ui, scenarios, { mpLock = null, advPill = '' } = {}) {
+  const sc = (scenarios || []).find((s) => s.id === ui?.scenarioId) || ui?.game?.scenario;
+  const scName = sc?.name || 'Balanced Year';
+  const radarPill = buildRiskRadarPillHtml(ui?.game);
+  const lastChip = buildLastMonthChip(ui?.lastMonthResult);
+  const noticeHtml = ui?.sessionNotice
+    ? `<div class="mc-session-notice" id="gm-session-notice" role="status" aria-live="polite"><span>${escapeHtml(ui.sessionNotice)}</span><button type="button" class="mc-notice-dismiss" id="gm-notice-dismiss" aria-label="Dismiss notice">×</button></div>`
+    : '';
+  const rightAction = mpLock
+    ? `<span class="badge badge-neutral mp-mono" title="Locked to Live Room ${escapeHtml(mpLock.roomCode)} (Seed ${escapeHtml(String(mpLock.seed ?? ui?.seed ?? ''))})">ROOM ${escapeHtml(mpLock.roomCode)}</span>`
+    : `<button type="button" class="btn btn-sm" id="gm-open-menu" title="Open Game Menu to switch mode, scenario, or seed">${iconSvg('sliders', 14)} <span>Game Menu</span></button>`;
+  return `<div class="mission-strip" role="region" aria-label="Active mission status">
+    <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0">
+      <span class="badge badge-cobalt">${escapeHtml(scName)}</span>
+      <span class="badge badge-neutral tabular">Seed #${escapeHtml(String(ui?.seed ?? ''))}</span>
+      ${radarPill}${lastChip}${advPill}
+    </div>
+    <div style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0">${rightAction}</div>
+  </div>${noticeHtml}`;
 }

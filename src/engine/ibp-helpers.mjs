@@ -10,7 +10,7 @@ import { ALLOCATION_POLICIES, DEFAULT_CUSTOMER_PRIORITIES, allocateCustomerSuppl
 import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
 import { FAMILY_DRIVERS, MODEL_IDS } from './forecast-models.mjs';
 import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow, sumFamilyUnits } from './game-eval.mjs';
-import { NPI_GATES, PREPACK_MODES } from './portfolio-engine.mjs';
+import { NPI_GATES, PREPACK_MODES, SKU_REINTRO_MAX_PCT_PER_MO } from './portfolio-engine.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 import { getShockForMonth } from './shocks.mjs';
 import { PUSHBACK_IDS, evaluateSupplyConstraints } from './supply-network.mjs';
@@ -44,6 +44,7 @@ export function createActor(scenario, onHandTotal) {
     initialInflow: onHandTotal + initialPipeline, cumOrdered: 0, cumTrimmed: 0,
     cumRevenueEur: 0, cumEbtEur: 0, cumDemand: 0, cumStockouts: 0, cumSold: 0, cumLiquidated: 0,
     cumMoved: 0, cumCo2Kg: 0, cumChurnTaxEur: 0, cumSlaChargebacksEur: 0, cumCustomerAdvantageEur: 0,
+    committedTailCutPct: 0, cumReintroFeeEur: 0, cumMissedBreakoutUnits: 0, cumMissedBreakoutEur: 0, sleeperHits: [],
     peakWorkingCapitalEur: 0, peakHubUtilPct: 0,
     monthlyLog: [], decisionLog: [], vintage: createVintageTracker(),
   };
@@ -54,6 +55,7 @@ export function cloneActor(a) {
     ...a, onHandByFamily: { ...a.onHandByFamily },
     pipelineByFamily: Object.fromEntries(FAMILY_IDS.map((f) => [f, [...a.pipelineByFamily[f]]])),
     monthlyLog: [...a.monthlyLog], decisionLog: [...a.decisionLog],
+    sleeperHits: (a.sleeperHits || []).map((h) => ({ ...h })),
     vintage: { cycles: a.vintage.cycles.map((c) => ({ ...c })) },
   };
 }
@@ -99,7 +101,8 @@ export function pickBotDecision(game, actor, shock) {
     hubShiftPct: 18, pullForwardPct: 14,
     markdownAction: game.monthIndex === 11 && sumFamilyUnits(actor.onHandByFamily) > 42_000 ? 'targeted' : 'hold',
     shockOptionId: shockOpt?.id || null,
-    tailCutPct: 14, npiGate: shock ? 'phased_focus' : 'full_launch',
+    tailCutPct: Math.max(14, Math.max(0, (actor.committedTailCutPct || 0) - SKU_REINTRO_MAX_PCT_PER_MO)),
+    npiGate: shock ? 'phased_focus' : 'full_launch',
     prepackRatio: 'balanced_packs', customerPolicy: 'pocket_margin_lp',
   };
 }

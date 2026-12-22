@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SCENARIOS } from '../src/engine/shocks.mjs';
 import { createIbpGame, getDefaultMonthDecision, commitIbpMonth } from '../src/engine/ibp-cycle.mjs';
-import { createSessionStore, formatRunMonthLabel } from '../src/ui/run-sessions.mjs';
+import { createSessionStore, formatRunMonthLabel, buildCompactMissionStripHtml } from '../src/ui/run-sessions.mjs';
 
 function makeMemoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -83,4 +83,23 @@ test('completed run badge displays checkmark and corrupt JSON fails safely', () 
   emptyStore.save({ scenarioId: 'balanced_year', seed: 2026, game: g, decision: {}, stage: 5 });
   assert.equal(emptyStore.getBadge('balanced_year', 'red_sea_crisis'), '✓');
   assert.equal(formatRunMonthLabel(g), 'Done');
+});
+
+test('buildCompactMissionStripHtml renders Game Menu, Seed, Risk Radar, and handles mpLock', () => {
+  const g = createIbpGame({ scenarioId: 'balanced_year', seed: 2026 });
+  const soloHtml = buildCompactMissionStripHtml({ scenarioId: 'balanced_year', seed: 2026, game: g, lastMonthResult: null, sessionNotice: '' }, SCENARIOS);
+  assert.ok(soloHtml.includes('class="mission-strip"'));
+  assert.ok(soloHtml.includes('id="gm-open-menu"'));
+  assert.ok(soloHtml.includes('Seed #2026'));
+  assert.ok(soloHtml.includes('Balanced Year'));
+  assert.ok(soloHtml.includes('risk-radar-pill'));
+
+  const mpHtml = buildCompactMissionStripHtml(
+    { scenarioId: 'balanced_year', seed: 2026, game: g, lastMonthResult: null, sessionNotice: '' },
+    SCENARIOS,
+    { mpLock: { roomCode: 'K7M4P2', seed: 2026 }, advPill: '<span class="adv-active-pill">-15% SKUs</span>' },
+  );
+  assert.ok(!mpHtml.includes('id="gm-open-menu"'));
+  assert.ok(mpHtml.includes('ROOM K7M4P2'));
+  assert.ok(mpHtml.includes('-15% SKUs'));
 });

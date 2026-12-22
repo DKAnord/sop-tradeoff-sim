@@ -29,8 +29,8 @@ export const IBP_RESEARCH_NOTES = frz({
   whale_curve_portfolio: mkNote('whale_curve_portfolio', 'Whale Curves & SKU Complexity',
     'SKU Profitability Whale Curves & Assortment Complexity',
     'Kaplan & Narayanan 2001; Fisher 1997',
-    'Activity-based costing shows the top 20% of SKUs generate 150–200% of operating profit while the bottom 20–30% long tail erodes 50–100% via line setups, forecast WAPE noise, and markdowns.',
-    'Prune 12–20% low-velocity tail SKUs (retaining ~98% demand via halo substitution) to cut WAPE noise, factory changeovers, and DC pick congestion.'),
+    'Activity-based costing shows the top 20% of SKUs generate 150–200% of operating profit while the bottom 20–30% long tail erodes 50–100% via line setups, forecast WAPE noise, and markdowns. Delisting carries a forward commitment ratchet (max 4% / ~48 SKUs re-onboardable/mo at €2.5k/% setup fee) and asymmetric sleeper-breakout tail optionality.',
+    'Prune 12–20% low-velocity tail SKUs (retaining ~98% demand via halo substitution) while respecting prior-cut lock-in and keeping tail optionality against seasonal breakout sleepers.'),
   tailored_base_surge: mkNote('tailored_base_surge', 'Tailored Base-Surge & Shadow Pricing',
     'Tailored Base-Surge Dual Sourcing & Bottleneck Shadow Pricing',
     'Allon & Van Mieghem 2010; Cachon & Terwiesch',
@@ -244,14 +244,22 @@ export function buildDecisionContext(game, preview = null, decision = null) {
   const polShort = ALLOCATION_POLICY_CATALOG[dec.customerPolicy]?.shortLabel || MARKDOWN_ACTIONS[dec.markdownAction]?.label || 'Fair Share';
   const mdlShort = preview.selectedModel.shortName || preview.selectedModel.name;
 
+  const pfFloor = Number(pf.minAllowedTailCutPct || 0);
+  const pfReintroFee = Math.round(Number(pf.reintroSetupFeeEur || 0));
+  const pfSleeperRisk = round(Number(pf.sleeperMissRiskPct || 0), 1);
+  const pfExtraParts = [];
+  if (pfFloor > 0) pfExtraParts.push(`ratchet floor ${pfFloor}%`);
+  if (pfReintroFee > 0) pfExtraParts.push(`${fmtEurShort(pfReintroFee)} re-intro fee`);
+  if (pfSleeperRisk > 0) pfExtraParts.push(`${pfSleeperRisk.toFixed(1)}% sleeper risk`);
+  const pfExtraSuffix = pfExtraParts.length ? ` · ${pfExtraParts.join(' · ')}` : '';
   const cards = {
     portfolio: {
       id: 'portfolio', stage: 1, noteId: 'whale_curve_portfolio',
       tone: pf.sweetSpotStatus === 'optimal_zone' ? 'good' : pf.sweetSpotStatus === 'over_pruned' ? 'risk' : 'warn',
       badge: `${pf.activeSkuCount.toLocaleString('en-US')} SKUs · ${pf.sweetSpotStatus === 'optimal_zone' ? 'Pareto Zone' : pf.sweetSpotStatus === 'over_pruned' ? 'Over-Pruned' : 'Unpruned Tail'}`,
-      liveContext: pf.tailCutPct === 0 ? '1,200 active SKUs carry full setup, WAPE noise & pick load (€0 complexity saved).'
-        : `${pf.tailCutPct}% tail cut (${pf.activeSkuCount.toLocaleString('en-US')} SKUs) saves ${fmtEurShort(pf.complexityCostSavedEur)}/mo & ${pf.wapeDeltaPp.toFixed(2)} pp WAPE.`,
-      ruleOfThumb: 'Prune 12–20% long-tail SKUs (960–1,056 active) to retain ~98% demand while relieving mill & DC bottlenecks.',
+      liveContext: pf.tailCutPct === 0 ? `1,200 active SKUs carry full setup, WAPE noise & pick load (€0 complexity saved, ${pfSleeperRisk.toFixed(1)}% sleeper risk${pfReintroFee > 0 ? `, ${fmtEurShort(pfReintroFee)} re-intro fee` : ''}).`
+        : `${pf.tailCutPct}% tail cut (${pf.activeSkuCount.toLocaleString('en-US')} SKUs) saves ${fmtEurShort(pf.complexityCostSavedEur)}/mo & ${pf.wapeDeltaPp.toFixed(2)} pp WAPE${pfExtraSuffix}.`,
+      ruleOfThumb: 'Prune 12–20% long-tail SKUs (960–1,056 active) — max 4%/mo re-onboarding at €2.5k/% setup fee; cuts past 20% spike sleeper-breakout miss risk.',
     },
     demand: {
       id: 'demand', stage: 3, noteId: 'fva_debiasing', tone: commercialTone,
@@ -299,7 +307,7 @@ export function buildDecisionContext(game, preview = null, decision = null) {
   };
 
   const roleContextBySeat = {
-    portfolio: { headline: `${pf.activeSkuCount.toLocaleString('en-US')} SKUs (${pf.tailCutPct}% pruned) · ${fmtEurShort(pf.complexityCostSavedEur)}/mo saved`, horizonCue: windowCallout, guardrail: cards.portfolio.ruleOfThumb, noteId: 'whale_curve_portfolio' },
+    portfolio: { headline: `${pf.activeSkuCount.toLocaleString('en-US')} SKUs (${pf.tailCutPct}% pruned${pfFloor > 0 ? `, floor ${pfFloor}%` : ''}) · ${fmtEurShort(pf.complexityCostSavedEur)}/mo saved${pfReintroFee > 0 ? ` · -${fmtEurShort(pfReintroFee)} re-intro` : ''} · ${pfSleeperRisk.toFixed(1)}% sleeper risk`, horizonCue: windowCallout, guardrail: cards.portfolio.ruleOfThumb, noteId: 'whale_curve_portfolio' },
     sales: { headline: `Field ask ${fmtSignedPct(askDeltaPct, 1)} vs ${mdlShort} · ${coverBadge}`, horizonCue: windowCallout, guardrail: cards.demand.ruleOfThumb, noteId: 'fva_debiasing' },
     operations: { headline: `Mill ${Math.round(c.factoryUtilPct)}% · Peak DC ${Math.round(c.basePeakHubUtilPct)}% pre-flex · ${coverBadge}`, horizonCue: windowCallout, guardrail: cards.ops_stance.ruleOfThumb, noteId: 'time_fences_bullwhip' },
     logistics: { headline: `${availableWosWeeks.toFixed(1)}w avail cover · ${effLeadDays}d ocean · ${pm.co2Tonnes.toFixed(1)} / 82t CO₂e`, horizonCue: windowCallout, guardrail: cards.air_mode.ruleOfThumb, noteId: 'tailored_base_surge' },

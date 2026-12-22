@@ -20,7 +20,7 @@ import {
   computeUnifiedTrust, createActor, evaluatePlanPhysics, normalizeDecision, pickBotDecision,
   reconcilePushbackOptions, resolveRealizedDemand,
 } from './ibp-helpers.mjs';
-import { evaluatePortfolioPolicy } from './portfolio-engine.mjs';
+import { evaluatePortfolioPolicy, evaluateSleeperBreakout } from './portfolio-engine.mjs';
 import { buildScenarioRunSchedule } from './probabilistic-run.mjs';
 import { clamp, round } from './rng.mjs';
 import { getScenario, getShockForMonth } from './shocks.mjs';
@@ -59,6 +59,8 @@ function evalStagePreview(game, actor, arena, shock, rawDecision, includeDebate)
   const portfolio = evaluatePortfolioPolicy({
     tailCutPct: decision.tailCutPct, npiGate: decision.npiGate, prepackRatio: decision.prepackRatio,
     baseDemandByFamily: rawConsensus.consensusByFamily,
+    priorCommittedCutPct: actor.committedTailCutPct || 0,
+    seed: game.seed, monthIdx: game.monthIndex, scenarioId: game.scenario.id,
   });
   const {
     arena: scaledArena, selectedModel, salesInputs, consensus: baseConsensus, statByFamily, salesByFamily,
@@ -142,7 +144,7 @@ export function getDefaultMonthDecision(game) {
     modelId: arena.recommendedModelId, salesWeightPct: 40, familyWeights: {}, autoDebias: false,
     auditedIds: [], opsResponseId: null, airChasePct: 0, hubShiftPct: 0,
     pullForwardPct: 0, markdownAction: 'hold', shockOptionId: shock?.options[0]?.id ?? null,
-    tailCutPct: 0, npiGate: 'full_launch', prepackRatio: 'balanced_packs',
+    tailCutPct: Math.round(game.human?.committedTailCutPct || 0), npiGate: 'full_launch', prepackRatio: 'balanced_packs',
     customerPolicy: 'fair_share', customerPriorities: { ...DEFAULT_CUSTOMER_PRIORITIES },
   };
 }
@@ -257,9 +259,37 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
   if (realized.workingCapitalEur > actor.peakWorkingCapitalEur) actor.peakWorkingCapitalEur = realized.workingCapitalEur;
   if (constraints.peakHubUtilPct > actor.peakHubUtilPct) actor.peakHubUtilPct = constraints.peakHubUtilPct;
 
+  const effDecision = portfolio.tailCutPct !== decision.tailCutPct
+    ? { ...decision, tailCutPct: portfolio.tailCutPct }
+    : decision;
+  const rawSleeper = evaluateSleeperBreakout({
+    seed: game.seed, monthIdx: m, scenarioId: game.scenario.id,
+    tailCutPct: portfolio.tailCutPct, priorCommittedCutPct: actorIn.committedTailCutPct || 0,
+  });
+  const missedBreakout = {
+    occurred: rawSleeper.occurred,
+    captured: rawSleeper.captured,
+    title: rawSleeper.title,
+    cutThresholdPct: rawSleeper.cutThresholdPct,
+    lostUnits: rawSleeper.lostUnits,
+    missedMarginEur: rawSleeper.missedMarginEur,
+    capturedUnits: rawSleeper.capturedUnits,
+    bonusMarginEur: rawSleeper.bonusMarginEur,
+    lockedOutByPriorCut: rawSleeper.lockedOutByPriorCut,
+  };
+  actor.committedTailCutPct = portfolio.tailCutPct;
+  actor.cumReintroFeeEur = (actor.cumReintroFeeEur || 0) + (portfolio.reintroSetupFeeEur || 0);
+  if (missedBreakout.occurred) {
+    actor.sleeperHits.push({ monthIdx: m, month: MONTH_NAMES[m], ...missedBreakout });
+    if (!missedBreakout.captured) {
+      actor.cumMissedBreakoutUnits = (actor.cumMissedBreakoutUnits || 0) + missedBreakout.lostUnits;
+      actor.cumMissedBreakoutEur = (actor.cumMissedBreakoutEur || 0) + missedBreakout.missedMarginEur;
+    }
+  }
+
   const actualTotal = sumFamilyUnits(actualByFam);
   const decEntry = buildDecisionPostMortem({
-    monthIdx: m, decision, consensus, constraints, multiConstraints, projectedMetrics, realized, actualByFam,
+    monthIdx: m, decision: effDecision, consensus, constraints, multiConstraints, projectedMetrics, realized, actualByFam,
   });
   const topBottleneck = multiConstraints.topBottleneck?.shortLabel || null;
   const monthEntry = {
@@ -267,14 +297,16 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     statTotal: sumFamilyUnits(statByFamily), consensusTotal: consensus.totalConsensusUnits, actualTotal,
     ebtEur: realized.ebtEur, revenueEur: realized.revenueEur, workingCapitalEur: realized.workingCapitalEur,
     serviceLevelPct: realized.serviceLevelPct, co2Tonnes: realized.co2Tonnes, peakHubUtilPct: constraints.peakHubUtilPct,
-    airChasePct: decision.airChasePct, airOrder: constraints.totalAirUnits, churnTaxEur: vEntry.lateChurnTaxEur,
-    autoDebias: decision.autoDebias, biasWarningPct: consensus.biasWarningPct,
+    airChasePct: effDecision.airChasePct, airOrder: constraints.totalAirUnits, churnTaxEur: vEntry.lateChurnTaxEur,
+    autoDebias: effDecision.autoDebias, biasWarningPct: consensus.biasWarningPct,
     weightedAbsBiasPct: consensus.weightedAbsBiasPct, maxAbsFamilyBiasPct: consensus.maxAbsFamilyBiasPct,
     familyBiasById: consensus.familyBiasById, biasSeverity: consensus.biasSeverity,
-    opsResponseId: decision.opsResponseId, trustDelta: consensus.trustDelta, opsTrustDelta,
+    opsResponseId: effDecision.opsResponseId, trustDelta: consensus.trustDelta, opsTrustDelta,
     slaChargebackEur: realized.slaChargebackEur, policyAdvantageEur: realized.policyAdvantageEur,
-    activeSkuCount: portfolio.activeSkuCount, tailCutPct: decision.tailCutPct,
-    npiGate: decision.npiGate, prepackRatio: decision.prepackRatio, customerPolicy: decision.customerPolicy,
+    activeSkuCount: portfolio.activeSkuCount, tailCutPct: effDecision.tailCutPct,
+    reintroSetupFeeEur: portfolio.reintroSetupFeeEur || 0,
+    missedBreakoutEur: missedBreakout.occurred && !missedBreakout.captured ? missedBreakout.missedMarginEur : 0,
+    npiGate: effDecision.npiGate, prepackRatio: effDecision.prepackRatio, customerPolicy: effDecision.customerPolicy,
     topBottleneck, bindingCount: multiConstraints.bindingCount, trust: actor.trust,
   };
   actor.monthlyLog.push(monthEntry);
@@ -285,15 +317,16 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     stockoutUnits: realized.stockoutUnits, liquidatedUnits: realized.liquidatedUnits,
     trustBefore: actorIn.trust, shockTitle: shock ? shock.title : null,
     shockOptionLabel: shockOpt?.label ?? null, modelName: selectedModel.name,
-    opsResponseLabel: decision.opsResponseId ? (OPS_LABELS[decision.opsResponseId] ?? null) : null,
-    autoDebias: Boolean(decision.autoDebias), salesWeightPct: decision.salesWeightPct,
+    opsResponseLabel: effDecision.opsResponseId ? (OPS_LABELS[effDecision.opsResponseId] ?? null) : null,
+    autoDebias: Boolean(effDecision.autoDebias), salesWeightPct: effDecision.salesWeightPct,
     monthGrossFvaEur: realizedVintage?.grossFvaEur ?? 0, monthNetFvaEur: realizedVintage?.netFvaEur ?? 0,
     slaChargebackEur: realized.slaChargebackEur, policyAdvantageEur: realized.policyAdvantageEur,
-    activeSkuCount: portfolio.activeSkuCount, tailCutPct: decision.tailCutPct,
-    npiGate: decision.npiGate, prepackRatio: decision.prepackRatio, customerPolicy: decision.customerPolicy,
+    activeSkuCount: portfolio.activeSkuCount, tailCutPct: effDecision.tailCutPct,
+    reintroSetupFeeEur: portfolio.reintroSetupFeeEur || 0, missedBreakout,
+    npiGate: effDecision.npiGate, prepackRatio: effDecision.prepackRatio, customerPolicy: effDecision.customerPolicy,
     topBottleneck, bindingCount: multiConstraints.bindingCount,
   };
-  return { actor, decision, monthEntry, decEntry, meta };
+  return { actor, decision: effDecision, monthEntry, decEntry, meta };
 }
 
 /** Commit one IBP month immutably alongside the Shadow Integrated OR Bot */

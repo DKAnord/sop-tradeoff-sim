@@ -8,12 +8,12 @@ An interactive, zero-dependency, browser-first **Integrated Business Planning (I
 
 ---
 
-## Dual Play Style: 1-Screen Executive Simple Mode + 6-Stage Enterprise IBP Workbench
+## Dual Play Style: Begin Game Launchpad, 1-Screen Executive Mode + 6-Stage IBP Workbench
 
-ChainCraft boots directly into the **12-Month IBP Game** in **1-Screen Executive (Simple) Mode** so any player can steer a €24M European consumer goods business inside 10 seconds — while keeping a full **6-Stage Enterprise IBP Workbench** one click away.
+ChainCraft boots into the **Begin Game Mission Setup Launchpad** (skipped automatically on `?room=` invite links) with a conditional **Resume Run** banner, 4 pre-selected play styles (*Solo Control Tower*, *5-Seat Functional Role-Play*, *Live Head-to-Head Arena*, *Pareto Trade-Off Sandbox*), scenario/seed pickers, and a 1-tap start into **Executive (Simple) Mode** or the **6-Stage Enterprise IBP Workbench** — return anytime via the compact in-game **Game Menu** button.
 
 1. **1-Screen Executive (Simple) Cockpit (Default):**
-   - Fits above the `1440×900` desktop fold (even during active 3-option supply shocks and live Multiplayer Arena rounds): pick a scenario, scan the **Risk Radar** disruption-odds pill, roll a fresh probabilistic **New Run** or **Replay Seed**, and scan the live **Situation & Rolling Horizon Strip** (*Stock Cover WOS*, *M+1..M+2 Seasonal Ramp & Lead-Time Lookahead*, *Commercial Pitch & FVA Credibility*, and *Supply Bottleneck & Time-Fence Governance*).
+   - Fits above the `1440×900` desktop fold (even during active 3-option supply shocks and live Multiplayer Arena rounds): a compact **Mission Strip** shows the scenario, seed, **Risk Radar** disruption-odds pill, **Last Month** recap chip, active 6-Stage rules, and **Game Menu** button above the live **Situation & Rolling Horizon Strip** (*Stock Cover WOS*, *M+1..M+2 Seasonal Ramp & Lead-Time Lookahead*, *Commercial Pitch & FVA Credibility*, and *Supply Bottleneck & Time-Fence Governance*).
    - Make **4 contextualized executive calls**:
      1. *Demand Review (Stat ↔ Sales Consensus & Auto-Debias)* with live stakeholder bias/credibility context.
      2. *Mode Split: Ocean Base (`0%` default) vs. Air-Bridge Surge (`0–40%`)* guided by available Weeks-of-Supply (`WOS`) cover and stockout exposure.
@@ -22,7 +22,7 @@ ChainCraft boots directly into the **12-Month IBP Game** in **1-Screen Executive
    - **Month-End Actuals Reveal & Zero-Slice Causal Breakdown:** Committing each month opens an animated closing recap with pinned top KPIs (*Actual EBT*, *Fill Rate & Hub Peak*, *Freight CO₂e & Late-Churn*, *Trust & Stockouts*), a hotkeyed (`1` / `2`) **Segmented View Switcher** in Role-Play and Live Arena modes, a *"Who Was Right?"* forecast race, YTD EBT sparkline, and a 2-column **Decision Impact Breakdown** (*What Helped (+)* vs. *What Hurt (-)*).
 2. **Full 6-Stage Enterprise IBP Workbench (`Go Deeper: 6-Stage IBP`):**
    - Top-of-stage **Decision Context & Research Backing** cards plus a persistent **Sticky Live Plan Ticker & Stage Footer** updating `Plan EBT`, `Budget Δ`, `Fill %`, `WOS Cover`, `Top Constraint Shadow €/u`, and `Trust` at 60fps across all 6 stages:
-   - **Stage 1 — Portfolio & SKU Rationalization:** Prune the `1,200`-SKU 80/20 assortment tail (`0–35%` cut; `12%–20%` Pareto sweet spot), set the **NPI Hero Capsule Gate**, and choose **Master-Carton Pre-Pack Standardization**.
+   - **Stage 1 — Portfolio & SKU Rationalization:** Prune the `1,200`-SKU 80/20 assortment tail (`0–35%` cut; `12%–20%` Pareto sweet spot) under a **Forward SKU Ratchet & Sleeper Optionality** rule (max `+4%/mo` re-onboarding with setup fees, plus seasonal breakout SKU upside/forfeiture risk), set the **NPI Hero Capsule Gate**, and choose **Master-Carton Pre-Pack Standardization**.
    - **Stage 2 — Statistical Model Fit Arena:** Compare 5 forecasting models (*Seasonal Naive*, *Holt-Winters ETS*, *Damped Trend*, *Driver-Regressed ML*, *Inverse-WAPE Ensemble*) with live WAPE, Bias, Gross FVA, SKU-pruning WAPE bonus, and P10–P50–P90 fan chart.
    - **Stage 3 — Sales Consensus & Bias Audit:** Audit commercial stakeholder proposals (`VP Retail & Wholesale`, `Head of D2C E-Com`, `Key Account Lead`), detect opposing family bias masking, apply **Auto-Debias**, or override consensus weights per product family.
    - **Stage 4 — Supply Network, 5-Constraint Shadow-Price Tower & Ops Stance:** Inspect the interactive 4-tier Supply Chain Graph alongside the **5-Constraint Binding & Shadow-Price Tower** (*Tier-2 Material Quota*, *Factory Line Hours*, *Regional DC Pallet Slots*, *DC Pick-Pack Wave Labor*, *Working Capital & Green Corridor Covenant*), tune Hub Shift % & Pull-Forward %, and select among the 5 capacity postures.

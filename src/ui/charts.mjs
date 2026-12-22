@@ -217,6 +217,19 @@ export function renderTrajectoryChart(container, monthly, titleLabel = 'Your Pla
   bindTooltip(container);
 }
 
+const SHORT_MONTH_MAP = {
+  jan: 'Ja', feb: 'Fe', mar: 'Ma', apr: 'Ap', may: 'My', jun: 'Jn',
+  jul: 'Jl', aug: 'Au', sep: 'Se', oct: 'Oc', nov: 'No', dec: 'De',
+};
+const SHORT_MONTH_LIST = ['Ja', 'Fe', 'Ma', 'Ap', 'My', 'Jn', 'Jl', 'Au', 'Se', 'Oc', 'No', 'De'];
+
+function toShortMonthTick(label, idx, total) {
+  const key = String(label || '').trim().slice(0, 3).toLowerCase();
+  if (SHORT_MONTH_MAP[key]) return SHORT_MONTH_MAP[key];
+  if (total === 12 && SHORT_MONTH_LIST[idx]) return SHORT_MONTH_LIST[idx];
+  return String(label || `M${idx + 1}`).slice(0, 2);
+}
+
 /**
  * Forecast Arena P10–P50–P90 Confidence Fan Chart with Actuals & Sales Override marker.
  */
@@ -249,72 +262,88 @@ export function renderForecastFanChart(container, { bandByMonth = [], selectedMo
   if (salesMode === 'horizon') allVals.push(...bandByMonth.map((b) => b.p50 * salesRatio));
   const [yMinRaw, yMaxRaw] = paddedExtent(allVals, 0.14);
   const yMin = Math.max(0, yMinRaw), yMax = Math.max(yMin + 5000, yMaxRaw);
+  const hasActuals = actualByIdx.some((v) => v != null);
+  const hasNaive = bandByMonth.some((b) => naiveVal(b) != null);
 
-  const W = 560, H = 264;
-  const pad = { top: 30, right: 18, bottom: 36, left: 54 };
-  const plotW = W - pad.left - pad.right, plotH = H - pad.top - pad.bottom;
-  const sx = (i) => pad.left + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
-  const sy = linearScale(yMin, yMax, pad.top + plotH, pad.top);
+  const buildFanSvg = ({ cls, W, H, pad, labelFont, yFont, pillFont, pillW, shortTicks }) => {
+    const plotW = W - pad.left - pad.right, plotH = H - pad.top - pad.bottom;
+    const sx = (i) => pad.left + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+    const sy = linearScale(yMin, yMax, pad.top + plotH, pad.top);
 
-  let gridSvg = '';
-  for (let i = 0; i <= 4; i += 1) {
-    const val = yMin + ((yMax - yMin) * i) / 4, y = sy(val);
-    gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>` +
-      `<text x="${pad.left - 8}" y="${(i === 0 ? y - 2 : y + 4.5).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="13.3" class="tabular">${formatCompactUnits(val)}</text>`;
-  }
+    let gridSvg = '';
+    for (let i = 0; i <= 4; i += 1) {
+      const val = yMin + ((yMax - yMin) * i) / 4, y = sy(val);
+      gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>` +
+        `<text x="${pad.left - 6}" y="${(i === 0 ? y - 2 : y + 4.5).toFixed(1)}" text-anchor="end" fill="var(--ink-muted)" font-size="${yFont}" class="tabular">${formatCompactUnits(val)}</text>`;
+    }
 
-  const p90Pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy(b.p90).toFixed(1)}`);
-  const p10Rev = [...bandByMonth].reverse().map((b, i) => `${sx(n - 1 - i).toFixed(1)},${sy(b.p10).toFixed(1)}`);
-  const p75Pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy((b.p50 + b.p90) / 2).toFixed(1)}`);
-  const p25Rev = [...bandByMonth].reverse().map((b, i) => `${sx(n - 1 - i).toFixed(1)},${sy((b.p50 + b.p10) / 2).toFixed(1)}`);
-  const p50Pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy(b.p50).toFixed(1)}`).join(' ');
-  const naivePts = bandByMonth.map((b, i) => (naiveVal(b) != null ? `${sx(i).toFixed(1)},${sy(naiveVal(b)).toFixed(1)}` : null)).filter(Boolean).join(' ');
-  const actualPts = actualByIdx.map((v, i) => (v == null ? null : { x: sx(i), y: sy(v) })).filter(Boolean);
-  const actualDots = actualPts.map((pt) => `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="2.3" fill="var(--ink)"/>`).join('');
+    const p90Pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy(b.p90).toFixed(1)}`);
+    const p10Rev = [...bandByMonth].reverse().map((b, i) => `${sx(n - 1 - i).toFixed(1)},${sy(b.p10).toFixed(1)}`);
+    const p75Pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy((b.p50 + b.p90) / 2).toFixed(1)}`);
+    const p25Rev = [...bandByMonth].reverse().map((b, i) => `${sx(n - 1 - i).toFixed(1)},${sy((b.p50 + b.p10) / 2).toFixed(1)}`);
+    const p50Pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy(b.p50).toFixed(1)}`).join(' ');
+    const naivePts = bandByMonth.map((b, i) => (naiveVal(b) != null ? `${sx(i).toFixed(1)},${sy(naiveVal(b)).toFixed(1)}` : null)).filter(Boolean).join(' ');
+    const actualPts = actualByIdx.map((v, i) => (v == null ? null : { x: sx(i), y: sy(v) })).filter(Boolean);
+    const actualDots = actualPts.map((pt) => `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="2.3" fill="var(--ink)"/>`).join('');
 
-  let salesSvg = '';
-  if (salesMode === 'monthly') {
-    const px = sx(0), py = sy(salesNum), pillX = px + 6, pillY = 3;
-    const diam = `${px.toFixed(1)},${(py - 7).toFixed(1)} ${(px + 7).toFixed(1)},${py.toFixed(1)} ${px.toFixed(1)},${(py + 7).toFixed(1)} ${(px - 7).toFixed(1)},${py.toFixed(1)}`;
-    salesSvg = `<line x1="${px.toFixed(1)}" y1="25" x2="${px.toFixed(1)}" y2="${pad.top + plotH}" stroke="var(--amber)" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.7"/>` +
-      `<polygon points="${diam}" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.6" data-tip="${escapeHtml(`<strong>Current-Month Sales Input</strong><br/>Raw: ${fmtUnits(salesNum)} u`)}" aria-label="Sales input ${fmtUnits(salesNum)} units" tabindex="0" class="pareto-dot"/>` +
-      `<rect x="${pillX.toFixed(1)}" y="${pillY}" width="124" height="22" rx="11" fill="var(--amber-soft)" stroke="var(--amber-border)"/>` +
-      `<text x="${(pillX + 62).toFixed(1)}" y="${pillY + 15.5}" text-anchor="middle" fill="var(--amber-ink)" font-size="13.3" font-weight="700" class="tabular">Sales: ${formatCompactUnits(salesNum)}</text>`;
-  } else if (salesMode === 'horizon') {
-    const pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy(b.p50 * salesRatio).toFixed(1)}`).join(' ');
-    salesSvg = `<polyline fill="none" stroke="var(--amber)" stroke-width="2" stroke-dasharray="6 4" points="${pts}"/>` +
-      `<circle cx="${sx(n - 1).toFixed(1)}" cy="${sy(bandByMonth[n - 1].p50 * salesRatio).toFixed(1)}" r="4.5" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.5"/>`;
-  }
+    let salesSvg = '';
+    if (salesMode === 'monthly') {
+      const px = sx(0), py = sy(salesNum), pillX = Math.min(W - pad.right - pillW, px + 6), pillY = 2;
+      const diam = `${px.toFixed(1)},${(py - 7).toFixed(1)} ${(px + 7).toFixed(1)},${py.toFixed(1)} ${px.toFixed(1)},${(py + 7).toFixed(1)} ${(px - 7).toFixed(1)},${py.toFixed(1)}`;
+      salesSvg = `<line x1="${px.toFixed(1)}" y1="25" x2="${px.toFixed(1)}" y2="${pad.top + plotH}" stroke="var(--amber)" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.7"/>` +
+        `<polygon points="${diam}" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.6" data-tip="${escapeHtml(`<strong>Current-Month Sales Input</strong><br/>Raw: ${fmtUnits(salesNum)} u`)}" aria-label="Sales input ${fmtUnits(salesNum)} units" tabindex="0" class="pareto-dot"/>` +
+        `<rect x="${pillX.toFixed(1)}" y="${pillY}" width="${pillW}" height="23" rx="11.5" fill="var(--amber-soft)" stroke="var(--amber-border)"/>` +
+        `<text x="${(pillX + pillW / 2).toFixed(1)}" y="${pillY + 16}" text-anchor="middle" fill="var(--amber-ink)" font-size="${pillFont}" font-weight="700" class="tabular">Sales: ${formatCompactUnits(salesNum)}</text>`;
+    } else if (salesMode === 'horizon') {
+      const pts = bandByMonth.map((b, i) => `${sx(i).toFixed(1)},${sy(b.p50 * salesRatio).toFixed(1)}`).join(' ');
+      salesSvg = `<polyline fill="none" stroke="var(--amber)" stroke-width="2" stroke-dasharray="6 4" points="${pts}"/>` +
+        `<circle cx="${sx(n - 1).toFixed(1)}" cy="${sy(bandByMonth[n - 1].p50 * salesRatio).toFixed(1)}" r="4.5" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.5"/>`;
+    }
 
-  const xLabels = bandByMonth.map((b, i) => `<text x="${sx(i).toFixed(1)}" y="${pad.top + plotH + 21}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}" fill="var(--ink-muted)" font-size="13.3">${escapeHtml(b.label || `M${i + 1}`)}</text>`).join('');
-  const hoverDots = bandByMonth.map((b, i) => {
-    const tip = escapeHtml(
-      `<strong>${b.label || `M${i + 1}`} · ${selectedModelName}</strong><br/>` +
-      `P90: ${fmtUnits(b.p90)} · <b>P50: ${fmtUnits(b.p50)}</b> · P10: ${fmtUnits(b.p10)}<br/>` +
-      (naiveVal(b) != null ? `Seasonal Naive: ${fmtUnits(naiveVal(b))}<br/>` : '') +
-      (actualByIdx[i] != null ? `Prior Yr Actual: ${fmtUnits(actualByIdx[i])}` : '')
-    );
-    return `<circle cx="${sx(i).toFixed(1)}" cy="${sy(b.p50).toFixed(1)}" r="4" fill="var(--cobalt)" stroke="var(--surface)" stroke-width="1.6" data-tip="${tip}" aria-label="${escapeHtml(b.label || `M${i + 1}`)} P50 ${fmtUnits(b.p50)}" tabindex="0" class="pareto-dot"/>`;
-  }).join('');
+    const xLabels = bandByMonth.map((b, i) => {
+      const lbl = shortTicks ? toShortMonthTick(b.label, i, n) : (b.label || `M${i + 1}`);
+      return `<text x="${sx(i).toFixed(1)}" y="${pad.top + plotH + (shortTicks ? 22 : 21)}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}" fill="var(--ink-muted)" font-size="${labelFont}">${escapeHtml(lbl)}</text>`;
+    }).join('');
+    const hoverDots = bandByMonth.map((b, i) => {
+      const tip = escapeHtml(
+        `<strong>${b.label || `M${i + 1}`} · ${selectedModelName}</strong><br/>` +
+        `P90: ${fmtUnits(b.p90)} · <b>P50: ${fmtUnits(b.p50)}</b> · P10: ${fmtUnits(b.p10)}<br/>` +
+        (naiveVal(b) != null ? `Seasonal Naive: ${fmtUnits(naiveVal(b))}<br/>` : '') +
+        (actualByIdx[i] != null ? `Prior Yr Actual: ${fmtUnits(actualByIdx[i])}` : '')
+      );
+      return `<circle cx="${sx(i).toFixed(1)}" cy="${sy(b.p50).toFixed(1)}" r="${shortTicks ? 4.4 : 4}" fill="var(--cobalt)" stroke="var(--surface)" stroke-width="1.6" data-tip="${tip}" aria-label="${escapeHtml(b.label || `M${i + 1}`)} P50 ${fmtUnits(b.p50)}" tabindex="0" class="pareto-dot"/>`;
+    }).join('');
+
+    return `<svg class="chart-svg ${cls}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Forecast confidence fan chart for ${escapeHtml(selectedModelName)}">` +
+      `${gridSvg}` +
+      `<polygon points="${p90Pts.concat(p10Rev).join(' ')}" fill="var(--cobalt)" opacity="0.11"/>` +
+      `<polygon points="${p75Pts.concat(p25Rev).join(' ')}" fill="var(--cobalt)" opacity="0.16"/>` +
+      `${actualPts.length > 1 ? `<polyline fill="none" stroke="var(--ink)" stroke-width="2" points="${actualPts.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ')}"/>${actualDots}` : ''}` +
+      `${naivePts ? `<polyline fill="none" stroke="var(--amber-ink)" stroke-width="1.9" stroke-dasharray="5 4" opacity="0.88" points="${naivePts}"/>` : ''}` +
+      `<polyline fill="none" stroke="var(--cobalt)" stroke-width="2.6" stroke-linejoin="round" points="${p50Pts}"/>` +
+      `${xLabels}${hoverDots}${salesSvg}</svg>`;
+  };
+
+  const desktopSvg = buildFanSvg({
+    cls: 'fan-svg-desktop', W: 560, H: 264, pad: { top: 30, right: 18, bottom: 36, left: 54 },
+    labelFont: '13.3', yFont: '13.3', pillFont: '13.3', pillW: 124, shortTicks: false,
+  });
+  const mobileSvg = buildFanSvg({
+    cls: 'fan-svg-mobile', W: 410, H: 226, pad: { top: 30, right: 10, bottom: 32, left: 48 },
+    labelFont: '15.0', yFont: '14.8', pillFont: '14.6', pillW: 136, shortTicks: true,
+  });
 
   container.innerHTML = `
-    <div class="chart-wrap svg-scroll-x">
-      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Forecast confidence fan chart for ${escapeHtml(selectedModelName)}">
-        ${gridSvg}
-        <polygon points="${p90Pts.concat(p10Rev).join(' ')}" fill="var(--cobalt)" opacity="0.11"/>
-        <polygon points="${p75Pts.concat(p25Rev).join(' ')}" fill="var(--cobalt)" opacity="0.16"/>
-        ${actualPts.length > 1 ? `<polyline fill="none" stroke="var(--ink)" stroke-width="2" points="${actualPts.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ')}"/>${actualDots}` : ''}
-        ${naivePts ? `<polyline fill="none" stroke="var(--amber-ink)" stroke-width="1.9" stroke-dasharray="5 4" opacity="0.88" points="${naivePts}"/>` : ''}
-        <polyline fill="none" stroke="var(--cobalt)" stroke-width="2.6" stroke-linejoin="round" points="${p50Pts}"/>
-        ${xLabels}${hoverDots}${salesSvg}
-      </svg>
+    <div class="chart-wrap fan-chart-wrap">
+      ${desktopSvg}
+      ${mobileSvg}
       <div class="chart-tooltip" hidden></div>
     </div>
     <div class="chart-legend">
       <span class="legend-item"><span class="legend-swatch is-line" style="background:var(--cobalt)"></span>${escapeHtml(selectedModelName)} P50</span>
       <span class="legend-item"><span class="legend-swatch" style="background:var(--cobalt);opacity:0.35"></span>P10–P90 Fan</span>
-      ${actualPts.length ? '<span class="legend-item"><span class="legend-swatch is-line" style="background:var(--ink)"></span>Prior Yr Actuals</span>' : ''}
-      ${naivePts ? '<span class="legend-item"><span class="legend-swatch is-dashed" style="border-top-color:var(--amber-ink)"></span>Seasonal Naive</span>' : ''}
+      ${hasActuals ? '<span class="legend-item"><span class="legend-swatch is-line" style="background:var(--ink)"></span>Prior Yr Actuals</span>' : ''}
+      ${hasNaive ? '<span class="legend-item"><span class="legend-swatch is-dashed" style="border-top-color:var(--amber-ink)"></span>Seasonal Naive</span>' : ''}
       ${salesMode !== 'none' ? '<span class="legend-item"><span class="legend-swatch is-diamond" style="background:var(--amber)"></span>Sales Input (This Mo)</span>' : ''}
     </div>`;
   bindTooltip(container);

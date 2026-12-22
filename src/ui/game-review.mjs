@@ -122,6 +122,18 @@ export function renderBoardroomReview(
   const pSkus = Math.round(Number(p.avgActiveSkus ?? p.activeSkuCount ?? 1200));
   const bSkus = Math.round(Number(b.avgActiveSkus ?? b.activeSkuCount ?? 1200));
   const dSkus = pSkus - bSkus;
+  const sleeperHits = Array.isArray(gameState.human?.sleeperHits) ? gameState.human.sleeperHits : [];
+  const missedBreakoutEur = Math.round(Number(gameState.human?.cumMissedBreakoutEur) || 0);
+  const reintroFeeEur = Math.round(Number(gameState.human?.cumReintroFeeEur) || 0);
+  const capturedCount = sleeperHits.filter((h) => h?.captured).length;
+  const missedCount = sleeperHits.filter((h) => h && !h.captured).length;
+  const sleeperSummaryHtml = (missedBreakoutEur > 0 || sleeperHits.length > 0 || reintroFeeEur > 0)
+    ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+        ${missedBreakoutEur > 0 ? `<span class="badge badge-risk">Sleeper Breakouts Missed: ${missedCount || 1} (-${formatCompactEur(missedBreakoutEur, 1)})</span>` : ''}
+        ${capturedCount > 0 ? `<span class="badge badge-good">Sleepers Captured: ${capturedCount}</span>` : ''}
+        ${reintroFeeEur > 0 ? `<span class="badge badge-warn">SKU Re-Onboarding Fees: ${formatCompactEur(reintroFeeEur, 1)}</span>` : ''}
+      </div>`
+    : '';
   const fmtSlaVal = (sla) => (sla === 0 ? '€0' : formatCompactEur(sla, 2));
   const fmtSkuDelta = (diff) => (diff === 0 ? '0 SKUs' : `${diff > 0 ? '+' : ''}${diff.toLocaleString('en-US')} SKUs`);
   const rpActionsHtml = `${mpLocked && hasRoleplay ? `<button type="button" class="btn" id="rp-review-room-btn">${iconSvg('users', 15)} Invite / Seats</button>` : ''}${hasRoleplay && onRpExit ? `<button type="button" class="btn mp-btn-danger" id="rp-review-exit">${mpLocked ? 'Leave Room' : 'Exit Role-Play'}</button>` : ''}`;
@@ -148,6 +160,7 @@ export function renderBoardroomReview(
         <div style="flex:1 1 220px;min-width:0">
           <h2 class="page-title" style="font-size:1.32rem" id="rev-archetype">${escapeHtml(r.archetype)}</h2>
           <p class="page-lead" style="margin-top:4px">${escapeHtml(r.archetypeTagline)}</p>
+          ${sleeperSummaryHtml}
         </div>
         <div style="text-align:right">
           <div style="font-size:0.8rem;color:var(--ink-muted);font-weight:700;letter-spacing:0.04em">BALANCED SCORE</div>

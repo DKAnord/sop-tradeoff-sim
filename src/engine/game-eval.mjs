@@ -196,12 +196,13 @@ export function computeMonthPnl({
   const complexitySavedEur = Math.round(portfolio?.complexityCostSavedEur || 0);
   const handlingCostDeltaEur = Math.round(salesTotal * Number(portfolio?.handlingDeltaPerUnitEur || 0));
   const pickOvertimeCostEur = Math.round(multiConstraints?.pickOvertimeCostEur || 0);
+  const reintroSetupFeeEur = Math.round(portfolio?.reintroSetupFeeEur || 0);
   const caTotals = customerAllocation?.totals;
   const slaChargebackEur = Math.round(caTotals?.slaChargebackEur || 0);
   const policyAdvantageEur = Math.round(caTotals?.policyAdvantageEur || 0);
   const fairShareSlaEur = Math.round(caTotals?.fairShareSlaChargebackEur || 0);
   const customerNetBenefitEur = caTotals ? (policyAdvantageEur - fairShareSlaEur) : 0;
-  const portfolioCtsNetCostEur = handlingCostDeltaEur + pickOvertimeCostEur - complexitySavedEur - customerNetBenefitEur;
+  const portfolioCtsNetCostEur = handlingCostDeltaEur + pickOvertimeCostEur + reintroSetupFeeEur - complexitySavedEur - customerNetBenefitEur;
 
   const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur
     - stockoutPenaltyEur - liquidationLossEur - churnAndOpsEur - portfolioCtsNetCostEur - FIXED_OPEX_EUR;
@@ -215,7 +216,7 @@ export function computeMonthPnl({
     demandUnits: win.demandTotal, stockoutUnits: Math.round(stockoutTotal), liquidatedUnits: Math.round(liquidated),
     endOnHand: Math.round(endOnHand), workingCapitalEur, revenueEur, cogsEur, freightEur, carbonCostEur,
     holdingEur, stockoutPenaltyEur, liquidationLossEur, lateChurnTaxEur, opsResponseCostEur, shockFeeEur,
-    churnAndOpsEur, complexitySavedEur, handlingCostDeltaEur, pickOvertimeCostEur,
+    churnAndOpsEur, complexitySavedEur, handlingCostDeltaEur, pickOvertimeCostEur, reintroSetupFeeEur,
     slaChargebackEur, policyAdvantageEur, portfolioCtsNetCostEur,
     activeSkuCount: portfolio?.activeSkuCount ?? 1200, fixedOpexEur: FIXED_OPEX_EUR,
     ebtEur, ebtMarginPct: round(ebtMarginPct, 2), serviceLevelPct, co2Tonnes, co2PerUnitKg,

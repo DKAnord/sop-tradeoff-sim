@@ -254,13 +254,26 @@ function resolveAttribution(r) {
   return (raw && Array.isArray(raw.positives) && raw.positives.length > 0) ? raw : buildLegacyAttribution(r);
 }
 
+function buildSleeperCalloutHtml(r) {
+  const mb = r?.missedBreakout;
+  if (!mb?.occurred) return '';
+  const title = escapeHtml(mb.title || 'Seasonal Breakout SKU');
+  if (mb.captured) {
+    const val = formatCompactEur(mb.bonusMarginEur ?? 0, 1);
+    return `<div class="mc-takeaway-bar" style="margin-top:8px;border-color:var(--primary-border);background:var(--primary-soft)" role="status"><p class="mc-takeaway-copy" style="color:var(--ink)"><strong>Captured Sleeper:</strong> &ldquo;${title}&rdquo; (+${escapeHtml(val)} upside kept)</p><span class="badge badge-good">Cut &lt; ${Math.round(mb.cutThresholdPct ?? 0)}%</span></div>`;
+  }
+  const val = formatCompactEur(mb.missedMarginEur ?? 0, 1);
+  const lockNote = mb.lockedOutByPriorCut ? ' · Locked out by prior cut' : '';
+  return `<div class="mc-takeaway-bar" style="margin-top:8px;border-color:var(--crimson-border);background:var(--crimson-soft)" role="status"><p class="mc-takeaway-copy" style="color:var(--ink)"><strong>Missed Sleeper:</strong> &ldquo;${title}&rdquo; (-${escapeHtml(val)} option forfeited${escapeHtml(lockNote)})</p><span class="badge badge-risk">Cut &ge; ${Math.round(mb.cutThresholdPct ?? 0)}%</span></div>`;
+}
+
 export function buildTakeawayBarHtml(r, attrOverride = null) {
   const attr = attrOverride || resolveAttribution(r);
   const p = r.player || {};
   const decId = r.decisionPostMortem?.id || p.decId || `DEC-${String((r.monthIdx ?? 0) + 1).padStart(2, '0')}`;
   const decPill = `${decId} · Plan ${formatCompactEur(r.planEbtEur, 2)} → Actual ${formatCompactEur(p.ebtEur, 2)} (${formatSignedEur(r.ebtDeltaVsPlanEur)})`;
   const takeaway = attr.headlineTakeaway || r.decisionPostMortem?.note || 'Closed-loop monthly actuals reconciled against plan.';
-  return `<div class="mc-takeaway-bar" style="--mc-delay:390ms"><p class="mc-takeaway-copy"><strong>Key Takeaway:</strong> ${escapeHtml(takeaway)}</p><span class="mc-dec-pill">${escapeHtml(decPill)}</span></div>`;
+  return `<div class="mc-takeaway-bar" style="--mc-delay:390ms"><p class="mc-takeaway-copy"><strong>Key Takeaway:</strong> ${escapeHtml(takeaway)}</p><span class="mc-dec-pill">${escapeHtml(decPill)}</span></div>${buildSleeperCalloutHtml(r)}`;
 }
 
 export function buildAttributionSection(r) {

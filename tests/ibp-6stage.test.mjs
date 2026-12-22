@@ -102,7 +102,7 @@ test('full 12-month 6-stage playthrough across all 4 scenarios maintains zero-pl
       const res = commitIbpMonth(game, decision);
       const mr = res.monthResult;
       assert.ok(mr);
-      assert.equal(mr.tailCutPct, decision.tailCutPct);
+      assert.equal(mr.tailCutPct, preview.portfolio.tailCutPct);
       assert.equal(mr.customerPolicy, decision.customerPolicy);
       assert.equal(mr.activeSkuCount, preview.portfolio.activeSkuCount);
       assert.equal(typeof mr.bindingCount, 'number');

@@ -51,6 +51,39 @@ const SHORT_COMPACT_LABELS = {
   retail: 'Retail',
 };
 
+const SHORT_MOBILE_LABELS = {
+  asia_mill: 'Asia Mill',
+  nearshore_plant: 'Nearshore',
+  ocean_lane: 'Ocean',
+  air_lane: 'Air-Chase',
+  north_hub: 'North Hub',
+  central_hub: 'Central',
+  d2c: 'D2C',
+  wholesale: 'Wholesale',
+  retail: 'Retail',
+};
+
+const MOBILE_TIER_TITLES = ['Suppliers', 'Freight', 'Regional Hubs', 'Channels'];
+
+function buildMobileTierGridHtml(nodes, activeId, oneBased) {
+  const tiers = [[], [], [], []];
+  nodes.forEach((n) => tiers[getTierIndex(n, oneBased)].push(n));
+  return `<div class="sg-mobile-grid" role="group" aria-label="4-tier supply network status">${tiers.map((list, tIdx) => {
+    const btns = list.map((n) => {
+      const tone = STATUS_META[n.status] ? n.status : 'ok';
+      const st = STATUS_META[tone];
+      const info = nodeMetricDisplay(n, true, oneBased);
+      const isSel = n.id === activeId;
+      const isChan = isChannelNode(n, oneBased);
+      const name = SHORT_MOBILE_LABELS[n.id] || SHORT_COMPACT_LABELS[n.id] || n.label;
+      const pctTxt = `${Math.round(info.pct)}%`;
+      const aria = `${n.label}, ${isChan ? 'fill' : 'utilization'} ${pctTxt}, ${st.label}`;
+      return `<button type="button" class="sg-mob-node is-${tone}${isSel ? ' is-selected' : ''}" data-node-id="${escapeHtml(n.id)}" aria-pressed="${isSel ? 'true' : 'false'}" aria-label="${escapeHtml(aria)}"><span class="sg-mob-node-top"><span class="sg-mob-node-name">${escapeHtml(name)}</span><span class="sg-mob-node-pct tabular">${escapeHtml(pctTxt)}</span></span><span class="sg-mob-bar" aria-hidden="true"><span class="sg-mob-bar-fill" style="width:${Math.max(2, Math.min(100, info.barPct)).toFixed(0)}%"></span></span></button>`;
+    }).join('');
+    return `<section class="sg-mob-tier" aria-label="${escapeHtml(MOBILE_TIER_TITLES[tIdx])}"><div class="sg-mob-tier-title">${escapeHtml(MOBILE_TIER_TITLES[tIdx])}</div><div class="sg-mob-tier-nodes">${btns || '<span class="sg-mob-empty">—</span>'}</div></section>`;
+  }).join('')}</div>`;
+}
+
 const SEV_RANK = { ok: 0, amber: 1, red: 2 };
 
 function worstStatus(...statuses) {
@@ -289,6 +322,8 @@ export function renderSupplyGraph(container, graph, options = {}) {
       </g>`;
   }).join('');
 
+  const mobileGridHtml = compact ? buildMobileTierGridHtml(nodes, activeId, oneBased) : '';
+
   container.innerHTML = `
     <div class="sg-shell">
       <div class="sg-summary-bar">
@@ -299,17 +334,18 @@ export function renderSupplyGraph(container, graph, options = {}) {
         </div>
         <span class="card-subtitle">${compact ? 'Tap nodes to inspect' : 'Air dashed · Width = volume · Single % per node'}</span>
       </div>
-      <div class="sg-frame">
+      <div class="sg-frame ${compact ? 'is-compact' : ''}">
         <svg class="sg-svg ${compact ? 'is-compact' : ''}" viewBox="0 0 ${W} ${H}" role="group" aria-label="4-tier supply chain control tower network">
           ${headersSvg}
           ${edgesSvg}
           ${nodesSvg}
         </svg>
       </div>
-      ${compact ? '' : '<div class="sg-inspector" aria-live="polite"></div>'}
+      ${mobileGridHtml}
+      <div class="sg-inspector ${compact ? 'is-compact' : ''}" aria-live="polite"${compact && !activeId ? ' hidden' : ''}></div>
     </div>`;
 
-  if (!compact) renderInspector(container, nodes, edges, activeId, oneBased);
+  if (!compact || activeId) renderInspector(container, nodes, edges, activeId, oneBased);
 
   const selectNode = (id) => {
     activeId = id;
@@ -319,13 +355,15 @@ export function renderSupplyGraph(container, graph, options = {}) {
     if (typeof onNodeSelect === 'function') onNodeSelect(id, node);
   };
 
-  container.querySelectorAll('.sg-node').forEach((el) => {
+  container.querySelectorAll('.sg-node, .sg-mob-node').forEach((el) => {
     el.addEventListener('click', () => selectNode(el.dataset.nodeId));
-    el.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        selectNode(el.dataset.nodeId);
-      }
-    });
+    if (el.tagName !== 'BUTTON') {
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectNode(el.dataset.nodeId);
+        }
+      });
+    }
   });
 }

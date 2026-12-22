@@ -48,7 +48,12 @@ export function renderPortfolioStage(host, ctx) {
   const dctx = ctx.dctx || resolveDecisionContext(ctx.game, preview, decision);
   const pf = preview.portfolio || {};
   const baseSkus = BASE_SKU_COUNT || 1200;
-  const tailCut = Math.round(Number(decision.tailCutPct ?? pf.tailCutPct ?? 0));
+  const minCut = Math.round(pf.minAllowedTailCutPct ?? 0);
+  const priorCut = Math.round(pf.priorCommittedCutPct ?? 0);
+  const reintroFee = Math.round(pf.reintroSetupFeeEur ?? 0);
+  const missRisk = Number(pf.sleeperMissRiskPct ?? 0);
+  const missRiskCls = missRisk <= 15 ? 'badge-good' : missRisk <= 30 ? 'badge-warn' : 'badge-risk';
+  const tailCut = Math.max(minCut, Math.round(Number(decision.tailCutPct ?? pf.tailCutPct ?? 0)));
   const activeNpiId = decision.npiGate || pf.npiGate || 'full_launch';
   const activePrepackId = decision.prepackRatio || pf.prepackRatio || 'balanced_packs';
   const activePrepack = PREPACK_CATALOG?.[activePrepackId] || pf.prepackMeta || {
@@ -112,13 +117,16 @@ export function renderPortfolioStage(host, ctx) {
                 <label class="lever-label" for="s1-tail-cut">Long-Tail SKU Rationalization (0–35%)</label>
                 <span class="lever-val tabular" id="s1-tail-cut-val">${tailCut}% cut · ${formatUnits(activeSkus)} SKUs</span>
               </div>
-              <input id="s1-tail-cut" type="range" min="0" max="35" step="1" value="${tailCut}" />
+              <input id="s1-tail-cut" type="range" min="${minCut}" max="35" step="1" value="${tailCut}" />
               <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;font-size:0.8rem">
                 <span class="badge badge-neutral">Gross Pruned: -${formatPct(grossPrunedPct, 1)}</span>
                 <span class="badge badge-cobalt">Halo Substituted: +${formatPct(subPct, 1)}</span>
                 <span class="badge ${netRetainedPct >= 97 ? 'badge-good' : netRetainedPct >= 93 ? 'badge-warn' : 'badge-risk'}">Net Retained: ${formatPct(netRetainedPct, 1)}</span>
+                ${priorCut > 0 ? `<span class="badge badge-warn">Locked Floor: ${minCut}% (max +4% SKUs/mo re-onboard)</span>` : ''}
+                ${reintroFee > 0 ? `<span class="badge badge-risk">Re-Onboarding Fee: ${formatCompactEur(reintroFee)}</span>` : ''}
+                <span class="badge ${missRiskCls}">Sleeper Miss Risk: ${missRisk.toFixed(1)}%</span>
               </div>
-              <p class="lever-help" style="margin-top:6px">Pruning noisy bottom-decile SKUs transfers ~68% of demand onto surviving Core Essentials &amp; Seasonal Line items inside the 12–20% sweet spot.</p>
+              <p class="lever-help" style="margin-top:6px">Pruning cuts complexity every month, but delisted SKUs take months to re-onboard (max +4%/mo) and risk cutting a seasonal breakout hit.</p>
             </div>
           </div>
 
@@ -191,13 +199,16 @@ export function renderPortfolioStage(host, ctx) {
   const tailSlider = host.querySelector('#s1-tail-cut');
   const tailLabel = host.querySelector('#s1-tail-cut-val');
   tailSlider.addEventListener('input', (e) => {
-    const v = Math.round(Number(e.target.value));
+    const v = Math.max(minCut, Math.round(Number(e.target.value)));
+    if (Number(e.target.value) < minCut) e.target.value = String(v);
     const estSkus = Math.round(baseSkus * (1 - v / 100));
     tailLabel.textContent = `${v}% cut · ${formatUnits(estSkus)} SKUs`;
     ctx.onDraftDecision?.({ tailCutPct: v });
   });
   tailSlider.addEventListener('change', (e) => {
-    onDecisionChange({ tailCutPct: Number(e.target.value) });
+    const v = Math.max(minCut, Math.round(Number(e.target.value)));
+    if (Number(e.target.value) < minCut) e.target.value = String(v);
+    onDecisionChange({ tailCutPct: v });
   });
 
   host.querySelectorAll('[data-npi-gate]').forEach((btn) => {

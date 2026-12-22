@@ -6,9 +6,21 @@
  */
 
 import { ANNUAL_BASE_UNITS, FAMILIES, FAMILY_IDS } from './catalog.mjs';
-import { clamp, round } from './rng.mjs';
+import { clamp, createRng, round } from './rng.mjs';
 
 export const BASE_SKU_COUNT = 1200;
+export const SKU_REINTRO_MAX_PCT_PER_MO = 4;
+export const SKU_REINTRO_FEE_PER_PCT_EUR = 2_500;
+
+const SLEEPER_UNIT_MARGIN_EUR = 19.5;
+const SLEEPER_TITLES = Object.freeze([
+  'Merino Travel Zip',
+  'Storm-Shell Parka',
+  'Nordic Fleece Capsule',
+  'Linen Resort Set',
+  'Thermal Knit Beanie',
+  'Heritage Canvas Tote',
+]);
 
 export const NPI_GATES = Object.freeze(['full_launch', 'phased_focus', 'defer_hold']);
 
@@ -144,8 +156,129 @@ function resolveMonthlyUnits(baseDemandByFamily) {
   return sum > 0 ? clamp(sum, 20_000, 120_000) : ANNUAL_BASE_UNITS / 12;
 }
 
+function buildSleeperSchedule(seed) {
+  const rng = createRng((Math.trunc(Number(seed)) ^ 0x51ee7) >>> 0);
+  const waveCount = rng() < 0.55 ? 3 : 2;
+  const monthPool = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+  for (let i = monthPool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [monthPool[i], monthPool[j]] = [monthPool[j], monthPool[i]];
+  }
+  const waveMonths = monthPool.slice(0, waveCount).sort((a, b) => a - b);
+  const titlePool = [...SLEEPER_TITLES];
+  for (let i = titlePool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [titlePool[i], titlePool[j]] = [titlePool[j], titlePool[i]];
+  }
+  return waveMonths.map((month, idx) => {
+    const bucket = rng();
+    const cutThresholdPct = bucket < 0.14
+      ? 9 + Math.floor(rng() * 5)
+      : bucket < 0.42
+        ? 14 + Math.floor(rng() * 7)
+        : 21 + Math.floor(rng() * 14);
+    const baseUnits = Math.round(1_400 + rng() * 1_600);
+    return {
+      monthIdx: month,
+      title: titlePool[idx % titlePool.length],
+      cutThresholdPct,
+      baseUnits,
+    };
+  });
+}
+
+/**
+ * Pure deterministic helper evaluating ex-ante sleeper miss risk and seeded
+ * "Missed Breakout Sleeper" wave outcomes for a given month.
+ * @param {object} [params]
+ * @returns {object}
+ */
+export function evaluateSleeperBreakout({
+  seed = null,
+  monthIdx = 0,
+  scenarioId = 'balanced_year',
+  tailCutPct = 0,
+  priorCommittedCutPct = 0,
+} = {}) {
+  void scenarioId;
+  const cleanCutPct = round(clamp(Number(tailCutPct ?? 0), 0, 35), 2);
+  const cleanPrior = round(clamp(Number(priorCommittedCutPct ?? 0), 0, 35), 2);
+  const minAllowedTailCutPct = Math.max(0, round(cleanPrior - SKU_REINTRO_MAX_PCT_PER_MO, 2));
+  const sleeperMissRiskPct = round(clamp(
+    cleanCutPct <= 0 ? 0 : (cleanCutPct <= 18 ? 0.9 * cleanCutPct : 16.2 + 2.8 * (cleanCutPct - 18)),
+    0,
+    72,
+  ), 1);
+
+  const hasSeed = seed !== null && seed !== undefined && seed !== '' && Number.isFinite(Number(seed));
+  const m = Math.trunc(Number(monthIdx ?? 0));
+  if (!hasSeed || !Number.isFinite(m) || m <= 0 || m > 11) {
+    return {
+      occurred: false,
+      captured: false,
+      title: null,
+      cutThresholdPct: null,
+      lostUnits: 0,
+      missedMarginEur: 0,
+      capturedUnits: 0,
+      bonusMarginEur: 0,
+      lockedOutByPriorCut: false,
+      sleeperMissRiskPct,
+    };
+  }
+
+  const wave = buildSleeperSchedule(seed).find((w) => w.monthIdx === m);
+  if (!wave) {
+    return {
+      occurred: false,
+      captured: false,
+      title: null,
+      cutThresholdPct: null,
+      lostUnits: 0,
+      missedMarginEur: 0,
+      capturedUnits: 0,
+      bonusMarginEur: 0,
+      lockedOutByPriorCut: false,
+      sleeperMissRiskPct,
+    };
+  }
+
+  if (cleanCutPct >= wave.cutThresholdPct) {
+    const depthBoost = 1 + clamp((cleanCutPct - wave.cutThresholdPct) / 20, 0, 0.45);
+    const lostUnits = Math.round(clamp(wave.baseUnits * depthBoost, 1_400, 4_200));
+    return {
+      occurred: true,
+      captured: false,
+      title: wave.title,
+      cutThresholdPct: wave.cutThresholdPct,
+      lostUnits,
+      missedMarginEur: Math.round(lostUnits * SLEEPER_UNIT_MARGIN_EUR),
+      capturedUnits: 0,
+      bonusMarginEur: 0,
+      lockedOutByPriorCut: minAllowedTailCutPct >= wave.cutThresholdPct,
+      sleeperMissRiskPct,
+    };
+  }
+
+  const capturedUnits = Math.round(wave.baseUnits * 0.55);
+  return {
+    occurred: true,
+    captured: true,
+    title: wave.title,
+    cutThresholdPct: wave.cutThresholdPct,
+    lostUnits: 0,
+    missedMarginEur: 0,
+    capturedUnits,
+    bonusMarginEur: Math.round(capturedUnits * SLEEPER_UNIT_MARGIN_EUR),
+    lockedOutByPriorCut: false,
+    sleeperMissRiskPct,
+  };
+}
+
 /**
  * Evaluates Stage 1 Portfolio & SKU Rationalization policy.
+ * Backward-compatible: when priorCommittedCutPct === 0 and seed === null,
+ * all existing outputs match legacy baselines bit-identically.
  * @param {object} [params]
  * @returns {object}
  */
@@ -154,8 +287,20 @@ export function evaluatePortfolioPolicy({
   npiGate = 'full_launch',
   prepackRatio = 'balanced_packs',
   baseDemandByFamily = null,
+  priorCommittedCutPct = 0,
+  seed = null,
+  monthIdx = 0,
+  scenarioId = 'balanced_year',
 } = {}) {
-  const cleanCutPct = round(clamp(Number(tailCutPct ?? 0), 0, 35), 2);
+  const cleanPrior = round(clamp(Number(priorCommittedCutPct ?? 0), 0, 35), 2);
+  const minAllowedTailCutPct = Math.max(0, round(cleanPrior - SKU_REINTRO_MAX_PCT_PER_MO, 2));
+  const rawCutPct = round(clamp(Number(tailCutPct ?? 0), 0, 35), 2);
+  const cleanCutPct = round(clamp(Math.max(minAllowedTailCutPct, rawCutPct), 0, 35), 2);
+  const reintroPct = Math.max(0, round(cleanPrior - cleanCutPct, 2));
+  const reintroSetupFeeEur = Math.round(reintroPct * SKU_REINTRO_FEE_PER_PCT_EUR);
+  const sleeper = evaluateSleeperBreakout({
+    seed, monthIdx, scenarioId, tailCutPct: cleanCutPct, priorCommittedCutPct: cleanPrior,
+  });
   const cleanNpiGate = NPI_GATES.includes(npiGate) ? npiGate : 'full_launch';
   const cleanPrepack = PREPACK_MODES.includes(prepackRatio) ? prepackRatio : 'balanced_packs';
 
@@ -217,6 +362,11 @@ export function evaluatePortfolioPolicy({
 
   return {
     tailCutPct: cleanCutPct,
+    priorCommittedCutPct: cleanPrior,
+    minAllowedTailCutPct,
+    reintroPct,
+    reintroSetupFeeEur,
+    sleeperMissRiskPct: sleeper.sleeperMissRiskPct,
     npiGate: cleanNpiGate,
     prepackRatio: cleanPrepack,
     npiMeta,

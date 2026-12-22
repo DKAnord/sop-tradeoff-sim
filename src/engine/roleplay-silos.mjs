@@ -10,7 +10,7 @@ import { MODEL_CATALOG, runForecastArena } from './forecast-models.mjs';
 import { MARKDOWN_ACTIONS, sumFamilyUnits, summarizeIbpActor } from './game-eval.mjs';
 import { commitIbpMonth, getDefaultMonthDecision, previewMonthPlan } from './ibp-cycle.mjs';
 import { normalizeDecision } from './ibp-helpers.mjs';
-import { NPI_CATALOG, PREPACK_CATALOG } from './portfolio-engine.mjs';
+import { NPI_CATALOG, PREPACK_CATALOG, SKU_REINTRO_MAX_PCT_PER_MO } from './portfolio-engine.mjs';
 import { clamp, round } from './rng.mjs';
 import { getShockForMonth } from './shocks.mjs';
 import { evaluateSupplyConstraints } from './supply-network.mjs';
@@ -120,7 +120,10 @@ export function pickAiSiloDecision(seatId, game, { fogActive = true } = {}) {
     }
     return mk({ customerPolicy: m % 2 === 0 ? 'fair_share' : 'd2c_cash_first', customerPriorities: { ...DEFAULT_CUSTOMER_PRIORITIES } }, 'prioritize_d2c_cash', 'Splitting allocation across accounts / accelerating fast D2C cash');
   }
-  if (seat.id === 'portfolio') return mk({ tailCutPct: 15, npiGate: shock ? 'phased_focus' : 'full_launch', prepackRatio: 'balanced_packs' }, shock ? 'phase_capsule' : 'prune_noise', shock ? 'Pruning 15% tail SKUs & phasing Hero drop to ease network constraint' : 'Pruning 15% long-tail SKUs to reduce WAPE noise & setup losses');
+  if (seat.id === 'portfolio') {
+    const cut = Math.max(15, Math.max(0, (actor.committedTailCutPct || 0) - SKU_REINTRO_MAX_PCT_PER_MO));
+    return mk({ tailCutPct: cut, npiGate: shock ? 'phased_focus' : 'full_launch', prepackRatio: 'balanced_packs' }, shock ? 'phase_capsule' : 'prune_noise', shock ? `Pruning ${cut}% tail SKUs & phasing Hero drop to ease network constraint` : `Pruning ${cut}% long-tail SKUs to reduce WAPE noise & setup losses`);
+  }
   if (seat.id === 'sales') {
     const clear = m === 11 && onHand > 42_000;
     return mk({ modelId: 'ensemble', salesWeightPct: 38, autoDebias: true, markdownAction: clear ? 'targeted' : 'hold' }, clear ? 'clear_overhang' : 'debias_guard', clear ? 'Targeted Dec markdown + Auto-Debias to clear seasonal stock cleanly' : 'Blending 38% debiased commercial signal onto Ensemble stat baseline');

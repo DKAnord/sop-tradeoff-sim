@@ -5,6 +5,7 @@
  */
 
 import { iconSvg } from './icons.mjs';
+import { parseMultiplayerUrl } from '../engine/mp-client.mjs';
 import { createSandboxView } from './sandbox-view.mjs';
 import { createIbpCockpit } from './ibp-cockpit.mjs';
 import { createMpController } from './mp-controller.mjs';
@@ -44,16 +45,19 @@ function boot() {
   const mpOpenBtn = document.getElementById('mp-open-btn');
   const mpModalHost = document.getElementById('mp-modal-host');
 
+  const hasRoomCodeParam = Boolean(parseMultiplayerUrl(window.location.href).roomCode);
   let currentMode = 'game';
   let currentDepth = 'simple';
+  let isLaunchMenuOpen = !hasRoomCodeParam;
   let isGameFinished = false;
   let isDepthLockedSimple = false;
   let isRoleplayActive = false;
   let sandbox = null;
   let cockpit = null;
+  let mpController = null;
 
   function syncDepthVisibility() {
-    depthSwitch.hidden = currentMode !== 'game' || isGameFinished || isRoleplayActive;
+    depthSwitch.hidden = currentMode !== 'game' || isLaunchMenuOpen || isGameFinished || isRoleplayActive;
     depthDeep.disabled = isDepthLockedSimple;
     depthDeep.hidden = isDepthLockedSimple;
     depthDeep.title = isDepthLockedSimple ? 'Room locked to Executive Simple Only' : '';
@@ -121,7 +125,7 @@ function boot() {
     if (document.querySelector('[role="dialog"]')) return;
     if (e.key === '1') setMode('game');
     else if (e.key === '2') setMode('sandbox');
-    else if ((e.key === 'd' || e.key === 'D') && currentMode === 'game' && !isGameFinished && !isRoleplayActive && !isDepthLockedSimple) {
+    else if ((e.key === 'd' || e.key === 'D') && currentMode === 'game' && !isLaunchMenuOpen && !isGameFinished && !isRoleplayActive && !isDepthLockedSimple) {
       setDepth(currentDepth === 'deep' ? 'simple' : 'deep');
     } else if (e.key === 't' || e.key === 'T') {
       const cur = html.getAttribute('data-theme');
@@ -130,15 +134,24 @@ function boot() {
   });
 
   cockpit = createIbpCockpit(gamePanel, {
+    skipLaunchMenu: hasRoomCodeParam,
     onDepthChange: syncDepthButtons,
+    onLaunchMenuChange: (open) => {
+      isLaunchMenuOpen = Boolean(open);
+      syncDepthVisibility();
+    },
     onFinishedChange: (finished) => {
       isGameFinished = Boolean(finished);
       syncDepthVisibility();
     },
+    onOpenSandbox: () => setMode('sandbox'),
+    onOpenLobbyFromLaunch: ({ matchType, scenarioId, seed }) => {
+      mpController?.openModal({ tab: 'host', matchType, scenarioId, seed });
+    },
   });
   syncDepthButtons(cockpit.getDepth());
   setMode('game', { scroll: false });
-  createMpController({
+  mpController = createMpController({
     cockpit,
     openBtnEl: mpOpenBtn,
     modalHostEl: mpModalHost,

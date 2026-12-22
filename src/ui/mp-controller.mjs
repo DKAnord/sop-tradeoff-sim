@@ -79,6 +79,7 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
 
   let prefillCode = initialUrl.roomCode || '';
   let modalOpen = false, modalTab = prefillCode ? 'join' : 'host', modalMatchType = null;
+  let modalScenarioId = null, modalSeed = null;
   let inMpMatch = false, standingsExpanded = false, pendingSyncTurn = null;
   let timerIntervalId = 0, autoCommittedMonth = -1, rpController = null;
 
@@ -150,12 +151,20 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
     const st = mpClient.getState(), runInfo = cockpit.getRunInfo(), soloDraft = rpController?.getLobbyDraftConfig();
     const baseHref = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
     const inviteUrl = st.room ? buildInviteUrl(baseHref, st.room.roomCode, relayOverride) : null;
+    const effectiveDraft = (modalScenarioId || modalSeed !== null || modalMatchType)
+      ? {
+        ...(soloDraft || {}),
+        ...(modalMatchType ? { matchType: modalMatchType } : {}),
+        ...(modalScenarioId ? { scenarioId: modalScenarioId } : {}),
+        ...(modalSeed !== null ? { seed: modalSeed } : {}),
+      }
+      : soloDraft;
     renderMpLobbyModal(modalHostEl, {
       room: st.room, status: st.status, transport: st.transport, playerId: st.playerId, isHost: st.isHost,
       playerName: mpClient.getIdentity().playerName, prefillCode, tab: modalTab,
-      matchType: modalMatchType || soloDraft?.matchType || 'arena', draftConfig: soloDraft,
+      matchType: modalMatchType || soloDraft?.matchType || 'arena', draftConfig: effectiveDraft,
       soloRoleplay: Boolean(rpController?.isSoloActive()),
-      scenarioId: runInfo.scenarioId, seed: runInfo.seed, inviteUrl, error: st.error, onClose: closeModal,
+      scenarioId: modalScenarioId || runInfo.scenarioId, seed: modalSeed ?? runInfo.seed, inviteUrl, error: st.error, onClose: closeModal,
       onCreateRoom: async ({ name, config }) => {
         prefillCode = '';
         if (rpController?.isSoloActive()) rpController.exitSoloMatch({ restoreBackup: true });
@@ -183,8 +192,22 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
     });
   }
 
-  function openModal({ tab, matchType } = {}) { if (tab) modalTab = tab; modalMatchType = matchType || null; modalOpen = true; renderModal(); }
-  function closeModal() { modalOpen = false; modalMatchType = null; closeMpLobbyModal(modalHostEl); }
+  function openModal({ tab, matchType, scenarioId, seed } = {}) {
+    if (tab) modalTab = tab;
+    modalMatchType = matchType || null;
+    modalScenarioId = scenarioId || null;
+    modalSeed = seed !== undefined && seed !== null ? seed : null;
+    if ((modalScenarioId || modalSeed !== null || modalMatchType) && modalHostEl) delete modalHostEl._mpDraft;
+    modalOpen = true;
+    renderModal();
+  }
+  function closeModal() {
+    modalOpen = false;
+    modalMatchType = null;
+    modalScenarioId = null;
+    modalSeed = null;
+    closeMpLobbyModal(modalHostEl);
+  }
 
   function enterMatchFromRoom(room, { targetMonth = 0 } = {}) {
     if (!room) return;

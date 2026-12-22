@@ -32,11 +32,19 @@ function toneSurfaceClass(tone) {
 const fmtWos = (val) => (Number.isFinite(Number(val)) ? Number(val).toFixed(1) : '0.0');
 
 function renderHorizonTile(label, subTxt, valueTxt, titleTxt, toneCls = '', rightHtml = '') {
+  if (rightHtml) {
+    return `
+    <div class="horizon-tile has-action ${toneCls}" title="${escapeHtml(titleTxt)}">
+      <span class="horizon-tile-label">${label}</span>
+      ${rightHtml}
+      <div class="horizon-tile-value">${escapeHtml(valueTxt)}</div>
+    </div>`;
+  }
   return `
     <div class="horizon-tile ${toneCls}" title="${escapeHtml(titleTxt)}">
       <div class="horizon-tile-head">
         <span class="horizon-tile-label">${label}</span>
-        ${rightHtml || (subTxt ? `<span class="horizon-tile-sub tabular">${escapeHtml(subTxt)}</span>` : '')}
+        ${subTxt ? `<span class="horizon-tile-sub tabular">${escapeHtml(subTxt)}</span>` : ''}
       </div>
       <div class="horizon-tile-value">${escapeHtml(valueTxt)}</div>
     </div>`;
@@ -99,7 +107,8 @@ export function buildOpsBaselineBarHtml(dctx, selectedId, attrName = 'data-exec-
 }
 
 export function buildExecOpsSectionHtml(constraints, dctx, selectedId, buildOpsImpactChips) {
-  const isRed = constraints.pushbackSeverity === 'red';
+  const capPeak = Math.max(constraints.peakHubUtilPct || 0, constraints.factoryUtilPct || 0);
+  const isRed = capPeak >= 98;
   const cardsHtml = (constraints.pushbackOptions || []).map((opt) => {
     const isSel = opt.id === selectedId, heading = opt.practitionerLabel || opt.label;
     return `<button type="button" class="ops-card ${isSel ? 'is-selected' : ''} ${isRed && !isSel ? 'is-alert' : ''}" data-exec-ops="${escapeHtml(opt.id)}" aria-pressed="${isSel}" title="${escapeHtml(opt.summary || '')}"><div class="lever-top"><strong style="font-size:0.8rem">${escapeHtml(heading)}</strong>${isSel ? '<span class="badge badge-good">On</span>' : ''}</div><div class="ops-impacts">${buildOpsImpactChips(opt)}</div></button>`;
@@ -160,8 +169,24 @@ export function patchExecContextIndicators(rootEl, decision, preview, dctx) {
   setText('#exec-air-val', airPct === 0 && totalAir === 0 ? '0% Ocean Base' : `${airPct}% (${formatUnits(totalAir)} u)`);
   setText('#exec-air-note', dctx.cards?.air_mode?.liveContext || `CO₂e ${formatTons(c.co2Tonnes, 1)} (${kgPerUnit.toFixed(2)} kg/u)${safNote}.`, `${dctx.cards?.air_mode?.ruleOfThumb || ''} · CO₂e ${formatTons(c.co2Tonnes, 1)} (${kgPerUnit.toFixed(2)} kg/u)${safNote}`.trim());
 
+  const co2 = Number(pm.co2Tonnes ?? c.co2Tonnes ?? 0);
   const airBadge = rootEl.querySelector('#exec-air-badge');
-  if (airBadge) { airBadge.className = `badge ${isSaf ? 'badge-good' : 'badge-neutral'}`; airBadge.textContent = `€5.50/u · ${(9.12 * airScale).toFixed(1)} kg${isSaf ? ' · SAF' : ''}`; }
+  if (airBadge) {
+    if (co2 > 82) {
+      airBadge.className = 'badge badge-risk';
+      airBadge.innerHTML = `<span class="status-dot is-pulse" aria-hidden="true"></span>CO₂e ${Math.round(co2)}t / 82t`;
+    } else if (airPct > 0 && dctx.cards?.air_mode?.tone === 'warn') {
+      airBadge.className = 'badge badge-warn';
+      airBadge.textContent = `Air Surge · ${Math.round(co2)}t`;
+    } else if (isSaf) {
+      airBadge.className = 'badge badge-good';
+      airBadge.textContent = `€5.50/u · ${(9.12 * airScale).toFixed(1)} kg · SAF`;
+    } else {
+      airBadge.className = 'badge badge-neutral';
+      airBadge.textContent = `€5.50/u · ${(9.12 * airScale).toFixed(1)} kg`;
+    }
+    airBadge.title = dctx.cards?.air_mode?.liveContext || `Freight CO₂e ${Math.round(co2)}t / 82t cap`;
+  }
   const biasSev = cons.biasSeverity || (Math.abs(cons.maxAbsFamilyBiasPct ?? cons.biasWarningPct ?? 0) >= 10 ? 'red' : Math.abs(cons.maxAbsFamilyBiasPct ?? cons.biasWarningPct ?? 0) >= 6 ? 'amber' : 'ok');
   const biasPill = rootEl.querySelector('#exec-bias-pill');
   if (biasPill) {
@@ -172,9 +197,17 @@ export function patchExecContextIndicators(rootEl, decision, preview, dctx) {
   }
   const sevBadge = rootEl.querySelector('#exec-ops-badge');
   if (sevBadge) {
-    const bCount = c.bottleneckCount ?? 0;
-    sevBadge.className = `badge ${bCount > 0 || c.pushbackSeverity === 'red' ? 'badge-risk' : c.pushbackSeverity === 'amber' ? 'badge-warn' : 'badge-good'}`;
-    sevBadge.innerHTML = bCount > 0 || c.pushbackSeverity === 'red' ? `<span class="status-dot is-pulse" aria-hidden="true"></span>${bCount > 0 ? `${bCount} Bottleneck${bCount === 1 ? '' : 's'}` : 'Pushback Active'}` : c.pushbackSeverity === 'amber' ? 'Tight Capacity' : 'Balanced';
+    const capPeak = Math.max(c.peakHubUtilPct || 0, c.factoryUtilPct || 0);
+    if (capPeak >= 98) {
+      sevBadge.className = 'badge badge-risk';
+      sevBadge.innerHTML = `<span class="status-dot is-pulse" aria-hidden="true"></span>Capacity Alert (${Math.round(capPeak)}%)`;
+    } else if (capPeak >= 88) {
+      sevBadge.className = 'badge badge-warn';
+      sevBadge.textContent = `Tight (${Math.round(capPeak)}% peak)`;
+    } else {
+      sevBadge.className = 'badge badge-good';
+      sevBadge.textContent = `Balanced · ${Math.round(c.peakHubUtilPct || 0)}% DC`;
+    }
     sevBadge.title = dctx.cards?.ops_stance?.liveContext || '';
   }
   const wosBadge = rootEl.querySelector('#exec-wos-badge');
@@ -184,7 +217,13 @@ export function patchExecContextIndicators(rootEl, decision, preview, dctx) {
     wosBadge.title = dctx.cards?.pricing_wos?.liveContext || dctx.situation?.coverSummary || '';
   }
   const gapEl = rootEl.querySelector('#exec-budget-badge');
-  if (gapEl) { gapEl.className = `badge ${bridge.gapToBudgetEur >= -10_000 ? 'badge-good' : 'badge-warn'}`; gapEl.textContent = `Budget ${formatSignedEur(bridge.gapToBudgetEur)}`; }
+  if (gapEl) {
+    const botGap = Math.round(pm.ebtEur - (preview.botPreview?.ebtEur ?? pm.ebtEur));
+    const toneCls = botGap >= -5_000 && co2 <= 82 ? 'badge-good' : (botGap <= -35_000 || co2 > 110) ? 'badge-risk' : 'badge-warn';
+    gapEl.className = `badge ${toneCls}`;
+    gapEl.textContent = `vs OR ${formatSignedEur(botGap)}`;
+    gapEl.title = `Budget ${formatSignedEur(bridge.gapToBudgetEur)} · vs OR Bot ${formatSignedEur(botGap)}`;
+  }
 
   const byId = new Map((dctx?.markdownEvaluations || []).map((e) => [e.id, e]));
   rootEl.querySelectorAll('[data-exec-md]').forEach((btn) => {
@@ -262,14 +301,15 @@ function buildTickerItemsInnerHtml(preview, dctx) {
 export function buildStickyStageTickerHtml(game, preview, dctx, stageNum, stages, turnLocked) {
   const mName = MONTH_NAMES[game.monthIndex] || 'Month', nextStage = stages?.find((s) => s.num === stageNum + 1);
   const nextLbl = nextStage ? `Next: ${nextStage.title} →` : 'Next →';
+  const commitLbl = turnLocked ? '✓ Locked In' : `Commit ${mName} →`;
   const commitCls = stageNum === 6 ? 'btn btn-primary' : 'btn btn-sm btn-cobalt';
   return `
     <footer class="ibp-sticky-bar" id="ibp-sticky-bar" aria-label="Live enterprise plan ticker and stage navigation">
       <div class="ibp-ticker-items" id="ibp-ticker-items">${buildTickerItemsInnerHtml(preview, dctx)}</div>
       <div class="ibp-sticky-actions">
-        <button type="button" class="btn btn-sm" id="ibp-prev-stage"${stageNum <= 1 ? ' hidden disabled' : ''}>← Prev</button>
-        ${stageNum < 6 ? `<button type="button" class="btn btn-sm btn-primary" id="ibp-next-stage">${escapeHtml(nextLbl)}</button>` : ''}
-        <button type="button" class="${commitCls}" id="ibp-quick-commit"${turnLocked ? ' disabled' : ''}>${escapeHtml(turnLocked ? '✓ Locked In' : `Commit ${mName} →`)}</button>
+        <button type="button" class="btn btn-sm" id="ibp-prev-stage" aria-label="Previous stage"${stageNum <= 1 ? ' hidden disabled' : ''}><span class="lbl-full">← Prev</span><span class="lbl-short" aria-hidden="true">←</span></button>
+        ${stageNum < 6 ? `<button type="button" class="btn btn-sm btn-primary" id="ibp-next-stage"><span class="lbl-full">${escapeHtml(nextLbl)}</span><span class="lbl-short">Next: S${stageNum + 1} →</span></button>` : ''}
+        <button type="button" class="${commitCls}" id="ibp-quick-commit"${turnLocked ? ' disabled' : ''}><span class="lbl-full">${escapeHtml(commitLbl)}</span><span class="lbl-short">${escapeHtml(turnLocked ? '✓ Locked' : 'Commit →')}</span></button>
       </div>
     </footer>`;
 }

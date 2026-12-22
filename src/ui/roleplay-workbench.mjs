@@ -68,7 +68,18 @@ const renderSlider = (key, label, val, min, max, step, help, dis) => `<div class
 function buildSeatControlsHtml(seatId, patch, signals, dept, dis) {
   const { activePreview, dctx } = dept;
   if (seatId === 'portfolio') {
-    const cut = Math.round(Number(patch.tailCutPct) || 0);
+    const pf = activePreview?.portfolio || {};
+    const minCut = Math.round(pf.minAllowedTailCutPct ?? 0);
+    const priorCut = Math.round(pf.priorCommittedCutPct ?? 0);
+    const reintroFee = Math.round(pf.reintroSetupFeeEur ?? 0);
+    const missRisk = Number(pf.sleeperMissRiskPct ?? 0);
+    const missRiskCls = missRisk <= 15 ? 'badge-good' : missRisk <= 30 ? 'badge-warn' : 'badge-risk';
+    const cut = Math.max(minCut, Math.round(Number(patch.tailCutPct) || 0));
+    const skuBadges = `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:-2px;font-size:0.8rem">
+      ${priorCut > 0 ? `<span class="badge badge-warn">Locked Floor: ${minCut}% (max +4% SKUs/mo re-onboard)</span>` : ''}
+      ${reintroFee > 0 ? `<span class="badge badge-risk">Re-Onboarding Fee: ${formatCompactEur(reintroFee)}</span>` : ''}
+      <span class="badge ${missRiskCls}">Sleeper Miss Risk: ${missRisk.toFixed(1)}%</span>
+    </div>`;
     const npiCards = NPI_GATES.map((gid) => {
       const m = NPI_CATALOG[gid], sel = (patch.npiGate || 'full_launch') === gid;
       return `<button type="button" class="rp-opt-btn${sel ? ' is-selected' : ''}" data-rp-choice="npiGate" data-rp-val="${escapeHtml(gid)}" aria-pressed="${sel}"${dis}><strong>${escapeHtml(m.shortLabel)}</strong><span>Hero ${Math.round(m.heroDemandMult * 100)}% · Mat ${Math.round(m.tier2MaterialMult * 100)}%</span></button>`;
@@ -77,7 +88,8 @@ function buildSeatControlsHtml(seatId, patch, signals, dept, dis) {
       const m = PREPACK_CATALOG[pid], sel = (patch.prepackRatio || 'balanced_packs') === pid;
       return `<button type="button" class="seg-btn${sel ? ' is-active' : ''}" data-rp-choice="prepackRatio" data-rp-val="${escapeHtml(pid)}" aria-pressed="${sel}"${dis}>${escapeHtml(m.shortLabel)} (${m.pickLaborMult.toFixed(2)}×)</button>`;
     }).join('');
-    return `${renderSlider('tailCutPct', 'Long-Tail SKU Rationalization (0–35%)', cut, 0, 35, 1, '12–20% Pareto zone strips tail WAPE noise & setups while retaining >97% demand.', dis)}
+    return `${renderSlider('tailCutPct', 'Long-Tail SKU Rationalization (0–35%)', cut, minCut, 35, 1, 'Pruning cuts complexity every month, but delisted SKUs take months to re-onboard (max +4%/mo) and risk cutting a seasonal breakout hit.', dis)}
+      ${skuBadges}
       <div class="rp-ctrl-group"><span class="lever-label">NPI / Hero Capsule Launch Gate</span><div class="rp-option-grid is-3" role="group" aria-label="NPI Launch Gate">${npiCards}</div></div>
       <div class="rp-ctrl-group"><span class="lever-label">Master-Carton Pre-Pack Mode</span><div class="seg-group" role="group" aria-label="Pre-pack standardization">${packBtns}</div></div>`;
   }
@@ -312,7 +324,11 @@ export function renderRoleplayWorkbench(rootEl, ctx = {}) {
 
   if (!seatLocked) {
     rootEl.querySelectorAll('[data-rp-range]').forEach((inp) => inp.addEventListener('input', (e) => {
-      const key = inp.dataset.rpRange, v = Number(e.target.value);
+      const key = inp.dataset.rpRange;
+      const minAttr = Number(inp.min);
+      const rawV = Number(e.target.value);
+      const v = Number.isFinite(minAttr) ? Math.max(minAttr, rawV) : rawV;
+      if (v !== rawV) e.target.value = String(v);
       patch[key] = v;
       const lbl = rootEl.querySelector(`#rp-val-${key}`);
       if (lbl) lbl.textContent = formatRangeVal(key, v);
