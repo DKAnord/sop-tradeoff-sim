@@ -263,8 +263,8 @@ test('hydrated dynamic scenario is 100% drop-in compatible across a 12-month IBP
 
 test('v12.0: Fashion benchmark & random seed 42424 emit Aug–Jul calendar, Fashion shocks & scaled parity', () => {
   const fashionScenarios = getScenariosForDomain('fashion_house');
-  const fashionPool = new Set(['aw_weather_delay', 'aw_wholesale_wave', 'ss_cold_spring', 'fashion_scope3_audit', 'red_sea_reroute', 'port_congestion']);
-  const fashionSpecific = new Set(['aw_weather_delay', 'aw_wholesale_wave', 'ss_cold_spring', 'fashion_scope3_audit']);
+  const fashionPool = new Set(['aw_weather_delay', 'aw_wholesale_wave', 'ss_cold_spring', 'fashion_scope3_audit', 'eta_sawtooth_slip', 'red_sea_reroute', 'port_congestion']);
+  const fashionSpecific = new Set(['aw_weather_delay', 'aw_wholesale_wave', 'ss_cold_spring', 'fashion_scope3_audit', 'eta_sawtooth_slip']);
   let sawFashionSpecificOn42424 = false;
 
   for (const sc of fashionScenarios) {
@@ -326,4 +326,74 @@ test('v12.0: Fashion benchmark & random seed 42424 emit Aug–Jul calendar, Fash
   assert.equal(s3.badge, `€${s3.carbonPriceEur} / tCO₂e`);
   assert.equal(s3.options[0].effects.carbonPriceSet, s3.carbonPriceEur);
   assertFiniteShock(s3, 'fashion_scope3_audit');
+});
+
+test('v12.1 S3-4: eta_sawtooth_slip rolls in Fashion seeds, defers arrivals with consRes===0 & squeezes M+1 hub cap', () => {
+  // 1. Confirm eta_sawtooth_slip rolls naturally across Fashion dynamic seeds and scales cleanly
+  let sawInSweep = false;
+  for (const sc of getScenariosForDomain('fashion_house')) {
+    for (let seed = 42_400; seed <= 42_440; seed += 1) {
+      const sched = buildScenarioRunSchedule(sc, seed);
+      for (const [mKey, sid] of Object.entries(sched.shocksByMonth)) {
+        if (sid === 'eta_sawtooth_slip') {
+          sawInSweep = true;
+          const hydrated = getShockForMonth(sched, Number(mKey));
+          assertFiniteShock(hydrated, `${sc.id}:${seed}:m${mKey}`);
+          const fx0 = hydrated.options[0].effects;
+          assert.ok(fx0.delayArrivalsShare > 0 && fx0.delayArrivalsShare <= 0.5);
+          assert.ok(fx0.nextMonthHubCapMult > 0.7 && fx0.nextMonthHubCapMult < 1.0);
+        }
+      }
+    }
+  }
+  assert.equal(sawInSweep, true, 'Expected eta_sawtooth_slip to roll in Fashion probabilistic runs');
+
+  const scaledSaw = scaleShockInstance(FASHION_SHOCK_DECK.eta_sawtooth_slip, 1.0);
+  assert.equal(scaledSaw.options[0].effects.delayArrivalsShare, 0.28);
+  assert.equal(scaledSaw.options[0].effects.nextMonthHubCapMult, 0.88);
+  assert.equal(scaledSaw.options[2].effects.proactiveOffloadBoostPct, 12);
+
+  // 2. Confirm M0 sawtooth defers arrivals into M+1 (consRes === 0), squeezes M+1 even with shock=null, and resets on M+2
+  const baseGame = createIbpGame({ scenarioId: 'fashion_peak_overflow', seed: 2027 });
+  const forcedSaw = {
+    ...baseGame,
+    scenario: {
+      ...baseGame.scenario,
+      shocksByMonth: { 0: 'eta_sawtooth_slip' },
+      resolvedShocksByMonth: { 0: scaledSaw },
+    },
+  };
+  const controlNull = {
+    ...baseGame,
+    scenario: {
+      ...baseGame.scenario,
+      shocksByMonth: {},
+      resolvedShocksByMonth: {},
+    },
+  };
+
+  const decSaw = { ...getDefaultMonthDecision(forcedSaw), shockOptionId: 'accept_sawtooth', proactiveOffloadPct: 0 };
+  const decCtrl = { ...getDefaultMonthDecision(controlNull), proactiveOffloadPct: 0 };
+  const resSawM0 = commitIbpMonth(forcedSaw, decSaw);
+  const resCtrlM0 = commitIbpMonth(controlNull, decCtrl);
+
+  assert.ok(resSawM0.game.human.pendingHubCapMult < 1.0, `Expected pendingHubCapMult < 1 after sawtooth, got ${resSawM0.game.human.pendingHubCapMult}`);
+  const sawM0Pipe = resSawM0.game.human.pipelineByFamily.core[1] + resSawM0.game.human.pipelineByFamily.seasonal[1] + resSawM0.game.human.pipelineByFamily.hero[1];
+  const ctrlM0Pipe = resCtrlM0.game.human.pipelineByFamily.core[1] + resCtrlM0.game.human.pipelineByFamily.seasonal[1] + resCtrlM0.game.human.pipelineByFamily.hero[1];
+  assert.ok(sawM0Pipe > ctrlM0Pipe, `Expected deferred M0 arrivals in M+1 pipeline (${sawM0Pipe} > ${ctrlM0Pipe})`);
+
+  // M+1 has shock === null yet pendingHubCapMult squeezes hub cap
+  const prevSawM1 = previewMonthPlan(resSawM0.game, { ...getDefaultMonthDecision(resSawM0.game), proactiveOffloadPct: 0 });
+  const prevCtrlM1 = previewMonthPlan(resCtrlM0.game, { ...getDefaultMonthDecision(resCtrlM0.game), proactiveOffloadPct: 0 });
+  assert.equal(prevSawM1.shock, null);
+  assert.ok(
+    prevSawM1.constraints.peakHubUtilPct > prevCtrlM1.constraints.peakHubUtilPct,
+    `Expected M+1 squeezed hub peak (${prevSawM1.constraints.peakHubUtilPct}% > ${prevCtrlM1.constraints.peakHubUtilPct}%)`,
+  );
+
+  // Advance M+1 and run out year to verify pendingHubCapMult resets to 1.0 and consRes === 0
+  let fg = commitIbpMonth(resSawM0.game, getDefaultMonthDecision(resSawM0.game)).game;
+  assert.equal(fg.human.pendingHubCapMult, 1.0, 'Expected pendingHubCapMult to reset to 1.0 on M+2');
+  while (!fg.finished) fg = commitIbpMonth(fg, getDefaultMonthDecision(fg)).game;
+  assert.ok(fg.review.conservation.residual < 1e-6, `Expected near-zero residual, got ${fg.review.conservation.residual}`);
 });

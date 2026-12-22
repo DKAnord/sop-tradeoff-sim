@@ -18,9 +18,9 @@ import {
   computeMonthPnl, computeSupplyWindow, sumActorPipeline, sumFamilyUnits, summarizeIbpActor, trimActorPipeline,
 } from './game-eval.mjs';
 import {
-  appendHistoryRow, applyPortfolioDemand, buildActualDemand, buildDecisionPostMortem, buildSignals, cloneActor,
+  appendHistoryRow, applyMonthInventoryRoll, applyPortfolioDemand, buildActualDemand, buildDecisionPostMortem, buildEffectiveShock, buildSignals, cloneActor,
   cloneHistoryByFamily, computeUnifiedTrust, createActor, evaluatePlanPhysics, normalizeDecision, pickBotDecision,
-  reconcilePushbackOptions, resolveHorizonRmse, resolveRealizedDemand, updateActorVintageHorizons,
+  reconcilePushbackOptions, resolveEffectiveShockFx, resolveHorizonRmse, resolveRealizedDemand, updateActorVintageHorizons,
 } from './ibp-helpers.mjs';
 import { computeEconomicServiceTarget, computeRegimeOrderJumpDemo } from './inventory-science.mjs';
 import { evaluatePortfolioPolicy, evaluateSleeperBreakout } from './portfolio-engine.mjs';
@@ -88,12 +88,13 @@ function evalStagePreview(game, actor, arena, shock, rawDecision, includeDebate)
   const effCarbon = shockFx.carbonPriceSet ?? shockFx.carbonPriceEur ?? actor.carbonPriceEur;
   const effAirScale = clamp(Number(shockFx.airDistanceScale ?? actor.airEmissionScale ?? 1.0), 0.5, 1.5);
   const horizonRmseUnits = resolveHorizonRmse(selectedModel);
-  const fashionFlowFn = isFashion ? ({ win, effLead: fLead, shockFx: fFx }) => evaluateFashionFlow({
+  const fashionFlowFn = isFashion ? ({ win, effLead: fLead, shockFx: fFx, proactiveOffloadPct: fOffload }) => evaluateFashionFlow({
     monthIdx: game.monthIndex, totalDemandUnits: win.demandTotal, onHandUnits: win.onHandStart,
-    wholesaleShare: 0.35, proactiveOffloadPct: decision.proactiveOffloadPct, skuClearancePct: decision.skuClearancePct,
+    wholesaleShare: 0.35, proactiveOffloadPct: fOffload ?? decision.proactiveOffloadPct, skuClearancePct: decision.skuClearancePct,
     tailCutPct: portfolio.tailCutPct, nonMoverStartUnits: actor.nonMoverUnits || 0, effLeadDays: fLead,
     priorProactiveOffloadPct: game.monthIndex > 0 ? (actor.lastProactiveOffloadPct ?? null) : null,
-    shock: shock ? { ...shock, ...fFx } : null, weatherProfile: game.weatherProfile,
+    shock: buildEffectiveShock(shock, fFx), weatherProfile: game.weatherProfile,
+    demandByFamily: baseConsensus.consensusByFamily,
   }) : null;
 
   const physArgs = {
@@ -253,22 +254,25 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     rawStatByFam: selectedModel.rawForecastByFamily ?? selectedModel.forecastByFamily,
     portfolio,
   });
-  const winReal = computeSupplyWindow({ actor, monthIdx: m, demandByFamily: actualByFam, shockFx, decision, constraints, domainId });
+  const effShockFx = resolveEffectiveShockFx(actor, shockFx);
+  const effOffloadPct = clamp((decision.proactiveOffloadPct || 0) + Math.max(0, Number(effShockFx?.proactiveOffloadBoostPct) || 0), 0, 40);
+  const winReal = computeSupplyWindow({ actor, monthIdx: m, demandByFamily: actualByFam, shockFx: effShockFx, decision, constraints, domainId });
   const effCapReal = Math.max(4_000, winReal.baseThroughputCap - (multiConstraints.extraCapShortfallUnits || 0));
   const realizedCustomerAlloc = allocateCustomerSupply({
     totalDemandUnits: winReal.demandTotal, constrainedSupplyUnits: Math.min(winReal.physicalAvailable, effCapReal),
     policy: decision.customerPolicy, customPriorities: decision.customerPriorities, portfolioMeta: portfolio, domainId,
   });
-  const realLead = clamp(actor.leadTimeDays + (shockFx.leadTimeDelta || 0), 25, 75);
+  const realLead = clamp(actor.leadTimeDays + (effShockFx.leadTimeDelta || 0), 25, 75);
   const fashionFlow = isFashion ? evaluateFashionFlow({
     monthIdx: m, totalDemandUnits: winReal.demandTotal, onHandUnits: winReal.onHandStart,
-    wholesaleShare: 0.35, proactiveOffloadPct: decision.proactiveOffloadPct, skuClearancePct: decision.skuClearancePct,
+    wholesaleShare: 0.35, proactiveOffloadPct: effOffloadPct, skuClearancePct: decision.skuClearancePct,
     tailCutPct: portfolio.tailCutPct, nonMoverStartUnits: actor.nonMoverUnits || 0, effLeadDays: realLead,
     priorProactiveOffloadPct: m > 0 ? (actor.lastProactiveOffloadPct ?? null) : null,
-    shock: shock ? { ...shock, ...shockFx } : null, weatherProfile: game.weatherProfile,
+    shock: buildEffectiveShock(shock, effShockFx), weatherProfile: game.weatherProfile,
+    demandByFamily: actualByFam,
   }) : null;
   const realized = computeMonthPnl({
-    actor, monthIdx: m, demandByFamily: actualByFam, shockFx, decision, constraints,
+    actor, monthIdx: m, demandByFamily: actualByFam, shockFx: effShockFx, decision, constraints,
     isDec: m === 11 || (isFashion && m === 5), portfolio, multiConstraints, customerAllocation: realizedCustomerAlloc,
     domainId, fashionFlow,
   });
@@ -291,26 +295,13 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
   if (shockFx.airDistanceScale) actor.airEmissionScale = clamp(Number(shockFx.airDistanceScale), 0.5, 1.5);
   if (shockFx.warehouseFactorSet) actor.warehouseFactor = shockFx.warehouseFactorSet;
 
-  // Exact per-family inventory & pipeline conservation (zero rounding drift).
-  const lag = Math.max(0.5, actor.leadTimeDays / 30);
-  const lo = Math.floor(lag);
-  const frac = lag - lo;
-  const futureOcean = Math.max(0, constraints.oceanUnits - realized.exactSameMonthOcean);
-  let ohUsed = 0;
-  let ocUsed = 0;
-  fams.forEach((fam, idx) => {
-    const isLast = idx === fams.length - 1;
-    actor.pipelineByFamily[fam.id][m] = 0;
-    const famOcean = isLast ? futureOcean - ocUsed : futureOcean * fam.share;
-    ocUsed += famOcean;
-    if (lo > 0) {
-      actor.pipelineByFamily[fam.id][m + lo] = (actor.pipelineByFamily[fam.id][m + lo] || 0) + famOcean * (1 - frac);
-      actor.pipelineByFamily[fam.id][m + lo + 1] = (actor.pipelineByFamily[fam.id][m + lo + 1] || 0) + famOcean * frac;
-    } else actor.pipelineByFamily[fam.id][m + 1] = (actor.pipelineByFamily[fam.id][m + 1] || 0) + famOcean;
-    const famOh = isLast ? realized.exactEndOnHand - ohUsed : realized.exactEndOnHand * fam.share;
-    actor.onHandByFamily[fam.id] = famOh;
-    ohUsed += famOh;
+  // Exact per-family inventory, deferral & pipeline conservation (zero rounding drift).
+  applyMonthInventoryRoll({
+    actor, monthIdx: m, fams, leadTimeDays: actor.leadTimeDays,
+    futureOcean: Math.max(0, constraints.oceanUnits - realized.exactSameMonthOcean),
+    endOnHand: realized.exactEndOnHand, deferredArrivalUnits: realized.deferredArrivalUnits || 0,
   });
+  actor.pendingHubCapMult = clamp(Number(shockFx.nextMonthHubCapMult ?? 1.0), 0.5, 1.0);
   const trimReq = Math.max(0, Number(shockFx.trimPipelineUnits || 0));
   if (trimReq > 0) {
     actor.cumTrimmed += trimActorPipeline(actor, m, trimReq);
@@ -337,7 +328,8 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
   actor.prevLag2Total = actor.prevLag1Total; actor.prevLag1Total = consensus.totalConsensusUnits;
   actor.frozenCommitmentUnits = Math.round(constraints.plannedOrderUnits * 0.90);
   actor.trust = commitTrust.projectedTrust;
-  actor.cashEur += realized.ebtEur;
+  actor.cashEur += realized.freeCashFlowEur;
+  actor.prevWorkingCapitalEur = realized.workingCapitalEur;
   actor.cumOrdered += constraints.oceanUnits + constraints.airUnits + constraints.nearshoreUnits + realized.exactInstantAir;
   actor.cumRevenueEur += realized.revenueEur;
   actor.cumEbtEur += realized.ebtEur;
@@ -397,6 +389,7 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     monthIdx: m, month: mNames[m], decId: decEntry.id, status: decEntry.status,
     statTotal: sumFamilyUnits(statByFamily), consensusTotal: consensus.totalConsensusUnits, actualTotal,
     ebtEur: realized.ebtEur, revenueEur: realized.revenueEur, workingCapitalEur: realized.workingCapitalEur,
+    wcDeltaEur: realized.wcDeltaEur, freeCashFlowEur: realized.freeCashFlowEur, cashEur: Math.round(actor.cashEur),
     serviceLevelPct: realized.serviceLevelPct, co2Tonnes: realized.co2Tonnes, peakHubUtilPct: constraints.peakHubUtilPct,
     airChasePct: effDecision.airChasePct, airOrder: constraints.totalAirUnits, churnTaxEur: vEntry.lateChurnTaxEur,
     autoDebias: effDecision.autoDebias, biasWarningPct: consensus.biasWarningPct,

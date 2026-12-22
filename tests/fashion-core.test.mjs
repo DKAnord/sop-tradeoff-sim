@@ -11,9 +11,12 @@ import {
   MANUAL_OVERFLOW_SURCHARGE_EUR, MANUAL_PROACTIVE_MULT, MANUAL_PROACTIVE_UNIT_EUR,
   MANUAL_REACTIVE_MULT, MANUAL_REACTIVE_UNIT_EUR, MANUAL_RENT_PER_UNIT_MO,
   PROACTIVE_CLEARANCE_COGS_MULT, PROACTIVE_INCR_EUR, REACTIVE_INCR_EUR,
-  computeFaceVsAllInMargin, computeNonMoverStorageFee, computeWeatherProfile,
+  WHOLESALE_REALIZATION_HAIRCUT_PCT,
+  computeFaceVsAllInMargin, computeFashionCubeMetrics, computeFashionWorkloadMix,
+  computeNonMoverStorageFee, computeWeatherProfile,
   evaluateFashionFlow, getFashionAutoWaveCap, reconcileFashionNonMovers,
 } from '../src/engine/fashion-physics.mjs';
+import { evaluateMultiConstraints } from '../src/engine/constraints-lp.mjs';
 import {
   EXAMPLE_LABEL_PACK_TEMPLATE, LABEL_PACK_STORAGE_KEY, clearLabelPack,
   decodeLabelPackHash, encodeLabelPackHash, loadSavedLabelPack,
@@ -52,7 +55,7 @@ test('domain-packs exports valid fiscal calendar, weights summing to 12.00, and 
   assert.ok(Math.abs(FASHION_FAMILIES.reduce((s, f) => s + f.share, 0) - 1.0) < 1e-9);
   assert.ok(Math.abs(FASHION_STAKEHOLDERS.reduce((s, st) => s + st.trustWeight, 0) - 1.0) < 1e-9);
   assert.equal(FASHION_HUBS.length, 2);
-  assert.equal(Object.keys(FASHION_SHOCK_DECK).length, 4);
+  assert.equal(Object.keys(FASHION_SHOCK_DECK).length, 5);
   assert.equal(FASHION_SCENARIOS.length, 4);
   assert.ok(FASHION_SCENARIOS.every((s) => s.id.startsWith('fashion_') && s.domainId === 'fashion_house'));
 
@@ -461,4 +464,75 @@ test('v12.0 supply-network, portfolio & inventory-science coherence fixes', () =
   // CG weighted COGS = 18.00 in portfolio-engine and inventory-science
   assert.equal(computeTailExitUnitLossEur('phased_2m', false), Math.round(Math.max(1.20, 18.00 - 42.20 * 0.30 + 1.40) * 100) / 100);
   assert.deepEqual(computeEconomicServiceTarget({}), computeEconomicServiceTarget({ unitCogsEur: 18.0 }));
+});
+
+test('v12.1 S3-2, S3-3 & S3-5: seasonal AW/SS cube, NOOS vs Assortment workload, and 4.5% wholesale realization', () => {
+  // S3-2: AW (14 pcs/plt, 24->19) vs SS (22 pcs/plt, 32->26) and Feb m=6 blend (17)
+  const aug = computeFashionCubeMetrics(0);
+  const aw = computeFashionCubeMetrics(2);
+  const feb = computeFashionCubeMetrics(6);
+  const mar = computeFashionCubeMetrics(7);
+  const ss = computeFashionCubeMetrics(8);
+  assert.equal(aug.pcsPerPallet, 19);
+  assert.equal(aw.pcsPerPallet, 14);
+  assert.equal(aw.inboundPcsPerCarton, 24);
+  assert.equal(aw.outboundPcsPerCarton, 19);
+  assert.equal(feb.pcsPerPallet, 17);
+  assert.equal(mar.pcsPerPallet, 20);
+  assert.equal(ss.pcsPerPallet, 22);
+  assert.equal(ss.inboundPcsPerCarton, 32);
+  assert.equal(ss.outboundPcsPerCarton, 26);
+
+  const sfBase = evaluateSupplyConstraints({
+    totalConsensusUnits: 52_000, onHandByFamily: { core: 10_000, seasonal: 10_000, hero: 6_000 },
+    domainId: 'fashion_house', monthIdx: 2,
+  });
+  const mcAw = evaluateMultiConstraints({ supplyFlow: sfBase, domainId: 'fashion_house', monthIdx: 2 });
+  const mcFeb = evaluateMultiConstraints({ supplyFlow: sfBase, domainId: 'fashion_house', monthIdx: 6 });
+  const mcSs = evaluateMultiConstraints({ supplyFlow: sfBase, domainId: 'fashion_house', monthIdx: 8 });
+  const mcCg = evaluateMultiConstraints({ supplyFlow: sfBase, domainId: 'consumer_goods', monthIdx: 2 });
+  const plt = (mc) => mc.constraints.find((c) => c.id === 'dc_pallets');
+  assert.ok(plt(mcAw).utilPct > plt(mcFeb).utilPct, 'AW 14 pcs/plt must exceed Feb blend 17 pcs/plt');
+  assert.ok(plt(mcFeb).utilPct > plt(mcSs).utilPct, 'Feb blend 17 pcs/plt must exceed SS 22 pcs/plt');
+  assert.equal(mcAw.cubeMetrics.pcsPerPallet, 14);
+  assert.equal(mcCg.cubeMetrics, null);
+  assert.equal(mcCg.workloadMix, null);
+
+  // S3-3: NOOS (core) pickTouchMult=1.22 lifts dc_pick_labor vs Assortment (seasonal) 0.90; Assortment lifts wholesale waves
+  const coreFam = FASHION_FAMILIES.find((f) => f.id === 'core');
+  const seasFam = FASHION_FAMILIES.find((f) => f.id === 'seasonal');
+  assert.equal(coreFam.archetype, 'noos');
+  assert.equal(coreFam.pickTouchMult, 1.22);
+  assert.equal(coreFam.waveConcentration, 0.72);
+  assert.equal(seasFam.archetype, 'assortment');
+  assert.equal(seasFam.pickTouchMult, 0.90);
+  assert.equal(seasFam.waveConcentration, 1.32);
+
+  const noosHeavy = { core: 45_000, seasonal: 5_000, hero: 0 };
+  const asstHeavy = { core: 5_000, seasonal: 45_000, hero: 0 };
+  const mixNoos = computeFashionWorkloadMix(noosHeavy);
+  const mixAsst = computeFashionWorkloadMix(asstHeavy);
+  assert.ok(mixNoos.pickTouchMult > mixAsst.pickTouchMult);
+  assert.ok(mixAsst.waveConcMult > mixNoos.waveConcMult);
+
+  const sfPick = evaluateSupplyConstraints({
+    totalConsensusUnits: 50_000, onHandByFamily: { core: 10_000, seasonal: 10_000, hero: 5_000 },
+    domainId: 'fashion_house', monthIdx: 2,
+  });
+  const mcNoos = evaluateMultiConstraints({ supplyFlow: sfPick, domainId: 'fashion_house', monthIdx: 2, demandByFamily: noosHeavy });
+  const mcAsst = evaluateMultiConstraints({ supplyFlow: sfPick, domainId: 'fashion_house', monthIdx: 2, demandByFamily: asstHeavy });
+  const pick = (mc) => mc.constraints.find((c) => c.id === 'dc_pick_labor');
+  assert.ok(pick(mcNoos).load > pick(mcAsst).load, 'NOOS-heavy mix must lift dc_pick_labor load');
+
+  const flowNoos = evaluateFashionFlow({ monthIdx: 2, totalDemandUnits: 50_000, demandByFamily: noosHeavy });
+  const flowAsst = evaluateFashionFlow({ monthIdx: 2, totalDemandUnits: 50_000, demandByFamily: asstHeavy });
+  assert.ok(flowAsst.wholesaleWaveUnits > flowNoos.wholesaleWaveUnits, 'Assortment-heavy mix must concentrate wholesale waves');
+  assert.ok(flowNoos.cubeMetrics.cubeLabel && flowNoos.workloadMix.summaryLabel);
+
+  // S3-5: WHOLESALE_REALIZATION_HAIRCUT_PCT === 0.045 in computeFaceVsAllInMargin
+  assert.equal(WHOLESALE_REALIZATION_HAIRCUT_PCT, 0.045);
+  const face = computeFaceVsAllInMargin({ revenueEur: 2_000_000, cogsEur: 800_000, wholesaleShare: 0.35, ebtEur: 300_000 });
+  assert.equal(face.grossWholesaleRevenueEur, 700_000);
+  assert.equal(face.wholesaleRealizationHaircutEur, Math.round(700_000 * 0.045));
+  assert.equal(face.netInvoicedRevenueEur, 2_000_000 - face.wholesaleRealizationHaircutEur);
 });

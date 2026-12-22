@@ -5,12 +5,13 @@
 
 import { ANNUAL_BASE_UNITS, CHANNELS, FAMILIES, FAMILY_IDS, GLEC_FACTORS, SEASONALITY_WEIGHTS } from './catalog.mjs';
 import { getDomainPack } from './domain-packs.mjs';
-import { FORCED_LIQ_COGS_MULT, PROACTIVE_CLEARANCE_COGS_MULT, computeFaceVsAllInMargin, computeNonMoverStorageFee, reconcileFashionNonMovers } from './fashion-physics.mjs';
+import { FORCED_LIQ_COGS_MULT, PROACTIVE_CLEARANCE_COGS_MULT, WHOLESALE_REALIZATION_HAIRCUT_PCT, computeFaceVsAllInMargin, computeNonMoverStorageFee, reconcileFashionNonMovers } from './fashion-physics.mjs';
 import { getRegimeCarryShare } from './inventory-science.mjs';
 import { clamp, round } from './rng.mjs';
 import { summarizeVintageMetrics } from './vintage-fva.mjs';
 
 export const CHANNEL_MARGIN_MULT = CHANNELS.reduce((s, c) => s + c.share * c.marginMult, 0);
+const WHOLESALE_SHARE = 0.35;
 export const FIXED_OPEX_EUR = 740_000;
 export const ANNUAL_WACC = 0.18;
 export const HOLDING_FEE_PER_UNIT_MO = 0.18;
@@ -85,14 +86,18 @@ export function buildBudgetBaseline(scenario) {
   const annualBase = pack?.annualBaseUnits || ANNUAL_BASE_UNITS;
   return Array.from({ length: 12 }, (_, m) => {
     const total = Math.round((annualBase / 12) * weights[m]);
-    const revenueEur = Math.round(fams.reduce((s, f) => s + total * f.share * f.aspEur * CHANNEL_MARGIN_MULT, 0));
+    const grossWholesaleRevenueEur = Math.round(fams.reduce((s, f) => s + total * f.share * f.aspEur * CHANNEL_MARGIN_MULT, 0));
+    const wholesaleRealizationMult = isFashion ? (1 - WHOLESALE_SHARE * WHOLESALE_REALIZATION_HAIRCUT_PCT) : 1;
+    const revenueEur = isFashion ? Math.round(grossWholesaleRevenueEur * wholesaleRealizationMult) : grossWholesaleRevenueEur;
+    const wholesaleRealizationHaircutEur = grossWholesaleRevenueEur - revenueEur;
     const cogsEur = Math.round(fams.reduce((s, f) => s + total * f.share * f.cogsEur, 0));
     const freightEur = Math.round(total * 0.94 * 0.85 + total * 0.06 * 2.6);
     const carbonCostEur = Math.round(((total * GLEC_FACTORS.oceanKgPerUnit * 1.08) / 1000) * scenario.baseCarbonPriceEur);
     const holdingEur = Math.round(total * 0.85 * unitCogsEur * (ANNUAL_WACC / 12) + total * 0.65 * HOLDING_FEE_PER_UNIT_MO);
     const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur - FIXED_OPEX_EUR;
     return {
-      monthIdx: m, unitsSold: total, avgAspEur: revenueEur / Math.max(1, total), revenueEur, cogsEur,
+      monthIdx: m, unitsSold: total, avgAspEur: revenueEur / Math.max(1, total), revenueEur,
+      grossWholesaleRevenueEur, wholesaleRealizationHaircutEur, cogsEur,
       freightEur, carbonCostEur, holdingEur, stockoutPenaltyEur: 0, liquidationLossEur: 0,
       lateChurnTaxEur: 0, opsResponseCostEur: 0, shockFeeEur: 0, churnAndOpsEur: 0,
       complexitySavedEur: 0, handlingCostDeltaEur: 0, reintroSetupFeeEur: 0,
@@ -109,7 +114,10 @@ export function computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx =
   const md = MARKDOWN_ACTIONS[decision?.markdownAction] || MARKDOWN_ACTIONS.hold;
   const baseDemMult = Number(shockFx?.demandMult ?? 1.0);
   const demandMult = baseDemMult * md.demandLift;
-  const arrivalsThisMonth = FAMILY_IDS.reduce((s, f) => s + (actor.pipelineByFamily[f][monthIdx] || 0), 0);
+  const rawArrivalsThisMonth = FAMILY_IDS.reduce((s, f) => s + (actor.pipelineByFamily[f][monthIdx] || 0), 0);
+  const delayShare = clamp(Number(shockFx?.delayArrivalsShare) || 0, 0, 0.5);
+  const deferredArrivalUnits = delayShare > 0 ? Math.min(rawArrivalsThisMonth, Math.round(rawArrivalsThisMonth * delayShare)) : 0;
+  const arrivalsThisMonth = rawArrivalsThisMonth - deferredArrivalUnits;
   const onHandStart = sumFamilyUnits(actor.onHandByFamily);
   const instantAir = Number(shockFx?.instantAirUnits ?? 0);
   const leadMonths = Math.max(0.5, clamp(actor.leadTimeDays + (shockFx?.leadTimeDelta || 0), 25, 75) / 30);
@@ -127,11 +135,11 @@ export function computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx =
   const carryShare = getRegimeCarryShare(decision?.demandRegime);
   const prevBacklog = carryShare > 0 ? Math.max(0, Number(actor.backlogUnits) || 0) : 0;
   const demandTotal = Math.max(4_000, Math.round(rawFamUnits * demandMult) + (prevBacklog > 0 ? Math.round(prevBacklog) : 0));
-  const rawPipeNow = sumActorPipeline(actor, monthIdx) + constraints.oceanUnits - sameMonthOcean;
+  const rawPipeNow = sumActorPipeline(actor, monthIdx) + deferredArrivalUnits + constraints.oceanUnits - sameMonthOcean;
   const trimmedPipelineUnits = Math.min(Math.max(0, rawPipeNow), Math.max(0, Number(shockFx?.trimPipelineUnits || 0)));
   const pipeNow = Math.max(0, rawPipeNow - trimmedPipelineUnits);
   return {
-    md, demandMult, arrivalsThisMonth, onHandStart, instantAir, leadMonths, carryShare, prevBacklog, isSeasonalGate,
+    md, demandMult, arrivalsThisMonth, deferredArrivalUnits, onHandStart, instantAir, leadMonths, carryShare, prevBacklog, isSeasonalGate,
     sameMonthOcean, physicalAvailable, baseThroughputCap, baseDemandTotal, demandTotal, pipeNow, trimmedPipelineUnits,
   };
 }
@@ -215,7 +223,10 @@ export function computeMonthPnl({
       liquidationLossEur += forcedLiquidated * share * unitLiqWriteOff * effLiqMult;
     }
   }
-  revenueEur = Math.round(revenueEur);
+  const grossWholesaleRevenueEur = Math.round(revenueEur);
+  const wholesaleRealizationMult = isFashion ? (1 - WHOLESALE_SHARE * WHOLESALE_REALIZATION_HAIRCUT_PCT) : 1;
+  revenueEur = isFashion ? Math.round(grossWholesaleRevenueEur * wholesaleRealizationMult) : grossWholesaleRevenueEur;
+  const wholesaleRealizationHaircutEur = grossWholesaleRevenueEur - revenueEur;
   cogsEur = Math.round(cogsEur);
   liquidationLossEur = Math.round(liquidationLossEur);
 
@@ -275,6 +286,12 @@ export function computeMonthPnl({
 
   const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur
     - stockoutPenaltyEur - liquidationLossEur - churnAndOpsEur - portfolioCtsNetCostEur - FIXED_OPEX_EUR;
+  const prevWcEur = Number.isFinite(Number(actor.prevWorkingCapitalEur))
+    ? Number(actor.prevWorkingCapitalEur)
+    : workingCapitalEur;
+  const wcDeltaEur = Math.round(workingCapitalEur - prevWcEur);
+  const freeCashFlowEur = Math.round(ebtEur - wcDeltaEur);
+  const cashEur = Math.round((Number(actor.cashEur) || 0) + freeCashFlowEur);
   const serviceLevelPct = round(Math.min(100, ((win.demandTotal - stockoutTotal) / Math.max(1, win.demandTotal)) * 100), 1);
   const co2PerUnitKg = round((co2Tonnes * 1000) / Math.max(1, orderTotal + win.instantAir), 2);
   const ebtMarginPct = revenueEur > 0 ? (ebtEur / revenueEur) * 100 : 0;
@@ -288,7 +305,8 @@ export function computeMonthPnl({
     proactiveClearedUnits: Math.round(proactiveClearedUnits),
     forcedLiquidatedUnits: Math.round(forcedLiquidated),
     faceVsAllIn: computeFaceVsAllInMargin({
-      revenueEur, cogsEur, freightEur, carbonCostEur,
+      revenueEur: grossWholesaleRevenueEur, wholesaleShare: WHOLESALE_SHARE,
+      cogsEur, freightEur, carbonCostEur,
       manualOverflowCostEur,
       nonMoverStorageFeeEur,
       liquidationLossEur: liquidationLossEur + tailExitWriteOffEur, holdingEur, fixedOpexEur: FIXED_OPEX_EUR, ebtEur,
@@ -298,10 +316,13 @@ export function computeMonthPnl({
   return {
     unitsSold: Math.round(salesTotal), exactSold: salesTotal, exactLiquidated: liquidated, exactEndOnHand: endOnHand,
     exactSameMonthOcean: win.sameMonthOcean, exactInstantAir: win.instantAir,
+    deferredArrivalUnits: Math.round(win.deferredArrivalUnits || 0),
     demandUnits: win.demandTotal, stockoutUnits: Math.round(stockoutTotal), liquidatedUnits: Math.round(liquidated),
     freshDemandUnits, freshShortfallUnits, actualTailExitUnits,
     nextBacklogUnits, lostUnits, backorderFeeEur,
-    endOnHand: Math.round(endOnHand), workingCapitalEur, revenueEur, cogsEur, freightEur, carbonCostEur,
+    endOnHand: Math.round(endOnHand), workingCapitalEur, prevWorkingCapitalEur: workingCapitalEur,
+    wcDeltaEur, freeCashFlowEur, cashEur,
+    revenueEur, grossWholesaleRevenueEur, wholesaleRealizationHaircutEur, cogsEur, freightEur, carbonCostEur,
     holdingEur, stockoutPenaltyEur, liquidationLossEur, lateChurnTaxEur, opsResponseCostEur, shockFeeEur,
     churnAndOpsEur, complexitySavedEur, handlingCostDeltaEur, pickOvertimeCostEur, reintroSetupFeeEur,
     tailExitWriteOffEur, policySwitchFeeEur, fashionLogDeltaEur, customerNetBenefitEur,

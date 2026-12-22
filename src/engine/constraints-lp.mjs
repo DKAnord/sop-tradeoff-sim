@@ -6,6 +6,7 @@
  */
 
 import { DEFAULT_HUBS, FACTORY_OVERTIME_CAP, FACTORY_REGULAR_CAP } from './catalog.mjs';
+import { computeFashionCubeMetrics, computeFashionWorkloadMix } from './fashion-physics.mjs';
 import { clamp, round } from './rng.mjs';
 
 export const CONSTRAINT_IDS = Object.freeze([
@@ -89,7 +90,15 @@ export function evaluateMultiConstraints({
   carbonBudgetTonnes = 82,
   airEmissionScale = null,
   shock = null,
+  domainId = 'consumer_goods',
+  monthIdx = 0,
+  demandByFamily = null,
 } = {}) {
+  const isFashion = domainId === 'fashion_house';
+  const cubeMetrics = isFashion ? computeFashionCubeMetrics(monthIdx) : null;
+  const workloadMix = isFashion ? computeFashionWorkloadMix(demandByFamily) : null;
+  const effUnitsPerPallet = isFashion ? cubeMetrics.pcsPerPallet : UNITS_PER_PALLET;
+
   const sf = supplyFlow && typeof supplyFlow === 'object' ? supplyFlow : {};
   const rawOrder = Math.max(1_000, numOr(sf.rawOrder ?? sf.plannedOrderUnits, 44_000));
   const effectiveDemand = Math.max(1_000, numOr(sf.effectiveDemand ?? sf.demand, 42_000));
@@ -164,12 +173,19 @@ export function evaluateMultiConstraints({
   const combinedHubUnits = hasHubLoads
     ? Math.max(0, Number(sf.northLoad)) + Math.max(0, Number(sf.centralLoad))
     : rawOrder * 0.92;
-  const palletsLoad = combinedHubUnits / UNITS_PER_PALLET;
+  const palletsLoad = combinedHubUnits / effUnitsPerPallet;
   const combinedPalletUtilPct = (palletsLoad / Math.max(1, basePalletsCap)) * 100;
   const threePlBuffer = sf.overflow3pl
-    ? Math.max(basePalletsCap * 0.18, (Math.max(0, numOr(sf.absorbed3plUnits, 0)) / UNITS_PER_PALLET) * 1.15)
+    ? Math.max(basePalletsCap * 0.18, (Math.max(0, numOr(sf.absorbed3plUnits, 0)) / effUnitsPerPallet) * 1.15)
     : 0;
   const palletsCap = basePalletsCap + threePlBuffer;
+  const palletsDriverNote = isFashion
+    ? (sf.overflow3pl
+      ? `Temporary 3PL overflow pallet lease buffering rack slots (${cubeMetrics.cubeLabel}).`
+      : `Cube-adjusted rack density (${round(combinedPalletUtilPct, 1)}%; peak hub ${round(numOr(sf.peakHubUtilPct, combinedPalletUtilPct), 1)}%) — ${cubeMetrics.cubeLabel} (AW 14 pcs/plt · 24→19 pcs/ctn vs SS 22 pcs/plt · 32→26 pcs/ctn).`)
+    : (sf.overflow3pl
+      ? 'Temporary 3PL overflow pallet lease buffering combined regional DC rack slots.'
+      : `Combined regional rack density (${round(combinedPalletUtilPct, 1)}%; peak hub ${round(numOr(sf.peakHubUtilPct, combinedPalletUtilPct), 1)}%) across North & Central DCs.`);
   const palletsRow = buildConstraintRow({
     id: 'dc_pallets',
     label: 'Regional DC Pallet Slots (North + Central)',
@@ -177,9 +193,7 @@ export function evaluateMultiConstraints({
     unit: 'pallets',
     load: palletsLoad,
     cap: palletsCap,
-    driverNote: sf.overflow3pl
-      ? 'Temporary 3PL overflow pallet lease buffering combined regional DC rack slots.'
-      : `Combined regional rack density (${round(combinedPalletUtilPct, 1)}%; peak hub ${round(numOr(sf.peakHubUtilPct, combinedPalletUtilPct), 1)}%) across North & Central DCs.`,
+    driverNote: palletsDriverNote,
     reliefHint: 'Pull-Forward Peak, SKU Tail Cut, or 3PL Overflow (Stage 4)',
   });
 
@@ -187,8 +201,12 @@ export function evaluateMultiConstraints({
   const d2cShare = clamp(numOr(customerD2cShare, 0.34), 0, 1);
   const pickLaborMult = clamp(numOr(portfolioMeta?.pickLaborMult, 1.0), 0.55, 1.50);
   const cleanWaveMult = clamp(numOr(waveBatchMult, 1.0), 0.85, 1.15);
-  const pickLoadHrs = (effectiveDemand * (0.55 + 1.35 * d2cShare) * pickLaborMult * cleanWaveMult) / TOUCHES_PER_LABOR_HR;
+  const workloadTouchMult = isFashion ? workloadMix.pickTouchMult : 1.0;
+  const pickLoadHrs = (effectiveDemand * (0.55 + 1.35 * d2cShare) * pickLaborMult * cleanWaveMult * workloadTouchMult) / TOUCHES_PER_LABOR_HR;
   const pickCapHrs = Math.max(1_200, BASE_PICK_LABOR_CAP_HRS * (1 - Math.max(0, 1 - shockHubMult) * 0.35));
+  const pickDriverNote = isFashion
+    ? `${workloadMix.summaryLabel} (${workloadMix.pickTouchMult.toFixed(2)}× touch: NOOS order-line intensity vs Assortment wave bulk) · D2C ${Math.round(d2cShare * 100)}% (${pickLaborMult.toFixed(2)}× pack mode).`
+    : `Single-piece D2C eaches (${Math.round(d2cShare * 100)}% wave mix) burn 3.0× touches vs pre-pack cases (${pickLaborMult.toFixed(2)}× pack mode).`;
   const pickRow = buildConstraintRow({
     id: 'dc_pick_labor',
     label: 'DC Pick-Pack Wave Labor',
@@ -196,7 +214,7 @@ export function evaluateMultiConstraints({
     unit: 'hrs',
     load: pickLoadHrs,
     cap: pickCapHrs,
-    driverNote: `Single-piece D2C eaches (${Math.round(d2cShare * 100)}% wave mix) burn 3.0× touches vs pre-pack cases (${pickLaborMult.toFixed(2)}× pack mode).`,
+    driverNote: pickDriverNote,
     reliefHint: 'Strict Pre-Pack (Stage 1), Wholesale SLA Shield / LP Wave Batching (Stage 5), or Ration Ops',
   });
 
@@ -262,5 +280,7 @@ export function evaluateMultiConstraints({
     topBottleneck,
     extraCapShortfallUnits,
     pickOvertimeCostEur,
+    cubeMetrics,
+    workloadMix,
   };
 }

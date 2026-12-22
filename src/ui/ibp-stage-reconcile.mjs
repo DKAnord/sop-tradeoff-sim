@@ -87,6 +87,10 @@ export function renderReconcileStage(host, ctx) {
     ? caTotals.netPocketContributionEur / Math.max(1, caTotals.allocatedUnits || c.constrainedSupplyUnits || 1)
     : null;
   const lateChurnEur = c.lateChurnTaxEur ?? c.frozenChurnTaxEur ?? 0;
+  const hasFcf = Number.isFinite(pm.freeCashFlowEur);
+  const hasWcDelta = Number.isFinite(pm.wcDeltaEur);
+  const wcDeltaVal = hasWcDelta ? pm.wcDeltaEur : 0;
+  const fcfVal = hasFcf ? pm.freeCashFlowEur : null;
   const projTrust = preview.consensus.projectedTrust ?? preview.consensus.nextTrust ?? 72;
   const projTrustDelta = Number(preview.consensus.projectedTrustDelta ?? preview.consensus.trustDelta ?? 0);
   const projTrustDeltaTxt = `${projTrustDelta >= 0 ? '+' : ''}${Math.abs(projTrustDelta - Math.round(projTrustDelta)) < 0.05 ? Math.round(projTrustDelta) : projTrustDelta.toFixed(1)}`;
@@ -121,6 +125,7 @@ export function renderReconcileStage(host, ctx) {
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
             <span class="badge badge-neutral">Plan: ${formatCompactEur(bridge.planEbtEur, 2)} · Budget: ${formatCompactEur(bridge.budgetEbtEur, 2)}</span>
+            ${hasFcf ? `<span class="badge ${fcfVal >= 0 ? 'badge-cobalt' : 'badge-warn'} tabular">FCF: ${formatCompactEur(fcfVal, 2)} (ΔWC: ${formatSignedEur(wcDeltaVal)})</span>` : ''}
             <span class="badge ${Math.abs(bridge.residualEur) < 0.005 ? 'badge-good' : 'badge-risk'}">Residual: ${formatResidualEur(bridge.residualEur)}</span>
           </div>
         </div>
@@ -196,6 +201,7 @@ export function renderReconcileStage(host, ctx) {
             <div class="kpi-label">Plan EBT <span>vs budget</span></div>
             <div class="kpi-value">${formatCompactEur(pm.ebtEur, 2)}</div>
             <div class="kpi-foot"><span class="badge ${bridge.gapToBudgetEur >= 0 ? 'badge-good' : 'badge-warn'}">${formatSignedEur(bridge.gapToBudgetEur)}</span><span>Score ${pm.balancedScore.toFixed(1)}</span></div>
+            ${hasFcf ? `<div class="kpi-foot tabular" style="margin-top:2px;font-size:0.74rem;color:var(--ink-secondary)"><span>FCF <strong>${formatCompactEur(fcfVal, 2)}</strong></span><span>ΔWC ${formatSignedEur(wcDeltaVal)}</span></div>` : ''}
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Active SKUs &amp; Top Bottleneck <span>${tailCut}% cut</span></div>

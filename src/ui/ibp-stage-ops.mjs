@@ -192,18 +192,22 @@ export function renderOpsStage(host, ctx) {
                   const utilCls = r.status === 'red' ? 'badge-risk' : r.status === 'amber' ? 'badge-warn' : 'badge-good';
                   const hasShadow = (r.shadowPriceEur || 0) > 0;
                   const shadowCls = !hasShadow ? 'is-slack' : (r.isBinding || r.status === 'red') ? 'is-binding' : '';
+                  const cubeLabel = r.id === 'dc_pallets' ? mc.cubeMetrics?.cubeLabel : '';
+                  const showDriverSub = (r.id === 'dc_pallets' || r.id === 'dc_pick_labor') && r.driverNote;
                   return `
                     <tr>
                       <td>
                         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                           <strong>${escapeHtml(r.shortLabel || r.label)}</strong>
                           ${isTop ? `<span class="badge ${r.status === 'red' || r.isBinding ? 'badge-risk' : 'badge-warn'}">${r.status === 'red' || r.isBinding ? 'Top Bottleneck' : 'Tight'}</span>` : ''}
+                          ${cubeLabel ? `<span class="badge badge-cobalt tabular" style="font-size:0.72rem">${escapeHtml(cubeLabel)}</span>` : ''}
                         </div>
                         <div style="font-size:0.8rem;color:var(--ink-muted)">${formatUnits(r.load)} / ${formatUnits(r.cap)} ${escapeHtml(r.unit || '')}</div>
+                        ${showDriverSub ? `<div style="font-size:0.74rem;color:var(--ink-secondary);margin-top:2px;line-height:1.3">${escapeHtml(r.driverNote)}</div>` : ''}
                       </td>
                       <td><span class="badge ${utilCls}">${formatPct(r.utilPct, 1)}</span></td>
                       <td><span class="shadow-badge ${shadowCls}">${hasShadow ? `${formatEur(r.shadowPriceEur, 2)}/u` : '€0.00 (Slack)'}</span></td>
-                      <td class="relief-hint">${escapeHtml(r.reliefHint || r.driverNote || 'Within buffer')}</td>
+                      <td class="relief-hint">${escapeHtml(r.reliefHint || (!showDriverSub && r.driverNote) || 'Within buffer')}</td>
                     </tr>`;
                 }).join('')}
               </tbody>

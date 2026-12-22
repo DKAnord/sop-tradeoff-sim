@@ -33,14 +33,17 @@ export const FASHION_FAMILIES = frz([
   frz({
     id: 'core', name: 'Core / Denim House', share: 0.42, aspEur: 36, cogsEur: 14.4,
     vol: 0.12, markdownLoss: 0.25, speedMix: '60% NOOS · 35% Main · 5% Express',
+    archetype: 'noos', pickTouchMult: 1.22, waveConcentration: 0.72, targetCoverMonths: 4.5, shortLabel: 'NOOS',
   }),
   frz({
     id: 'seasonal', name: 'Wholesale / Main House', share: 0.35, aspEur: 48, cogsEur: 18.2,
     vol: 0.24, markdownLoss: 0.55, speedMix: '25% NOOS · 65% Main · 10% Express',
+    archetype: 'assortment', pickTouchMult: 0.90, waveConcentration: 1.32, targetCoverMonths: 0.8, shortLabel: 'Assortment',
   }),
   frz({
     id: 'hero', name: 'Fast-Trend House', share: 0.23, aspEur: 56, cogsEur: 19.6,
     vol: 0.38, markdownLoss: 0.68, speedMix: '15% NOOS · 45% Main · 40% Express',
+    archetype: 'express', pickTouchMult: 1.05, waveConcentration: 1.10, targetCoverMonths: 1.2, shortLabel: 'Express',
   }),
 ]);
 
@@ -104,6 +107,19 @@ export const FASHION_SHOCK_DECK = frz({
         { carbonPriceSet: 118, carbonPriceEur: 118, airDistanceScale: 0.75, cashDeltaEur: -105_000, factoryCapMult: 0.96 }),
       mkOpt('nearshore_core_shift', 'Shift Core Capsule Nearshore', 'Pay €120k mill reservation to trim transit noise and soften carbon price to €122/t.',
         { carbonPriceSet: 122, carbonPriceEur: 122, leadTimeDelta: -3, cashDeltaEur: -120_000, factoryCapMult: 0.98 }),
+    ],
+  ),
+  eta_sawtooth_slip: mkShock(
+    'eta_sawtooth_slip', 'Port vs. Warehouse ETA Sawtooth Slip', '+12d Port→WH Slip', 'warn',
+    0, 1.0, null, 1.0, 1.0, 0,
+    'Sea POs looked on-time for M0 on carrier/port ETA, then slipped 10–14 days at port/customs into M+1—dipping M0 arrivals and creating an M+1 receiving/overflow spike.',
+    [
+      mkOpt('accept_sawtooth', 'Accept Sawtooth Re-Phase', 'Let 28% of M0 ocean arrivals slip into M+1; zero fee, M+1 hub capacity 0.88×.',
+        { delayArrivalsShare: 0.28, nextMonthHubCapMult: 0.88, cashDeltaEur: 0 }),
+      mkOpt('customs_drayage_expedite', 'Expedite Customs & Drayage', 'Pay €52k priority gate & drayage to cap slip at 10% and keep M+1 hub at 0.96×.',
+        { delayArrivalsShare: 0.10, nextMonthHubCapMult: 0.96, cashDeltaEur: -52_000 }),
+      mkOpt('pre_divert_manual_wave', 'Pre-Divert Spill to Manual Site', 'Pay €28k pre-booking to divert 18% delayed tail smoothly (+12% proactive offload boost, 0.94× M+1 cap).',
+        { delayArrivalsShare: 0.18, nextMonthHubCapMult: 0.94, cashDeltaEur: -28_000, proactiveOffloadBoostPct: 12 }),
     ],
   ),
 });

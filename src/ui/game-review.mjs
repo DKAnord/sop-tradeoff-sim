@@ -179,6 +179,7 @@ export function renderBoardroomReview(
           <div style="font-size:0.8rem;color:var(--ink-muted);font-weight:700;letter-spacing:0.04em">BALANCED SCORE</div>
           <div class="kpi-value">${p.balancedScore.toFixed(1)} <span style="font-size:0.86rem;color:var(--ink-muted);font-weight:600">/ ${b.balancedScore.toFixed(1)} OR</span></div>
           <div class="card-subtitle">${escapeHtml(r.rankLabel)} · Balance Δ ${cons.residual < 1e-4 ? '0.00' : cons.residual.toFixed(2)} u</div>
+          ${Number.isFinite(p.cashEur) ? `<div class="card-subtitle tabular" style="margin-top:2px">Real Cash (EBT − ΔWC): <strong>${formatCompactEur(p.cashEur, 2)}</strong></div>` : ''}
         </div>
       </div>
 
@@ -197,6 +198,7 @@ export function renderBoardroomReview(
                 <tr><td>Annual EBT</td><td><strong>${formatCompactEur(p.ebtEur, 2)}</strong></td><td>${formatCompactEur(b.ebtEur, 2)}</td><td>${formatSignedEur(d.ebtEur)}</td></tr>
                 <tr><td>EBT Margin</td><td>${formatPct(p.ebtMarginPct, 1)}</td><td>${formatPct(b.ebtMarginPct, 1)}</td><td>${formatSignedPp(d.ebtMarginPct, 1)}</td></tr>
                 <tr><td>Peak Working Capital</td><td>${formatCompactEur(p.peakWorkingCapitalEur, 2)}</td><td>${formatCompactEur(b.peakWorkingCapitalEur, 2)}</td><td>${formatSignedEur(d.peakWorkingCapitalEur)}</td></tr>
+                ${Number.isFinite(p.cashEur) ? `<tr><td>Real Cash (EBT − ΔWC)</td><td><strong>${formatCompactEur(p.cashEur, 2)}</strong></td><td>${Number.isFinite(b.cashEur) ? formatCompactEur(b.cashEur, 2) : '—'}</td><td>${Number.isFinite(d.cashEur) ? formatSignedEur(d.cashEur) : (Number.isFinite(b.cashEur) ? formatSignedEur(p.cashEur - b.cashEur) : '—')}</td></tr>` : ''}
                 <tr><td>Service Level (Fill)</td><td>${formatPct(p.serviceLevelPct, 1)}</td><td>${formatPct(b.serviceLevelPct, 1)}</td><td>${formatSignedPp(d.serviceLevelPct, 1)}</td></tr>
                 <tr><td>Customer OTIF Chargebacks</td><td>${fmtSlaVal(pSla)}</td><td>${fmtSlaVal(bSla)}</td><td>${formatSignedEur(dSla)}</td></tr>
                 <tr><td>Net CTS Advantage (vs. Fair Share)</td><td>${formatSignedEur(pCtsAdv)}</td><td>${formatSignedEur(bCtsAdv)}</td><td>${formatSignedEur(dCtsAdv)}</td></tr>

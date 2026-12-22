@@ -37,7 +37,7 @@ const FASHION_WINDOW_LABELS = Object.freeze([
 
 const FASHION_SHOCK_IDS = Object.freeze([
   'aw_weather_delay', 'aw_wholesale_wave', 'ss_cold_spring',
-  'fashion_scope3_audit', 'red_sea_reroute', 'port_congestion',
+  'fashion_scope3_audit', 'eta_sawtooth_slip', 'red_sea_reroute', 'port_congestion',
 ]);
 
 const THREAT_BY_SHOCK = Object.freeze({
@@ -51,6 +51,7 @@ const THREAT_BY_SHOCK = Object.freeze({
   aw_wholesale_wave: 'Wholesale pre-order wave surge',
   ss_cold_spring: 'Late spring chill & denim carryover',
   fashion_scope3_audit: 'Scope 3 apparel & circularity cap',
+  eta_sawtooth_slip: 'Port-to-warehouse ETA sawtooth slip',
 });
 
 const SHOCK_BY_THREAT = Object.freeze(Object.fromEntries(Object.entries(THREAT_BY_SHOCK).map(([k, v]) => [v, k])));
@@ -71,10 +72,10 @@ const SCENARIO_SHOCK_WEIGHTS = Object.freeze({
   red_sea_crisis: Object.freeze({ red_sea_reroute: 34, port_congestion: 30, q4_forecast_miss: 16, supplier_moq_squeeze: 10, eu_carbon_tariff: 5, viral_sku_spike: 5 }),
   boom_bust_peak: Object.freeze({ viral_sku_spike: 32, supplier_moq_squeeze: 28, q4_forecast_miss: 26, port_congestion: 6, red_sea_reroute: 4, eu_carbon_tariff: 4 }),
   eu_carbon_crunch: Object.freeze({ eu_carbon_tariff: 36, red_sea_reroute: 28, viral_sku_spike: 16, port_congestion: 10, supplier_moq_squeeze: 6, q4_forecast_miss: 4 }),
-  fashion_balanced: Object.freeze({ aw_wholesale_wave: 26, ss_cold_spring: 22, aw_weather_delay: 18, fashion_scope3_audit: 12, red_sea_reroute: 12, port_congestion: 10 }),
-  fashion_weather_delay: Object.freeze({ aw_weather_delay: 32, red_sea_reroute: 26, ss_cold_spring: 22, port_congestion: 8, aw_wholesale_wave: 6, fashion_scope3_audit: 6 }),
-  fashion_peak_overflow: Object.freeze({ aw_wholesale_wave: 30, port_congestion: 28, aw_weather_delay: 18, ss_cold_spring: 10, red_sea_reroute: 8, fashion_scope3_audit: 6 }),
-  fashion_margin_trap: Object.freeze({ fashion_scope3_audit: 34, aw_weather_delay: 24, red_sea_reroute: 24, port_congestion: 8, aw_wholesale_wave: 5, ss_cold_spring: 5 }),
+  fashion_balanced: Object.freeze({ aw_wholesale_wave: 23, ss_cold_spring: 19, aw_weather_delay: 16, eta_sawtooth_slip: 14, fashion_scope3_audit: 10, red_sea_reroute: 10, port_congestion: 8 }),
+  fashion_weather_delay: Object.freeze({ aw_weather_delay: 28, red_sea_reroute: 22, ss_cold_spring: 18, eta_sawtooth_slip: 14, port_congestion: 7, aw_wholesale_wave: 6, fashion_scope3_audit: 5 }),
+  fashion_peak_overflow: Object.freeze({ aw_wholesale_wave: 26, port_congestion: 24, eta_sawtooth_slip: 16, aw_weather_delay: 14, ss_cold_spring: 8, red_sea_reroute: 7, fashion_scope3_audit: 5 }),
+  fashion_margin_trap: Object.freeze({ fashion_scope3_audit: 30, aw_weather_delay: 21, red_sea_reroute: 21, eta_sawtooth_slip: 12, port_congestion: 7, aw_wholesale_wave: 5, ss_cold_spring: 4 }),
 });
 
 function hashScenarioSeed(scenarioId, seed) {
@@ -98,6 +99,7 @@ function monthShockAffinity(shockId, m) {
   if (shockId === 'aw_wholesale_wave') return m >= 1 && m <= 4 ? 1.50 : 0.45;
   if (shockId === 'ss_cold_spring') return m >= 6 && m <= 9 ? 1.55 : 0.35;
   if (shockId === 'fashion_scope3_audit') return m <= 5 ? 1.25 : 0.90;
+  if (shockId === 'eta_sawtooth_slip') return (m >= 1 && m <= 3) || (m >= 6 && m <= 8) ? 1.45 : 0.70;
   return m <= 8 ? 1.20 : 0.90;
 }
 
@@ -338,6 +340,29 @@ export function scaleShockInstance(baseShock, intensityMult = 1.0, context = {})
       { detail: `Absorb €${newTariff}/tCO₂e immediately across all ocean and express air replenishments (+${ltDelta}d lead time).`, effects: { carbonPriceSet: newTariff, carbonPriceEur: newTariff, leadTimeDelta: ltDelta, factoryCapMult } },
       { detail: `Pre-fund €${greenFeeK}k certified bio-bunker & SAF book to cut air intensity 25% at €${greenTariff}/t.`, effects: { carbonPriceSet: greenTariff, carbonPriceEur: greenTariff, airDistanceScale: 0.75, cashDeltaEur: -greenFeeK * 1000, factoryCapMult: round(clamp(1 - 0.04 * m, 0.93, 0.98), 2) } },
       { detail: `Pay €${nearFeeK}k mill reservation to trim transit noise and soften carbon price to €${nearTariff}/t.`, effects: { carbonPriceSet: nearTariff, carbonPriceEur: nearTariff, leadTimeDelta: -3, cashDeltaEur: -nearFeeK * 1000, factoryCapMult: 0.98 } },
+    ]);
+  }
+
+  if (baseShock.id === 'eta_sawtooth_slip') {
+    const slipDays = clamp(Math.round(12 * m), 9, 16);
+    const minDays = Math.max(6, slipDays - 2);
+    const maxDays = slipDays + 2;
+    const delayPct = clamp(Math.round(28 * m), 20, 36);
+    const expediteDelayPct = clamp(Math.round(10 * m), 6, Math.max(8, delayPct - 10));
+    const divertDelayPct = clamp(Math.round(18 * m), expediteDelayPct + 4, delayPct - 6);
+    const nextCapMult = round(clamp(1 - 0.12 * m, 0.82, 0.92), 2);
+    const expediteCapMult = round(clamp(1 - 0.04 * m, 0.94, 0.98), 2);
+    const divertCapMult = round(clamp(1 - 0.06 * m, 0.91, 0.96), 2);
+    const expediteFeeK = Math.round(52 * m);
+    const divertFeeK = Math.round(28 * m);
+    const offloadBoostPct = clamp(Math.round(12 * m), 8, 16);
+    return freezeShock(baseShock, meta, {
+      badge: `+${slipDays}d Port→WH Slip`,
+      summary: `Sea POs looked on-time for M0 on carrier/port ETA, then slipped ${minDays}–${maxDays} days at port/customs into M+1—dipping M0 arrivals and creating an M+1 receiving/overflow spike.`,
+    }, [
+      { detail: `Let ${delayPct}% of M0 ocean arrivals slip into M+1; zero fee, M+1 hub capacity ${nextCapMult.toFixed(2)}×.`, effects: { delayArrivalsShare: round(delayPct / 100, 2), nextMonthHubCapMult: nextCapMult, cashDeltaEur: 0 } },
+      { detail: `Pay €${expediteFeeK}k priority gate & drayage to cap slip at ${expediteDelayPct}% and keep M+1 hub at ${expediteCapMult.toFixed(2)}×.`, effects: { delayArrivalsShare: round(expediteDelayPct / 100, 2), nextMonthHubCapMult: expediteCapMult, cashDeltaEur: -expediteFeeK * 1000 } },
+      { detail: `Pay €${divertFeeK}k pre-booking to divert ${divertDelayPct}% delayed tail smoothly (+${offloadBoostPct}% proactive offload boost, ${divertCapMult.toFixed(2)}× M+1 cap).`, effects: { delayArrivalsShare: round(divertDelayPct / 100, 2), nextMonthHubCapMult: divertCapMult, cashDeltaEur: -divertFeeK * 1000, proactiveOffloadBoostPct: offloadBoostPct } },
     ]);
   }
 

@@ -12,7 +12,7 @@ import { getDomainPack, resolveDomainId } from './domain-packs.mjs';
 import { evaluateFashionFlow } from './fashion-physics.mjs';
 import { runForecastArena } from './forecast-models.mjs';
 import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow, sumFamilyUnits } from './game-eval.mjs';
-import { applyPortfolioDemand, computeUnifiedTrust, isNeutralPortfolio, normalizeDecision, resolveHorizonRmse, resolveRealizedDemand, scaleFamilyMap } from './ibp-helpers.mjs';
+import { applyPortfolioDemand, buildEffectiveShock, computeUnifiedTrust, isNeutralPortfolio, normalizeDecision, resolveEffectiveShockFx, resolveHorizonRmse, resolveRealizedDemand, scaleFamilyMap } from './ibp-helpers.mjs';
 import { evaluatePortfolioPolicy, evaluateSleeperBreakout } from './portfolio-engine.mjs';
 import { clamp, round } from './rng.mjs';
 import { getScenario, getShockForMonth } from './shocks.mjs';
@@ -125,13 +125,15 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
   }
 
   const shockOpt = shock ? shock.options.find((o) => o.id === decision.shockOptionId) || shock.options[0] : null;
-  const shockFx = shockOpt?.effects || {};
+  const rawShockFx = shockOpt?.effects || {};
+  const shockFx = resolveEffectiveShockFx(actorBefore, rawShockFx);
+  const effShockObj = buildEffectiveShock(shock, shockFx);
   const effLead = clamp(actorBefore.leadTimeDays + (shockFx.leadTimeDelta || 0), 25, 75);
   const effCarbon = Number(shockFx.carbonPriceSet ?? shockFx.carbonPriceEur ?? actorBefore.carbonPriceEur);
   const effAirScale = clamp(Number(shockFx.airDistanceScale ?? actorBefore.airEmissionScale ?? 1.0), 0.5, 1.5);
   const policyMaturity = decision.policyMaturity || game?.policyMaturity || 'default';
   const demandRegime = decision.demandRegime || 'lost_sales';
-  const proactiveOffloadPct = decision.proactiveOffloadPct || 0;
+  const proactiveOffloadPct = clamp((decision.proactiveOffloadPct || 0) + Math.max(0, Number(shockFx?.proactiveOffloadBoostPct) || 0), 0, 40);
   const skuClearancePct = decision.skuClearancePct || 0;
   const supplyKey = `${demandKey}|${decision.shockOptionId ?? ''}|${decision.airChasePct}|${decision.hubShiftPct}|${decision.pullForwardPct}|${decision.opsResponseId ?? ''}|${demandRegime}|${policyMaturity}|${proactiveOffloadPct}|${skuClearancePct}`;
 
@@ -143,7 +145,7 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
       consensusByFamily: supDem, totalConsensusUnits: sumFamilyUnits(supDem), onHandByFamily: actorBefore.onHandByFamily,
       pipeline: actorBefore.pipelineByFamily.core, leadTimeDays: effLead, airChasePct: decision.airChasePct,
       hubShiftPct: decision.hubShiftPct, pullForwardPct: decision.pullForwardPct, carbonPriceEur: effCarbon,
-      airEmissionScale: effAirScale, instantAirUnits: Number(shockFx.instantAirUnits ?? 0), shock: shock ? { ...shock, ...shockFx } : null,
+      airEmissionScale: effAirScale, instantAirUnits: Number(shockFx.instantAirUnits ?? 0), shock: effShockObj,
       frozenCommitmentUnits: actorBefore.frozenCommitmentUnits,
       prevLag1Total: actorBefore.vintageHorizons?.[m]?.lag1 ?? null,
       prevLag2Total: actorBefore.vintageHorizons?.[m]?.lag2 ?? null, useVintageChurn: true, vintageConsensusUnits: dem.baseConsensus.totalConsensusUnits,
@@ -162,7 +164,8 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
   const multiConstraints = evaluateMultiConstraints({
     supplyFlow: constraints, portfolioMeta: dem.portfolio, customerD2cShare: prelimAlloc.waveD2cShare ?? prelimAlloc.d2cShareAllocated,
     waveBatchMult: prelimAlloc.waveBatchMult ?? 1.0, workingCapitalEur: Math.max(0, prelimWc + prelimDso),
-    co2Tonnes: constraints.co2Tonnes, airEmissionScale: effAirScale, shock: shock ? { ...shock, ...shockFx } : null,
+    co2Tonnes: constraints.co2Tonnes, airEmissionScale: effAirScale, shock: effShockObj,
+    domainId, monthIdx: m, demandByFamily: dem.baseConsensus.consensusByFamily,
   });
 
   const winReal = computeSupplyWindow({ actor: actorBefore, monthIdx: m, demandByFamily: dem.actualByFam, shockFx, decision, constraints, domainId });
@@ -173,7 +176,8 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
     wholesaleShare: 0.35, proactiveOffloadPct, skuClearancePct,
     tailCutPct: dem.portfolio.tailCutPct, nonMoverStartUnits: actorBefore.nonMoverUnits || 0, effLeadDays: effLead,
     priorProactiveOffloadPct: m > 0 ? (actorBefore.lastProactiveOffloadPct ?? null) : null,
-    shock: shock ? { ...shock, ...shockFx } : null, weatherProfile: game?.weatherProfile || null,
+    shock: effShockObj, weatherProfile: game?.weatherProfile || null,
+    demandByFamily: dem.actualByFam,
   }) : null;
   const realized = computeMonthPnl({
     actor: actorBefore, monthIdx: m, demandByFamily: dem.actualByFam, shockFx, decision, constraints,
@@ -186,6 +190,7 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
     statByFamily: dem.statByFamily, salesByFamily: dem.salesByFamily, actualByFam: dem.actualByFam,
     statTotal: dem.statTotal, salesTotal: dem.salesTotal, consensusTotal: dem.baseConsensus.totalConsensusUnits, actualTotal: dem.actualTotal,
     constraints, multiConstraints, customerAllocation, realized, ebtEur: realized.ebtEur, serviceLevelPct: realized.serviceLevelPct,
+    wcDeltaEur: realized.wcDeltaEur, freeCashFlowEur: realized.freeCashFlowEur, deferredArrivalUnits: realized.deferredArrivalUnits || 0,
     stockoutUnits: realized.stockoutUnits, liquidatedUnits: realized.liquidatedUnits, co2Tonnes: realized.co2Tonnes,
     slaChargebackEur: realized.slaChargebackEur, policyAdvantageEur: realized.policyAdvantageEur, churnTaxEur: realized.lateChurnTaxEur,
     peakHubUtilPct: constraints.peakHubUtilPct, trustDelta: commitTrust.projectedTrustDelta, portfolioTrustDelta: commitTrust.portfolioTrustDelta,

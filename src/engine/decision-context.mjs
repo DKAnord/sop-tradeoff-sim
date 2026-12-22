@@ -11,6 +11,7 @@ import { getDomainPack } from './domain-packs.mjs';
 import { evaluateFashionFlow } from './fashion-physics.mjs';
 import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow } from './game-eval.mjs';
 import { getDefaultMonthDecision, previewMonthPlan } from './ibp-cycle.mjs';
+import { buildEffectiveShock, resolveEffectiveShockFx } from './ibp-helpers.mjs';
 import { clamp, round } from './rng.mjs';
 
 const frz = Object.freeze;
@@ -113,6 +114,7 @@ function evalMarkdownPnl(actor, m, demandByFamily, shock, shockFx, baseDec, cons
     customerD2cShare: prelimAlloc.waveD2cShare ?? prelimAlloc.d2cShareAllocated, waveBatchMult: prelimAlloc.waveBatchMult ?? 1.0,
     workingCapitalEur: Math.max(0, prelimWc + prelimDso), co2Tonnes: constraints.co2Tonnes,
     airEmissionScale: Number(constraints.airEmissionScale ?? actor?.airEmissionScale ?? 1.0), shock: shock ? { ...shock, ...shockFx } : null,
+    domainId, monthIdx: m, demandByFamily,
   });
   const effCap = Math.max(4_000, win.baseThroughputCap - (multiConstraints.extraCapShortfallUnits || 0));
   const customerAllocation = multiConstraints.extraCapShortfallUnits > 0
@@ -124,10 +126,10 @@ function evalMarkdownPnl(actor, m, demandByFamily, shock, shockFx, baseDec, cons
   const effLead = clamp((actor?.leadTimeDays ?? 34) + (shockFx.leadTimeDelta || 0), 25, 75);
   const effFashionFlow = domainId === 'fashion_house' ? evaluateFashionFlow({
     monthIdx: m, totalDemandUnits: win.demandTotal, onHandUnits: win.onHandStart,
-    wholesaleShare: 0.35, proactiveOffloadPct: mdDec.proactiveOffloadPct, skuClearancePct: mdDec.skuClearancePct,
+    wholesaleShare: 0.35, proactiveOffloadPct: clamp((Number(mdDec.proactiveOffloadPct) || 0) + (Number(shockFx.proactiveOffloadBoostPct) || 0), 0, 40), skuClearancePct: mdDec.skuClearancePct,
     tailCutPct: portfolio?.tailCutPct || 0, nonMoverStartUnits: actor?.nonMoverUnits || 0, effLeadDays: effLead,
     priorProactiveOffloadPct: m > 0 ? (actor?.lastProactiveOffloadPct ?? null) : null,
-    shock: shock ? { ...shock, ...shockFx } : null, weatherProfile,
+    shock: shock ? { ...shock, ...shockFx } : null, weatherProfile, demandByFamily,
   }) : null;
   return computeMonthPnl({ actor, monthIdx: m, demandByFamily, shockFx, decision: mdDec, constraints, isDec: isSeasonalGate, portfolio, multiConstraints, customerAllocation, domainId, fashionFlow: effFashionFlow });
 }
@@ -148,7 +150,8 @@ export function buildDecisionContext(game, preview = null, decision = null) {
   const gateLabel = isFashion ? (m <= 5 ? 'Jan' : 'Jul') : 'Dec';
   const actor = game?.human, dec = preview.decisionSummary || decision || getDefaultMonthDecision(game), shock = preview.shock || null;
   const shockOpt = shock ? (shock.options?.find((o) => o.id === dec.shockOptionId) || shock.options?.[0] || null) : null;
-  const shockFx = preview.shockFx || shockOpt?.effects || {};
+  const shockFx = resolveEffectiveShockFx(actor, preview.shockFx || shockOpt?.effects || {});
+  const effShock = buildEffectiveShock(shock, shockFx);
   const c = preview.constraints, pm = preview.projectedMetrics, pf = preview.portfolio, cons = preview.consensus, demByFam = cons.consensusByFamily;
 
   const effLeadDays = Math.round(clamp((actor?.leadTimeDays ?? game?.scenario?.baseLeadTimeDays ?? 34) + (shockFx.leadTimeDelta || 0), 25, 75));
@@ -256,7 +259,7 @@ export function buildDecisionContext(game, preview = null, decision = null) {
     { id: 'clearance', label: 'End-of-Season -30%', shortLabel: 'Clearance -30%', volLiftTxt: '+28% vol' },
   ];
   const pnlByMd = Object.fromEntries(mdSpecs.map((sp) => [
-    sp.id, sp.id === dec.markdownAction ? pm : evalMarkdownPnl(actor, m, demByFam, shock, shockFx, dec, c, pf, sp.id, game?.domainId || 'consumer_goods', game?.weatherProfile || null),
+    sp.id, sp.id === dec.markdownAction ? pm : evalMarkdownPnl(actor, m, demByFam, effShock, shockFx, dec, c, pf, sp.id, game?.domainId || 'consumer_goods', game?.weatherProfile || null),
   ]));
   const holdPnl = pnlByMd.hold;
   const rawMdEvals = mdSpecs.map((sp) => {

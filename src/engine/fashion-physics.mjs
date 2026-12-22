@@ -5,6 +5,7 @@
  * weather-delayed demand shifts, late-arrival cliffs, and face-vs-all-in margin leakage.
  */
 
+import { FASHION_FAMILIES } from './domain-packs.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 
 export const AUTO_UNIT_COST_EUR = 0.55;
@@ -20,9 +21,87 @@ export const AUTO_RENT_PER_UNIT_MO = 0.18;
 export const PROACTIVE_CLEARANCE_COGS_MULT = 0.38;
 export const FORCED_LIQ_COGS_MULT = 0.72;
 export const SHORT_NOTICE_RAMP_SURCHARGE_EUR = 0.55;
+export const WHOLESALE_REALIZATION_HAIRCUT_PCT = 0.045;
 
 const NONMOVER_AVG_COGS_EUR = 16.93;
 const MANUAL_STORAGE_CAP = 28_000;
+
+/**
+ * Operational NOOS vs Assortment vs Express workload mix weighted by demandByFamily
+ * (or default FASHION_FAMILIES shares when omitted).
+ */
+export function computeFashionWorkloadMix(demandByFamily = null) {
+  const raw = {};
+  let total = 0;
+  if (demandByFamily && typeof demandByFamily === 'object') {
+    for (const fam of FASHION_FAMILIES) {
+      const entry = Array.isArray(demandByFamily)
+        ? demandByFamily.find((f) => f && f.id === fam.id)
+        : null;
+      const val = entry
+        ? Number(entry.demand ?? entry.units ?? entry.actual ?? entry.share ?? 0)
+        : Number(demandByFamily[fam.id] ?? 0);
+      const clean = Number.isFinite(val) && val > 0 ? val : 0;
+      raw[fam.id] = clean;
+      total += clean;
+    }
+  }
+  const useDefaults = total <= 0;
+  const shareMap = {};
+  let pickTouchMult = 0;
+  let waveConcMult = 0;
+  for (const fam of FASHION_FAMILIES) {
+    const w = useDefaults ? fam.share : raw[fam.id] / total;
+    shareMap[fam.archetype] = w;
+    pickTouchMult += w * (fam.pickTouchMult ?? 1.0);
+    waveConcMult += w * (fam.waveConcentration ?? 1.0);
+  }
+  const noosShare = round(shareMap.noos ?? 0.42, 3);
+  const assortmentShare = round(shareMap.assortment ?? 0.35, 3);
+  const expressShare = round(shareMap.express ?? 0.23, 3);
+  const summaryLabel = `${Math.round(noosShare * 100)}% NOOS · ${Math.round(assortmentShare * 100)}% Assortment · ${Math.round(expressShare * 100)}% Express`;
+  return {
+    noosShare,
+    assortmentShare,
+    expressShare,
+    pickTouchMult: round(pickTouchMult, 3),
+    waveConcMult: round(waveConcMult, 3),
+    summaryLabel,
+  };
+}
+
+/**
+ * Seasonal AW/SS garment carton & pallet cube with trailing stock mix across transitions.
+ */
+export function computeFashionCubeMetrics(monthIdx = 0, trailingAwShare = null) {
+  const m = ((Math.trunc(Number(monthIdx) || 0) % 12) + 12) % 12;
+  const seasonTag = m <= 5 ? 'AW' : 'SS';
+  const hasExplicit = trailingAwShare !== null && trailingAwShare !== undefined && Number.isFinite(Number(trailingAwShare));
+  const awShare = hasExplicit
+    ? clamp(Number(trailingAwShare), 0, 1)
+    : m === 0
+      ? 0.35
+      : m <= 5
+        ? 1.0
+        : m === 6
+          ? 0.65
+          : m === 7
+            ? 0.30
+            : 0.0;
+  const inboundPcsPerCarton = seasonTag === 'AW' ? 24 : 32;
+  const outboundPcsPerCarton = seasonTag === 'AW' ? 19 : 26;
+  const pcsPerPallet = Math.round(14 * awShare + 22 * (1 - awShare));
+  const cubeLabel = awShare > 0 && awShare < 1
+    ? `${seasonTag} (${Math.round(awShare * 100)}% AW cube) · ${pcsPerPallet} pcs/plt · ${inboundPcsPerCarton}→${outboundPcsPerCarton} pcs/ctn`
+    : `${seasonTag} · ${pcsPerPallet} pcs/plt · ${inboundPcsPerCarton}→${outboundPcsPerCarton} pcs/ctn`;
+  return {
+    seasonTag,
+    inboundPcsPerCarton,
+    outboundPcsPerCarton,
+    pcsPerPallet,
+    cubeLabel,
+  };
+}
 
 /**
  * Single source of truth for Fashion Automated Hub monthly wave capacity.
@@ -51,7 +130,7 @@ export function reconcileFashionNonMovers({
   nm = Math.max(0, nm - Math.max(0, Math.round(Number(forcedLiquidatedUnits) || 0)));
   nm = Math.max(0, nm + Math.round(Number(newNonMoverInflowUnits) || 0));
   if (Number.isFinite(endOnHand)) {
-    nm = Math.max(0, Math.min(Math.round(endOnHand), nm));
+    nm = Math.max(0, Math.min(Math.floor(endOnHand), nm));
   }
   return nm;
 }
@@ -182,10 +261,14 @@ export function evaluateFashionFlow({
   weatherProfile = null,
   priorProactiveOffloadPct = null,
   availableClearanceCap = null,
+  demandByFamily = null,
+  trailingAwShare = null,
 } = {}) {
   const m = clamp(Math.trunc(Number(monthIdx) || 0), 0, 11);
   const seasonTag = m <= 5 ? 'AW' : 'SS';
   const isClearanceMonth = m === 5 || m === 11;
+  const workloadMix = computeFashionWorkloadMix(demandByFamily);
+  const cubeMetrics = computeFashionCubeMetrics(m, trailingAwShare);
 
   const hasOnHand = onHandUnits !== undefined && onHandUnits !== null;
   const cleanDemand = Math.max(0, Number(totalDemandUnits) || 0);
@@ -204,7 +287,7 @@ export function evaluateFashionFlow({
   const manualStorageCap = MANUAL_STORAGE_CAP;
 
   const wholesaleWaveUnits = Math.round(
-    cleanDemand * cleanWholesaleShare * (m <= 3 ? 1.48 : m <= 5 ? 1.15 : 1.05),
+    cleanDemand * cleanWholesaleShare * (m <= 3 ? 1.48 : m <= 5 ? 1.15 : 1.05) * workloadMix.waveConcMult,
   );
   const proactiveOffloadUnits = Math.round((wholesaleWaveUnits * cleanProactivePct) / 100);
   const autoWaveLoadUnits = Math.max(
@@ -302,6 +385,8 @@ export function evaluateFashionFlow({
     autoUnitCostEur: AUTO_UNIT_COST_EUR,
     manualProactiveUnitEur: MANUAL_PROACTIVE_UNIT_EUR,
     manualReactiveUnitEur: MANUAL_REACTIVE_UNIT_EUR,
+    cubeMetrics,
+    workloadMix,
   };
 }
 
@@ -319,6 +404,7 @@ export function computeFaceVsAllInMargin({
   holdingEur = 0,
   fixedOpexEur = 0,
   ebtEur = 0,
+  wholesaleShare = 0.35,
 } = {}) {
   const rev = Number.isFinite(Number(revenueEur)) ? Number(revenueEur) : 0;
   const cogs = Number.isFinite(Number(cogsEur)) ? Number(cogsEur) : 0;
@@ -330,6 +416,11 @@ export function computeFaceVsAllInMargin({
   const holding = Number.isFinite(Number(holdingEur)) ? Number(holdingEur) : 0;
   const fixedOpex = Number.isFinite(Number(fixedOpexEur)) ? Number(fixedOpexEur) : 0;
   const ebt = Number.isFinite(Number(ebtEur)) ? Number(ebtEur) : 0;
+  const cleanWsShare = clamp(Number.isFinite(Number(wholesaleShare)) ? Number(wholesaleShare) : 0.35, 0, 1);
+
+  const grossWholesaleRevenueEur = Math.round(rev * cleanWsShare);
+  const wholesaleRealizationHaircutEur = Math.round(grossWholesaleRevenueEur * WHOLESALE_REALIZATION_HAIRCUT_PCT);
+  const netInvoicedRevenueEur = Math.round(rev - wholesaleRealizationHaircutEur);
 
   const faceGrossMarginEur = Math.round(rev - cogs);
   const faceGrossMarginPct = rev > 0 ? round((faceGrossMarginEur / rev) * 100, 1) : 0;
@@ -350,6 +441,9 @@ export function computeFaceVsAllInMargin({
     allInNetEur,
     allInNetPct,
     hiddenLeakageEur,
+    grossWholesaleRevenueEur,
+    wholesaleRealizationHaircutEur,
+    netInvoicedRevenueEur,
     leakageBreakdown: {
       freightEur: Math.round(freight),
       carbonCostEur: Math.round(carbon),

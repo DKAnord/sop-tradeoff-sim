@@ -3,7 +3,8 @@ import test from 'node:test';
 
 import { buildDecisionContext } from '../src/engine/decision-context.mjs';
 import { FASHION_MONTH_NAMES, FASHION_SCENARIOS, getDomainPack } from '../src/engine/domain-packs.mjs';
-import { evaluateFashionFlow } from '../src/engine/fashion-physics.mjs';
+import { evaluateFashionFlow, WHOLESALE_REALIZATION_HAIRCUT_PCT } from '../src/engine/fashion-physics.mjs';
+import { runExecutiveDebate } from '../src/engine/finance-bridge.mjs';
 import { commitIbpMonth, createIbpGame, getDefaultMonthDecision, previewMonthPlan } from '../src/engine/ibp-cycle.mjs';
 import { buildBudgetBaseline, computeMonthPnl } from '../src/engine/game-eval.mjs';
 import { computeZeroPlugBridge } from '../src/engine/finance-bridge.mjs';
@@ -408,4 +409,65 @@ test('v12.0 regressions: continuous skuClearancePct, leadTime<30 mass conservati
     planMetrics: { ...buildBudgetBaseline(swGame.scenario)[0], portfolioCtsNetCostEur: 12_000 },
   });
   assert.equal(legacyBridge.residualEur, 0);
+});
+
+test('v12.1 S3-1 & S3-5: real cash flow (EBT - dWC), CFO negative-FCF flag & 4.5% wholesale realization haircut', () => {
+  // S3-1: cashEur moves by freeCashFlowEur === ebtEur - wcDeltaEur; WC build drags FCF immediately
+  let g = createIbpGame({ scenarioId: 'fashion_peak_overflow', seed: 2027 });
+  const startCash = g.human.cashEur;
+  let runningCash = startCash;
+  for (let m = 0; m < 6; m += 1) {
+    const dec = { ...getDefaultMonthDecision(g), pullForwardPct: m === 0 ? 24 : 0, tailCutPct: 20, proactiveOffloadPct: m <= 3 ? 15 : 0 };
+    const prev = previewMonthPlan(g, dec);
+    const pm = prev.projectedMetrics;
+    assert.equal(prev.bridge.residualEur, 0, `m=${m} bridge residual must be 0`);
+    assert.equal(pm.freeCashFlowEur, pm.ebtEur - pm.wcDeltaEur, `m=${m} FCF identity`);
+
+    // S3-5: grossWholesaleRevenueEur vs netInvoicedRevenueEur without double-haircut
+    assert.equal(WHOLESALE_REALIZATION_HAIRCUT_PCT, 0.045);
+    assert.equal(pm.grossWholesaleRevenueEur, pm.revenueEur + pm.wholesaleRealizationHaircutEur);
+    assert.ok(pm.wholesaleRealizationHaircutEur > 0, `m=${m} expected positive wholesale haircut`);
+    assert.ok(
+      Math.abs(pm.faceVsAllIn.netInvoicedRevenueEur - pm.revenueEur) <= 1,
+      `m=${m} faceVsAllIn.netInvoicedRevenueEur (${pm.faceVsAllIn.netInvoicedRevenueEur}) must match revenueEur (${pm.revenueEur})`,
+    );
+
+    const { game: nextGame, monthResult } = commitIbpMonth(g, dec);
+    const p = monthResult.player;
+    assert.equal(p.freeCashFlowEur, p.ebtEur - p.wcDeltaEur);
+    runningCash += p.freeCashFlowEur;
+    assert.equal(nextGame.human.cashEur, runningCash, `m=${m} cashEur must track EBT - dWC`);
+    const entry = nextGame.human.monthlyLog[m];
+    assert.equal(entry.wcDeltaEur, p.wcDeltaEur);
+    assert.equal(entry.freeCashFlowEur, p.freeCashFlowEur);
+    assert.equal(entry.cashEur, runningCash);
+    g = nextGame;
+  }
+
+  // CFO persona flags negative FCF / large WC build even when EBT > 0
+  const debate = runExecutiveDebate({
+    planMetrics: { ebtEur: 280_000, freeCashFlowEur: -60_000, wcDeltaEur: 340_000, workingCapitalEur: 1_900_000 },
+    constraints: { peakHubUtilPct: 86, serviceLevelPct: 95 },
+    domainId: 'fashion_house',
+  });
+  const cfo = debate.personas.find((x) => x.role === 'CFO');
+  assert.ok(cfo && (cfo.stance === 'block' || cfo.stance === 'caution'), `Expected CFO block/caution on negative FCF, got ${cfo?.stance}`);
+
+  // Also check 0/48 Fashion counterfactual parity includes wcDeltaEur & freeCashFlowEur
+  let mismatches = 0;
+  for (const sc of FASHION_SCENARIOS) {
+    let fg = createIbpGame({ scenarioId: sc.id });
+    for (let m = 0; m < 12; m += 1) {
+      const dec = { ...getDefaultMonthDecision(fg), tailCutPct: 24, proactiveOffloadPct: m <= 3 ? 20 : 0, skuClearancePct: m === 5 || m === 11 ? 30 : 0 };
+      const cf = simulateCounterfactualMonth(fg, m, cloneActor(fg.human), fg.currentArena, getShockForMonth(fg.scenario, m), dec);
+      const { game: ng, monthResult } = commitIbpMonth(fg, dec);
+      if (
+        Math.abs(cf.ebtEur - monthResult.player.ebtEur) >= 1
+        || Math.abs(cf.wcDeltaEur - monthResult.player.wcDeltaEur) >= 1
+        || Math.abs(cf.freeCashFlowEur - monthResult.player.freeCashFlowEur) >= 1
+      ) mismatches += 1;
+      fg = ng;
+    }
+  }
+  assert.equal(mismatches, 0);
 });

@@ -20,6 +20,7 @@ import { createVintageTracker } from './vintage-fva.mjs';
 
 export function createActor(scenario, onHandTotal, domainId = 'consumer_goods') {
   const isFashion = domainId === 'fashion_house';
+  const unitCogsEur = isFashion ? 16.93 : 18.0;
   const fams = isFashion ? FASHION_FAMILIES : FAMILIES;
   const weights = isFashion ? FASHION_SEASONALITY_WEIGHTS : SEASONALITY_WEIGHTS;
   const annualBase = isFashion ? FASHION_ANNUAL_BASE_UNITS : ANNUAL_BASE_UNITS;
@@ -42,8 +43,10 @@ export function createActor(scenario, onHandTotal, domainId = 'consumer_goods') 
     }
     pipelineByFamily[fam.id] = pipe;
   });
+  const prevWorkingCapitalEur = Math.round((onHandTotal + initialPipeline * 0.82) * unitCogsEur);
   return {
-    cashEur: 2_800_000, onHandByFamily, pipelineByFamily, leadTimeDays: scenario.baseLeadTimeDays,
+    cashEur: 2_800_000, prevWorkingCapitalEur, pendingHubCapMult: 1.0,
+    onHandByFamily, pipelineByFamily, leadTimeDays: scenario.baseLeadTimeDays,
     carbonPriceEur: scenario.baseCarbonPriceEur, airEmissionScale: 1.0, warehouseFactor: 1.0,
     frozenCommitmentUnits: Math.round((annualBase / 12) * weights[0] * 0.92),
     prevLag1Total: null, prevLag2Total: null, vintageHorizons: {}, trust: 72,
@@ -324,6 +327,49 @@ export function resolveRealizedDemand({ rawActualByFam, rawStatByFam, portfolio 
   return out;
 }
 
+export function resolveEffectiveShockFx(actor, shockFx = {}) {
+  const pending = clamp(Number(actor?.pendingHubCapMult ?? 1.0), 0.5, 1.0);
+  if (pending >= 0.9999) return shockFx;
+  const baseMult = Number.isFinite(Number(shockFx?.hubCapMult)) ? Number(shockFx.hubCapMult) : 1.0;
+  return { ...shockFx, hubCapMult: round(clamp(baseMult * pending, 0.5, 1.3), 4) };
+}
+
+export function buildEffectiveShock(shock, effShockFx = {}) {
+  if (shock) return { ...shock, ...effShockFx };
+  if (effShockFx && Number.isFinite(Number(effShockFx.hubCapMult)) && Number(effShockFx.hubCapMult) < 0.9999) {
+    return { id: 'pending_hub_squeeze', title: 'Prior Sawtooth Carryover', hubCapMult: effShockFx.hubCapMult };
+  }
+  return null;
+}
+
+export function applyMonthInventoryRoll({ actor, monthIdx, fams, leadTimeDays, futureOcean, endOnHand, deferredArrivalUnits = 0 }) {
+  const lag = Math.max(0.5, leadTimeDays / 30);
+  const lo = Math.floor(lag);
+  const frac = lag - lo;
+  const defTotal = Math.max(0, Number(deferredArrivalUnits) || 0);
+  const rawArrTot = defTotal > 0 ? fams.reduce((s, f) => s + Math.max(0, actor.pipelineByFamily[f.id][monthIdx] || 0), 0) : 0;
+  let ohUsed = 0, ocUsed = 0, defUsed = 0;
+  fams.forEach((fam, idx) => {
+    const isLast = idx === fams.length - 1;
+    const famRawArr = Math.max(0, actor.pipelineByFamily[fam.id][monthIdx] || 0);
+    const famDef = defTotal > 0 ? (isLast ? defTotal - defUsed : (rawArrTot > 0 ? defTotal * (famRawArr / rawArrTot) : defTotal * fam.share)) : 0;
+    defUsed += famDef;
+    actor.pipelineByFamily[fam.id][monthIdx] = 0;
+    if (famDef > 0 && monthIdx + 1 < actor.pipelineByFamily[fam.id].length) {
+      actor.pipelineByFamily[fam.id][monthIdx + 1] = (actor.pipelineByFamily[fam.id][monthIdx + 1] || 0) + famDef;
+    }
+    const famOcean = isLast ? futureOcean - ocUsed : futureOcean * fam.share;
+    ocUsed += famOcean;
+    if (lo > 0) {
+      actor.pipelineByFamily[fam.id][monthIdx + lo] = (actor.pipelineByFamily[fam.id][monthIdx + lo] || 0) + famOcean * (1 - frac);
+      actor.pipelineByFamily[fam.id][monthIdx + lo + 1] = (actor.pipelineByFamily[fam.id][monthIdx + lo + 1] || 0) + famOcean * frac;
+    } else actor.pipelineByFamily[fam.id][monthIdx + 1] = (actor.pipelineByFamily[fam.id][monthIdx + 1] || 0) + famOcean;
+    const famOh = isLast ? endOnHand - ohUsed : endOnHand * fam.share;
+    actor.onHandByFamily[fam.id] = famOh;
+    ohUsed += famOh;
+  });
+}
+
 /** Coupled Stage 4 + Stage 5 + Stage 6 physical & financial evaluation */
 export function evaluatePlanPhysics({
   actor, monthIdx, decision, consensusByFamily, vintageConsensusUnits,
@@ -332,23 +378,26 @@ export function evaluatePlanPhysics({
   labelPack = null,
 }) {
   const unitCogsEur = domainId === 'fashion_house' ? 16.93 : 18.0;
-  const supplyDemandByFamily = scaleFamilyMap(consensusByFamily, Number(shockFx.demandMult ?? 1.0));
+  const effShockFx = resolveEffectiveShockFx(actor, shockFx);
+  const effShockObj = buildEffectiveShock(shock, effShockFx);
+  const effOffloadPct = clamp((decision.proactiveOffloadPct || 0) + Math.max(0, Number(effShockFx?.proactiveOffloadBoostPct) || 0), 0, 40);
+  const supplyDemandByFamily = scaleFamilyMap(consensusByFamily, Number(effShockFx.demandMult ?? 1.0));
   const constraints = evaluateSupplyConstraints({
     consensusByFamily: supplyDemandByFamily, totalConsensusUnits: sumFamilyUnits(supplyDemandByFamily),
     onHandByFamily: actor.onHandByFamily, pipeline: actor.pipelineByFamily.core,
     leadTimeDays: effLead, airChasePct: decision.airChasePct, hubShiftPct: decision.hubShiftPct,
     pullForwardPct: decision.pullForwardPct, carbonPriceEur: effCarbon, airEmissionScale: effAirScale,
-    instantAirUnits: Number(shockFx.instantAirUnits ?? 0), shock: shock ? { ...shock, ...shockFx } : null,
+    instantAirUnits: Number(effShockFx.instantAirUnits ?? 0), shock: effShockObj,
     frozenCommitmentUnits: actor.frozenCommitmentUnits,
     prevLag1Total: actor.vintageHorizons?.[monthIdx]?.lag1 ?? null,
     prevLag2Total: actor.vintageHorizons?.[monthIdx]?.lag2 ?? null, useVintageChurn: true,
     vintageConsensusUnits, opsResponseId, skipPushbackOptions, portfolioMeta: portfolio,
     backlogUnits: decision.demandRegime === 'lost_sales' ? 0 : (actor.backlogUnits || 0),
     policyMaturity: decision.policyMaturity || 'default',
-    monthIdx, horizonRmseUnits, domainId, proactiveOffloadPct: decision.proactiveOffloadPct || 0, labelPack,
+    monthIdx, horizonRmseUnits, domainId, proactiveOffloadPct: effOffloadPct, labelPack,
   });
 
-  const win = computeSupplyWindow({ actor, monthIdx, demandByFamily: consensusByFamily, shockFx, decision, constraints, domainId });
+  const win = computeSupplyWindow({ actor, monthIdx, demandByFamily: consensusByFamily, shockFx: effShockFx, decision, constraints, domainId });
   const prelimDeliverable = Math.min(win.physicalAvailable, win.baseThroughputCap);
   const prelimSales = Math.min(prelimDeliverable, win.demandTotal);
   const prelimWc = Math.round((Math.max(0, win.physicalAvailable - prelimSales) + Math.max(0, win.pipeNow) * 0.82) * unitCogsEur);
@@ -363,7 +412,8 @@ export function evaluatePlanPhysics({
     waveBatchMult: prelimAlloc.waveBatchMult ?? 1.0,
     workingCapitalEur: Math.max(0, prelimWc + prelimDsoDelta),
     co2Tonnes: constraints.co2Tonnes, airEmissionScale: effAirScale,
-    shock: shock ? { ...shock, ...shockFx } : null,
+    shock: effShockObj,
+    domainId, monthIdx, demandByFamily: consensusByFamily,
   });
   const effThroughputCap = Math.max(4_000, win.baseThroughputCap - (multiConstraints.extraCapShortfallUnits || 0));
   const deliverableSupply = Math.min(win.physicalAvailable, effThroughputCap);
@@ -374,11 +424,11 @@ export function evaluatePlanPhysics({
     })
     : prelimAlloc;
   const effFashionFlow = domainId === 'fashion_house'
-    ? (fashionFlow || (fashionFlowFn ? fashionFlowFn({ win, customerAllocation, effLead, shockFx }) : null))
+    ? (fashionFlow || (fashionFlowFn ? fashionFlowFn({ win, customerAllocation, effLead, shockFx: effShockFx, proactiveOffloadPct: effOffloadPct }) : null))
     : null;
   const isSeasonalGate = monthIdx === 11 || (domainId === 'fashion_house' && monthIdx === 5);
   const projectedMetrics = computeMonthPnl({
-    actor, monthIdx, demandByFamily: consensusByFamily, shockFx, decision, constraints,
+    actor, monthIdx, demandByFamily: consensusByFamily, shockFx: effShockFx, decision, constraints,
     isDec: isSeasonalGate, portfolio, multiConstraints, customerAllocation,
     domainId, fashionFlow: effFashionFlow,
   });

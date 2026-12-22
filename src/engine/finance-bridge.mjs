@@ -205,7 +205,29 @@ export function runExecutiveDebate({
   const greenCap = 82;
   const greenWarn = 74;
 
-  const cfoScore = Math.round(clamp(74 + gapEur / 12_000 - churnTax / 14_000 - Math.max(0, biasPct - 4) * 2.2, 22, 98));
+  const hasFcf = Number.isFinite(Number(planMetrics.freeCashFlowEur));
+  const fcfEur = hasFcf ? cleanMoney(planMetrics.freeCashFlowEur) : null;
+  const wcDeltaEur = Number.isFinite(Number(planMetrics.wcDeltaEur)) ? cleanMoney(planMetrics.wcDeltaEur) : 0;
+  const wcDragPenalty = (hasFcf && fcfEur < 0 ? 18 + Math.min(24, Math.abs(fcfEur) / 20_000) : 0)
+    + (wcDeltaEur > 220_000 ? Math.min(18, (wcDeltaEur - 220_000) / 25_000) : 0);
+  const cfoScore = Math.round(clamp(74 + gapEur / 12_000 - churnTax / 14_000 - Math.max(0, biasPct - 4) * 2.2 - wcDragPenalty, 22, 98));
+  let cfoStance = stanceFromScore(cfoScore);
+  if (hasFcf && fcfEur < -180_000) cfoStance = 'block';
+  else if ((hasFcf && fcfEur < 0) || wcDeltaEur > 220_000) {
+    if (cfoStance === 'approve') cfoStance = 'caution';
+  }
+  const cfoHeadline = (hasFcf && fcfEur < 0)
+    ? (ebtEur > 0 ? 'Cash Burn Despite Profit' : 'Negative Free Cash Flow')
+    : wcDeltaEur > 220_000
+      ? 'Working-Capital Build Alert'
+      : gapEur >= 0 ? 'Budget EBT Protected' : 'Margin Gap Under Pressure';
+  const cfoConcern = (hasFcf && fcfEur < 0)
+    ? `FCF is -€${Math.round(Math.abs(fcfEur) / 1000).toLocaleString('en-US')}k (ΔWC ${wcDeltaEur >= 0 ? '+' : '-'}€${Math.round(Math.abs(wcDeltaEur) / 1000).toLocaleString('en-US')}k) with EBT ${ebtEur >= 0 ? '+' : '-'}€${Math.round(Math.abs(ebtEur) / 1000).toLocaleString('en-US')}k; trim inventory or DSO.`
+    : wcDeltaEur > 220_000
+      ? `ΔWC surged +€${Math.round(wcDeltaEur / 1000).toLocaleString('en-US')}k${hasFcf ? ` (FCF €${Math.round(fcfEur / 1000).toLocaleString('en-US')}k)` : ''}; check pipeline build and DSO terms.`
+      : gapEur < 0
+        ? `Plan trails budget by €${Math.round(Math.abs(gapEur) / 1000).toLocaleString('en-US')}k; late-churn tax is €${Math.round(churnTax / 1000).toLocaleString('en-US')}k.`
+        : `Zero-plug bridge verifies +€${Math.round(gapEur / 1000).toLocaleString('en-US')}k ahead of budget with €${Math.round(churnTax / 1000).toLocaleString('en-US')}k churn.`;
   const cscoScore = Math.round(clamp(92 - Math.max(0, peakHub - 88) * 2.4 - Math.max(0, factoryUtil - 92) * 1.8 - churnTax / 18_000, 18, 98));
   const ccoScore = Math.round(clamp(68 + (fillPct - 90) * 3.1 + (trust - 65) * 0.55 - slaPen / 8_000 - (constraints.selectedOpsResponseId === 'ration_defer' ? 14 : 0), 20, 98));
   const csoScore = co2 >= greenCap
@@ -220,12 +242,10 @@ export function runExecutiveDebate({
       role: 'CFO',
       title: 'Chief Financial Officer',
       iconKey: 'scale',
-      stance: stanceFromScore(cfoScore),
+      stance: cfoStance,
       score: cfoScore,
-      headline: gapEur >= 0 ? 'Budget EBT Protected' : 'Margin Gap Under Pressure',
-      concern: gapEur < 0
-        ? `Plan trails budget by €${Math.round(Math.abs(gapEur) / 1000).toLocaleString('en-US')}k; late-churn tax is €${Math.round(churnTax / 1000).toLocaleString('en-US')}k.`
-        : `Zero-plug bridge verifies +€${Math.round(gapEur / 1000).toLocaleString('en-US')}k ahead of budget with €${Math.round(churnTax / 1000).toLocaleString('en-US')}k churn.`,
+      headline: cfoHeadline,
+      concern: cfoConcern,
     },
     {
       role: 'CSCO',

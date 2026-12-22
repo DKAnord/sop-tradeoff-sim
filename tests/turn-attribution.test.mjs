@@ -81,6 +81,41 @@ test('simulateCounterfactualMonth matches commitIbpMonth P&L exactly without dou
   }
 });
 
+test('v12.1: Fashion counterfactual parity matches wcDeltaEur, freeCashFlowEur & eta_sawtooth_slip offload boost', () => {
+  let g = createIbpGame({ scenarioId: 'fashion_peak_overflow', seed: 2027 });
+  const sawShock = {
+    id: 'eta_sawtooth_slip',
+    label: 'Port→WH ETA Slip',
+    badge: '+12d Port→WH Slip',
+    delayArrivalsShare: 0.28,
+    nextMonthHubCapMult: 0.88,
+    options: [
+      { id: 'pre_divert_manual_wave', label: 'Pre-Divert Wave', detail: '', effects: { delayArrivalsShare: 0.18, nextMonthHubCapMult: 0.94, cashDeltaEur: -28_000, proactiveOffloadBoostPct: 12 } },
+    ],
+  };
+  for (let m = 0; m < 4; m += 1) {
+    const shock = m === 1 ? sawShock : getShockForMonth(g.scenario, m);
+    const dec = {
+      ...getDefaultMonthDecision(g),
+      tailCutPct: 20,
+      proactiveOffloadPct: m <= 2 ? 15 : 0,
+      ...(m === 1 ? { shockOptionId: 'pre_divert_manual_wave' } : {}),
+    };
+    const actorBefore = cloneActor(g.human);
+    const cf = simulateCounterfactualMonth(g, m, actorBefore, g.currentArena, shock, dec);
+    const { game: nextGame, monthResult } = commitIbpMonth(
+      m === 1 ? { ...g, scenario: { ...g.scenario, resolvedShocksByMonth: { ...(g.scenario.resolvedShocksByMonth || {}), 1: sawShock } } } : g,
+      dec,
+    );
+    const p = monthResult.player;
+    assert.ok(Math.abs(cf.ebtEur - p.ebtEur) < 1, `m=${m} EBT cf=${cf.ebtEur} real=${p.ebtEur}`);
+    assert.ok(Math.abs(cf.wcDeltaEur - p.wcDeltaEur) < 1, `m=${m} wcDelta cf=${cf.wcDeltaEur} real=${p.wcDeltaEur}`);
+    assert.ok(Math.abs(cf.freeCashFlowEur - p.freeCashFlowEur) < 1, `m=${m} FCF cf=${cf.freeCashFlowEur} real=${p.freeCashFlowEur}`);
+    assert.equal(cf.freeCashFlowEur, cf.ebtEur - cf.wcDeltaEur);
+    g = nextGame;
+  }
+});
+
 test('Test 1: Over-biased + heavy-air + Fair-Share shortage turn produces clear negative attributions', () => {
   let game = createIbpGame({ scenarioId: 'red_sea_crisis', seed: 4041 });
   for (let i = 0; i < 4; i += 1) game = commitIbpMonth(game, getDefaultMonthDecision(game)).game;

@@ -24,6 +24,7 @@ function getFashionData(preview) {
     seasonTag: ft.seasonTag || ft.fashionFlow.seasonTag || 'AW',
     bindingMode: ft.bindingMode || ft.fashionFlow.bindingMode || 'balanced',
     monthNames: ft.monthNames || FASHION_MONTH_NAMES,
+    projectedMetrics: preview?.projectedMetrics || null,
   };
 }
 
@@ -241,6 +242,8 @@ export function buildFashionOverflowCardHtml(preview, decision = {}, labelPack =
   const delayedLabels = (weather?.delayedMonths || []).map((idx) => monthNames[idx] || `M${idx + 1}`).join(', ');
   const wavePct = Math.min(100, flow.autoWaveUtilPct);
   const spacePct = Math.min(100, flow.manualSpaceUtilPct);
+  const cubeLabel = flow.cubeMetrics?.cubeLabel || '';
+  const workloadLabel = flow.workloadMix?.summaryLabel || '';
 
   return `<section class="card fashion-overflow-card" aria-label="Dual-hub fashion flow and overflow economics">
     <div class="card-head">
@@ -248,7 +251,11 @@ export function buildFashionOverflowCardHtml(preview, decision = {}, labelPack =
         <h3 class="card-title">${iconSvg('warehouse', 16)} ${escapeHtml(seasonTag)} Dual-Hub Flow: ${escapeHtml(autoLbl)} vs. ${escapeHtml(manLbl)}</h3>
         <p class="card-subtitle">Proactively pre-stage wholesale drops at <strong>4.0×</strong> (€2.20/u) to avoid reactive <strong>1.5×</strong> double-handling (€3.30/u, <strong>6.0×</strong> auto).</p>
       </div>
-      <span class="badge ${modeMeta.cls}">${escapeHtml(modeMeta.txt)}</span>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end">
+        ${cubeLabel ? `<span class="badge badge-cobalt tabular" title="Seasonal garment cube (inbound→outbound pcs/carton &amp; pcs/pallet)">${escapeHtml(cubeLabel)}</span>` : ''}
+        ${workloadLabel ? `<span class="badge badge-neutral tabular" title="NOOS replenishment vs Assortment wholesale drop pick intensity">${escapeHtml(workloadLabel)}</span>` : ''}
+        <span class="badge ${modeMeta.cls}">${escapeHtml(modeMeta.txt)}</span>
+      </div>
     </div>
     <div class="fo-grid">
       <div class="fo-panel">
@@ -299,6 +306,16 @@ export function buildFashionMarginIllusionHtml(preview, labelPack = null) {
     ['Holding', lb.holdingEur],
   ];
   const gapPp = (face.faceGrossMarginPct - face.allInNetPct).toFixed(1);
+  const pm = data?.projectedMetrics || {};
+  const totalGrossRev = Number(pm.grossWholesaleRevenueEur ?? 0);
+  const wsSliceGross = Number(face.grossWholesaleRevenueEur ?? 0);
+  const haircutWs = Number(face.wholesaleRealizationHaircutEur ?? pm.wholesaleRealizationHaircutEur ?? 0);
+  const netInvoiced = Number(face.netInvoicedRevenueEur ?? pm.revenueEur ?? 0);
+  const displayGross = totalGrossRev > 0 ? totalGrossRev : (netInvoiced + Math.max(0, haircutWs));
+  const hasRealization = Number.isFinite(displayGross) && Number.isFinite(netInvoiced) && displayGross > 0 && haircutWs > 0;
+  const wsHaircutPctTxt = (wsSliceGross > 0 && Number.isFinite(haircutWs))
+    ? ((haircutWs / wsSliceGross) * 100).toFixed(1)
+    : '4.5';
 
   return `<section class="card fashion-margin-illusion${face.illusionAlert ? ' is-alert' : ''}" aria-label="Face gross margin vs all-in net margin">
     <div class="card-head">
@@ -309,6 +326,10 @@ export function buildFashionMarginIllusionHtml(preview, labelPack = null) {
       <span class="badge ${face.illusionAlert ? 'badge-risk' : 'badge-good'} tabular">${face.illusionAlert ? 'Illusion Alert' : 'Aligned'} · ${gapPp} pp gap</span>
     </div>
     ${face.illusionAlert ? `<div class="fmi-ribbon" role="alert">${iconSvg('alert', 14)} <span>${escapeHtml(face.illusionHeadline)}</span></div>` : ''}
+    ${hasRealization ? `<div class="mp-label-sub tabular" style="margin-bottom:8px;padding:6px 10px;border-radius:var(--radius-sm);background:var(--bg-muted);border:1px solid var(--border);display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between">
+      <span><strong>Gross Wholesale → Net Invoiced:</strong> ${formatCompactEur(displayGross, 2)} → <strong>${formatCompactEur(netInvoiced, 2)}</strong></span>
+      <span class="badge badge-warn tabular">−${escapeHtml(wsHaircutPctTxt)}% WS realization (−${formatEur(Math.abs(haircutWs))})</span>
+    </div>` : ''}
     <div class="fmi-compare">
       <div class="fmi-kpi"><span class="mp-label">Brand Face-Value GM</span><strong class="tabular">${formatPct(face.faceGrossMarginPct, 1)}</strong><span class="mp-label-sub tabular">${formatCompactEur(face.faceGrossMarginEur, 2)}</span></div>
       <div class="fmi-kpi is-leak"><span class="mp-label">Hidden Cost-to-Serve Leakage</span><strong class="tabular">-${formatCompactEur(face.hiddenLeakageEur, 2)}</strong><span class="mp-label-sub">before fixed opex</span></div>

@@ -189,7 +189,10 @@ export function renderTrajectoryChart(container, monthly, titleLabel = 'Your Pla
     const tip = escapeHtml(
       `<strong>${m.month}</strong><br/>Demand: ${fmtUnits(m.demand)} · Sales: ${fmtUnits(m.sales)}<br/>` +
       (m.stockout > 0 ? `<span style="color:var(--crimson-ink)">Stockout: ${fmtUnits(m.stockout)}</span><br/>` : '') +
-      `On-Hand: ${fmtUnits(m.endOnHand)} · Pipe: ${fmtUnits(m.endPipeline)}<br/>Cash: ${fmtEurM(m.cashEur, 2)} · CO₂: ${m.co2Tonnes} t`
+      `On-Hand: ${fmtUnits(m.endOnHand)} · Pipe: ${fmtUnits(m.endPipeline)}<br/>Cash: ${fmtEurM(m.cashEur, 2)} · CO₂: ${m.co2Tonnes} t` +
+      (m.freeCashFlowEur !== undefined && Number.isFinite(m.freeCashFlowEur)
+        ? `<br/>FCF: ${formatCompactEur(m.freeCashFlowEur, 2)} · ΔWC: ${formatSignedEur(m.wcDeltaEur ?? 0)}`
+        : '')
     );
     barsSvg += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${stockout ? 'var(--crimson-soft)' : 'var(--bg-muted)'}" stroke="${stockout ? 'var(--crimson)' : 'var(--border-strong)'}" stroke-width="1" data-tip="${tip}" aria-label="${m.month}: Demand ${fmtUnits(m.demand)}" tabindex="0" class="pareto-dot"/>`;
     barsSvg += `<text x="${cx.toFixed(1)}" y="${pad.top + plotH + 18}" text-anchor="middle" fill="var(--ink-muted)" font-size="12">${m.month}</text>`;
