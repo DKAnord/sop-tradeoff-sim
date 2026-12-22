@@ -125,13 +125,13 @@ test('ENG-3: Stage 4 90/100% shadow thresholds, softer cap, dc_pallets load, Sta
   assert.equal(palRow.status, 'amber');
   assert.equal(palRow.isBinding, false);
 
-  // Stage 5 -> Stage 4 dc_pick_labor relief works in both unconstrained M1 and shortage M6
+  // Stage 5 -> Stage 4 dc_pick_labor: zero phantom relief in unconstrained M1, strict relief in shortage M6
   let g = createIbpGame({ scenarioId: 'red_sea_crisis', seed: 4041 });
   const m1Fair = previewMonthPlan(g, { customerPolicy: 'fair_share' });
   const m1Shield = previewMonthPlan(g, { customerPolicy: 'sla_shield' });
-  assert.ok(
-    m1Shield.multiConstraints.constraints.find((c) => c.id === 'dc_pick_labor').utilPct
-      < m1Fair.multiConstraints.constraints.find((c) => c.id === 'dc_pick_labor').utilPct,
+  assert.equal(
+    m1Shield.multiConstraints.constraints.find((c) => c.id === 'dc_pick_labor').utilPct,
+    m1Fair.multiConstraints.constraints.find((c) => c.id === 'dc_pick_labor').utilPct,
   );
   for (let m = 0; m < 5; m += 1) g = commitIbpMonth(g, getDefaultMonthDecision(g)).game;
   const m6Fair = previewMonthPlan(g, { customerPolicy: 'fair_share' });

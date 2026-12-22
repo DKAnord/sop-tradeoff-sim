@@ -127,6 +127,13 @@ export function recordCycleVintage(
     prevLag2Total,
     domainId: isFashion ? 'fashion_house' : 'consumer_goods',
   });
+  const hasLag1Prev = prevLag1Total !== null && prevLag1Total !== undefined && Number.isFinite(Number(prevLag1Total));
+  const hasLag2Prev = prevLag2Total !== null && prevLag2Total !== undefined && Number.isFinite(Number(prevLag2Total));
+  const lag1Prev = hasLag1Prev ? Number(prevLag1Total) : 0;
+  const lag2Prev = hasLag2Prev ? Number(prevLag2Total) : 0;
+  const lag1RevisionUnits = hasLag1Prev ? Math.round(consensusUnits - lag1Prev) : 0;
+  const lag2RevisionUnits = hasLag2Prev ? Math.round(consensusUnits - lag2Prev) : 0;
+  const asOfDriftPct = lag1Prev > 0 ? round(((consensusUnits - lag1Prev) / lag1Prev) * 100, 1) : 0;
 
   // Allocate churn tax across families proportional to adjustment magnitude (exact sum).
   const churnByFamily = {};
@@ -158,6 +165,9 @@ export function recordCycleVintage(
     p90Total: recP90,
     lag1ChurnUnits: Math.round(lag1ChurnUnits),
     lag2ChurnUnits: Math.round(lag2ChurnUnits),
+    lag1RevisionUnits,
+    lag2RevisionUnits,
+    asOfDriftPct,
     lateChurnTaxEur,
     churnByFamily,
     realized: false,

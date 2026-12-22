@@ -133,6 +133,7 @@ export function renderGlossaryModal(hostEl, {
           <div class="glossary-cats" role="tablist" aria-label="Glossary categories">${catPillsHtml}</div>
         </div>
         <div class="glossary-body" id="gl-body">${buildTermCardsHtml(terms, searchQuery, activeCat)}</div>
+        <p class="glossary-lead" style="margin-top:8px;font-size:0.78rem"><strong>Model math note:</strong> Stage 4 <code>constraints-lp.mjs</code> models analytical piecewise-linear dual shadow-price curves across 5 coupled bottlenecks (not a solved multi-constraint simplex LP). Stage 5 <code>customer-cts.mjs</code> solves an exact 1D piecewise-linear knapsack LP over SLA floors and margin tranches.</p>
       </div>
     </div>`;
 

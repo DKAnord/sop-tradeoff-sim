@@ -230,3 +230,63 @@ test('Test 4: mergeSeatDecisions strictly isolates ownedKeys and resolveRoleplay
   assert.ok(pfRep.enterpriseRippleEur < -2_500, `Expected negative ripple, got ${pfRep.enterpriseRippleEur}`);
   assert.equal(pfRep.rippleVerdict, 'drag');
 });
+
+test('Test 5: Fashion Role-Play assigns proactiveOffloadPct exclusively to logistics and shifts ripple cleanly', () => {
+  // Consumer goods omits proactiveOffloadPct from both operations and logistics AI patches
+  const cgGame = createIbpGame({ scenarioId: 'balanced_year' });
+  for (const fogActive of [true, false]) {
+    assert.equal('proactiveOffloadPct' in pickAiSiloDecision('operations', cgGame, { fogActive }).patch, false);
+    assert.equal('proactiveOffloadPct' in pickAiSiloDecision('logistics', cgGame, { fogActive }).patch, false);
+  }
+
+  let fGame = createIbpGame({ scenarioId: 'fashion_balanced' });
+  // Advance to AW peak M2 (monthIndex 2)
+  for (let m = 0; m < 2; m += 1) {
+    fGame = resolveRoleplayMonth(fGame, {}, { fogActive: false }).game;
+  }
+  assert.equal(fGame.monthIndex, 2);
+
+  // Operations cannot inject proactiveOffloadPct; logistics owns it exclusively
+  const opsAttempt = mergeSeatDecisions(fGame, {
+    operations: { patch: { opsResponseId: 'rebalance_smooth', pullForwardPct: 14, proactiveOffloadPct: 30 } },
+    logistics: { patch: { airChasePct: 0, hubShiftPct: 5, proactiveOffloadPct: 0 } },
+  }, { fogActive: false });
+  assert.equal('proactiveOffloadPct' in opsAttempt.resolvedSeats.operations.patch, false);
+  assert.equal(opsAttempt.resolvedSeats.logistics.patch.proactiveOffloadPct, 0);
+  assert.equal(opsAttempt.mergedDecision.proactiveOffloadPct, 0);
+
+  // If only operations sends proactiveOffloadPct, AI logistics value (25 in M2 integrated) wins
+  const opsOnly = mergeSeatDecisions(fGame, {
+    operations: { patch: { opsResponseId: 'rebalance_smooth', pullForwardPct: 14, proactiveOffloadPct: 10 } },
+  }, { fogActive: false });
+  assert.equal('proactiveOffloadPct' in opsOnly.resolvedSeats.operations.patch, false);
+  assert.equal(opsOnly.resolvedSeats.logistics.patch.proactiveOffloadPct, 25);
+  assert.equal(opsOnly.mergedDecision.proactiveOffloadPct, 25);
+
+  // AI rationales align with exclusive logistics ownership
+  const opsAiInt = pickAiSiloDecision('operations', fGame, { fogActive: false });
+  const logAiInt = pickAiSiloDecision('logistics', fGame, { fogActive: false });
+  assert.equal('proactiveOffloadPct' in opsAiInt.patch, false);
+  assert.doesNotMatch(opsAiInt.rationaleText, /pre-stag|offload/i);
+  assert.equal(logAiInt.patch.proactiveOffloadPct, 25);
+  assert.match(logAiInt.rationaleText, /Pre-offloading 25%/);
+
+  // Changing logistics proactiveOffloadPct (0 -> 30) in AW peak M2 shifts logistics enterpriseRippleEur cleanly
+  const rp0 = resolveRoleplayMonth(fGame, {
+    logistics: { patch: { airChasePct: 0, hubShiftPct: 5, proactiveOffloadPct: 0 } },
+  }, { fogActive: false }).roleplayReport;
+  const rp30 = resolveRoleplayMonth(fGame, {
+    logistics: { patch: { airChasePct: 0, hubShiftPct: 5, proactiveOffloadPct: 30 } },
+  }, { fogActive: false }).roleplayReport;
+  assert.doesNotMatch(rp0.seatReports.operations.callSummary, /Pre-Offload/);
+  assert.match(rp0.seatReports.logistics.callSummary, /0% Pre-Offload/);
+  assert.match(rp30.seatReports.logistics.callSummary, /30% Pre-Offload/);
+  assert.notEqual(
+    rp0.seatReports.logistics.enterpriseRippleEur,
+    rp30.seatReports.logistics.enterpriseRippleEur,
+    'Changing logistics proactiveOffloadPct 0 -> 30 in AW peak M2 must shift logistics.enterpriseRippleEur',
+  );
+  // Fog AI logistics keeps proactiveOffloadPct at 0; fog AI operations omits it
+  assert.equal('proactiveOffloadPct' in pickAiSiloDecision('operations', fGame, { fogActive: true }).patch, false);
+  assert.equal(pickAiSiloDecision('logistics', fGame, { fogActive: true }).patch.proactiveOffloadPct, 0);
+});

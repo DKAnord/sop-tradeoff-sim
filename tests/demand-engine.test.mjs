@@ -519,3 +519,53 @@ test('vintage-fva tracks probabilistic bands, value metrics & Blind Consensus en
   assert.equal(blind.enforcingBiasDetected, false);
   assert.equal(blind.blindConsensus, true);
 });
+
+test('v12.0: cumRmseTotal portfolio scale, Ridge priceDelta sensitivity, Fashion bias-masking & vintage revision fields', () => {
+  // 1) cumRmseTotal reflects portfolio-summed cumulative risk horizon (>> per-family cumRmse).
+  const arena = runForecastArena({ historyByFamily: generateDemandHistory(2026, 18), monthIdx: 4, volatilityPct: 18, seed: 2026 });
+  for (const m of arena.models) {
+    assert.ok(Number.isFinite(m.cumRmseTotal) && m.cumRmseTotal > 0, `${m.id} cumRmseTotal must be finite positive`);
+    assert.ok(m.cumRmseTotal > m.cumRmse * 1.8, `${m.id} expected portfolio cumRmseTotal (${m.cumRmseTotal}) >> per-family cumRmse (${m.cumRmse})`);
+  }
+
+  // 2) Standardized Ridge preserves priceDelta sensitivity on non-12-periodic small-std price series.
+  const priceOnlyHist = Object.fromEntries(FAMILY_IDS.map((fid) => [fid, Array.from({ length: 24 }, (_, t) => {
+    const m = t % 12;
+    const priceIdx = round(1.0 + ((t % 5) - 2) * 0.028, 3);
+    const units = Math.max(500, Math.round((ANNUAL_BASE_UNITS / 12) * FAMILY_BY_ID[fid].share * SEASONALITY_WEIGHTS[m] * (1 - 1.8 * (priceIdx - 1))));
+    return { t, monthIdx: m, label: `${MONTH_NAMES[m]} Y${Math.floor(t / 12) + 1}`, units, promo: 0.25, macro: 0, priceIdx };
+  })]));
+  const mlLow = runForecastArena({ historyByFamily: priceOnlyHist, promoSignals: 0, macroSignals: 0, monthIdx: 4, seed: 2026 }).models.find((m) => m.id === 'ml_driver').totalUnits;
+  const mlHigh = runForecastArena({ historyByFamily: priceOnlyHist, promoSignals: 1, macroSignals: 0, monthIdx: 4, seed: 2026 }).models.find((m) => m.id === 'ml_driver').totalUnits;
+  assert.ok(mlHigh > mlLow * 1.05, `Expected standardized Ridge to capture priceDelta lift (${mlHigh} vs ${mlLow})`);
+
+  // 3) computeConsensusDemand infers Fashion domain from scenarioId and honors labelPack in bias-masking notes.
+  const statByFamily = { core: 20_000, seasonal: 16_000, hero: 10_000 };
+  const proposals = [
+    { stakeholderId: 'sales_vp', familyId: 'hero', statUnits: 10_000, salesUnits: 12_200, deltaPct: 22, evidenceQuality: 'mixed', trueSignalPct: 0, historicalBiasPct: 14, historicalFvaPp: -2.8 },
+    { stakeholderId: 'ecom_lead', familyId: 'seasonal', statUnits: 16_000, salesUnits: 16_000, deltaPct: 0, evidenceQuality: 'strong', trueSignalPct: 0, historicalBiasPct: 3, historicalFvaPp: 3.2 },
+    { stakeholderId: 'ka_dir', familyId: 'core', statUnits: 20_000, salesUnits: 18_000, deltaPct: -10, evidenceQuality: 'mixed', trueSignalPct: 0, historicalBiasPct: -5, historicalFvaPp: -0.8 },
+  ];
+  const fashionDefault = computeConsensusDemand({ statByFamily, proposals, salesWeightPct: 100, autoDebias: true, scenarioId: 'fashion_balanced' });
+  assert.equal(fashionDefault.hasBiasOffsetMasking, true);
+  assert.match(fashionDefault.fvaRiskNote, /Fast-Trend House/);
+  assert.doesNotMatch(fashionDefault.fvaRiskNote, /Hero Launches|Core Essentials|Seasonal Line/);
+
+  const fashionPacked = computeConsensusDemand({ statByFamily, proposals, salesWeightPct: 100, autoDebias: true, scenarioId: 'fashion_balanced', labelPack: { brands: { hero: 'Atelier Capsule' } } });
+  assert.match(fashionPacked.fvaRiskNote, /Atelier Capsule/);
+  assert.doesNotMatch(fashionPacked.fvaRiskNote, /Hero Launches/);
+
+  // 4) recordCycleVintage records signed lag1RevisionUnits, lag2RevisionUnits, and asOfDriftPct.
+  const tracker = createVintageTracker();
+  const c0 = recordCycleVintage(tracker, { monthIdx: 0, statByFamily, salesByFamily: statByFamily, consensusByFamily: statByFamily, prevLag1Total: null, prevLag2Total: null });
+  assert.equal(c0.lag1RevisionUnits, 0);
+  assert.equal(c0.lag2RevisionUnits, 0);
+  assert.equal(c0.asOfDriftPct, 0);
+
+  const c1 = recordCycleVintage(tracker, { monthIdx: 1, statByFamily, salesByFamily: statByFamily, consensusByFamily: { core: 22_000, seasonal: 16_000, hero: 10_000 }, prevLag1Total: 40_000, prevLag2Total: 50_000 });
+  assert.equal(c1.lag1RevisionUnits, 8_000);
+  assert.equal(c1.lag2RevisionUnits, -2_000);
+  assert.equal(c1.asOfDriftPct, 20);
+  assert.equal(c1.lag1ChurnUnits, 8_000);
+  assert.equal(c1.lag2ChurnUnits, 2_000);
+});

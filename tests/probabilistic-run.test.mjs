@@ -8,10 +8,12 @@ import {
   SHOCK_DECK,
   buildScenarioRunSchedule,
   getScenario,
+  getScenariosForDomain,
   getShockForMonth,
   rollFreshRunSeed,
   scaleShockInstance,
 } from '../src/engine/shocks.mjs';
+import { FASHION_MONTH_NAMES, FASHION_SHOCK_DECK } from '../src/engine/domain-packs.mjs';
 import {
   commitIbpMonth,
   createIbpGame,
@@ -257,4 +259,71 @@ test('hydrated dynamic scenario is 100% drop-in compatible across a 12-month IBP
   const rev = evaluateIbpGame(game);
   assert.ok(rev.conservation.residual < 1e-3);
   assert.ok(Number.isFinite(rev.player.ebtEur) && Number.isFinite(rev.bot.ebtEur));
+});
+
+test('v12.0: Fashion benchmark & random seed 42424 emit Aug–Jul calendar, Fashion shocks & scaled parity', () => {
+  const fashionScenarios = getScenariosForDomain('fashion_house');
+  const fashionPool = new Set(['aw_weather_delay', 'aw_wholesale_wave', 'ss_cold_spring', 'fashion_scope3_audit', 'red_sea_reroute', 'port_congestion']);
+  const fashionSpecific = new Set(['aw_weather_delay', 'aw_wholesale_wave', 'ss_cold_spring', 'fashion_scope3_audit']);
+  let sawFashionSpecificOn42424 = false;
+
+  for (const sc of fashionScenarios) {
+    // Benchmark seed preserves exact FASHION_SHOCK_DECK / SHOCK_DECK identity and Aug–Jul calendar.
+    const bench = buildScenarioRunSchedule(sc, sc.defaultSeed);
+    assert.equal(bench.isBenchmarkSeed, true);
+    assert.deepEqual(bench.monthlyRiskProfile.map((r) => r.month), [...FASHION_MONTH_NAMES]);
+    for (const rp of bench.monthlyRiskProfile) {
+      assert.ok(typeof rp.primaryThreat === 'string' && rp.primaryThreat.length > 5 && !/undefined/i.test(rp.primaryThreat));
+      assert.doesNotMatch(rp.windowLabel, /Black Friday/i);
+    }
+    for (const [mKey, shockId] of Object.entries(sc.shocksByMonth)) {
+      const expected = FASHION_SHOCK_DECK[shockId] || SHOCK_DECK[shockId];
+      assert.equal(getShockForMonth(bench, Number(mKey)), expected, `benchmark mismatch ${sc.id} m${mKey}`);
+    }
+
+    // Dynamic random seed 42424 uses Fashion pool, Aug–Jul labels, zero Black Friday in June, zero undefined threats.
+    const dyn = buildScenarioRunSchedule(sc, 42424);
+    assert.equal(dyn.isBenchmarkSeed, false);
+    assert.deepEqual(dyn.monthlyRiskProfile.map((r) => r.month), [...FASHION_MONTH_NAMES]);
+    assert.doesNotMatch(dyn.monthlyRiskProfile[10].windowLabel, /Black Friday/i);
+    for (const rp of dyn.monthlyRiskProfile) {
+      assert.ok(typeof rp.primaryThreat === 'string' && rp.primaryThreat.length > 5 && !/undefined/i.test(rp.primaryThreat));
+    }
+    for (const [mKey, shockId] of Object.entries(dyn.shocksByMonth)) {
+      assert.ok(fashionPool.has(shockId), `unexpected shock ${shockId} in ${sc.id} seed=42424`);
+      if (fashionSpecific.has(shockId)) sawFashionSpecificOn42424 = true;
+      const hydrated = getShockForMonth(dyn, Number(mKey));
+      assert.ok(hydrated && hydrated === dyn.resolvedShocksByMonth[Number(mKey)]);
+      assert.ok(hydrated.intensityMult >= 0.80 && hydrated.intensityMult <= 1.25);
+      assertFiniteShock(hydrated, `${sc.id}:42424:m${mKey}`);
+    }
+  }
+  assert.equal(sawFashionSpecificOn42424, true, 'expected Fashion-specific shocks on seed 42424');
+
+  // Verify scaleShockInstance parity across all 4 Fashion shocks.
+  const aw = scaleShockInstance(FASHION_SHOCK_DECK.aw_weather_delay, 1.20, { monthIdx: 1 });
+  assert.equal(aw.badge, '-17% Sep / AW Shift');
+  assert.equal(aw.demandMult, 0.83);
+  assert.equal(aw.options[0].effects.demandMult, 0.83);
+  assert.match(aw.summary, /17% below plan/);
+  assertFiniteShock(aw, 'aw_weather_delay');
+
+  const wave = scaleShockInstance(FASHION_SHOCK_DECK.aw_wholesale_wave, 1.15, { monthIdx: 3 });
+  assert.equal(wave.badge, '+32% Wave Spike');
+  assert.equal(wave.demandMult, 1.32);
+  assert.equal(wave.options[0].effects.demandMult, 1.32);
+  assert.match(wave.summary, /\+32% wave peak/);
+  assertFiniteShock(wave, 'aw_wholesale_wave');
+
+  const ss = scaleShockInstance(FASHION_SHOCK_DECK.ss_cold_spring, 1.15, { monthIdx: 8 });
+  assert.equal(ss.badge, '-21% SS Start');
+  assert.equal(ss.demandMult, 0.79);
+  assert.equal(ss.options[0].effects.demandMult, 0.79);
+  assertFiniteShock(ss, 'ss_cold_spring');
+
+  const s3 = scaleShockInstance(FASHION_SHOCK_DECK.fashion_scope3_audit, 1.15, { baseCarbonPriceEur: 108 });
+  assert.ok(s3.carbonPriceEur >= 124 && s3.carbonPriceEur <= 153);
+  assert.equal(s3.badge, `€${s3.carbonPriceEur} / tCO₂e`);
+  assert.equal(s3.options[0].effects.carbonPriceSet, s3.carbonPriceEur);
+  assertFiniteShock(s3, 'fashion_scope3_audit');
 });

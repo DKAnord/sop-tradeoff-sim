@@ -101,8 +101,26 @@ test('unconstrained supply (supply >= demand) yields policyAdvantageEur === 0 ac
       assert.equal(res.totals.policyAdvantageEur, 0);
       assert.equal(res.totals.dsoWorkingCapDeltaEur, 0);
       assert.equal(res.totals.trustDelta, 0);
+      assert.equal(res.waveD2cShare, CUSTOMER_TIERS[0].demandShare);
+      assert.equal(res.waveBatchMult, 1.0);
+      assert.equal(res.waveDsoWcDeltaEur, 0);
     }
   }
+});
+
+test('fashion_house scales tier grossMarginEur by 28.61/20.35 while CG default stays bit-identical', () => {
+  const args = { totalDemandUnits: 50_000, constrainedSupplyUnits: 42_500, policy: 'pocket_margin_lp' };
+  const cgDefault = allocateCustomerSupply(args);
+  const cgExplicit = allocateCustomerSupply({ ...args, domainId: 'consumer_goods' });
+  assert.deepEqual(cgDefault, cgExplicit);
+
+  const fh = allocateCustomerSupply({ ...args, domainId: 'fashion_house' });
+  const ratio = 28.61 / 20.35;
+  for (let i = 0; i < CUSTOMER_TIERS.length; i += 1) {
+    assert.equal(fh.tiers[i].grossMarginPerUnit, Math.round(CUSTOMER_TIERS[i].grossMarginEur * ratio * 100) / 100);
+    assert.ok(fh.tiers[i].grossMarginPerUnit > cgDefault.tiers[i].grossMarginPerUnit);
+  }
+  assert.ok(fh.totals.grossMarginTotalEur > cgDefault.totals.grossMarginTotalEur);
 });
 
 test('pocket_margin_lp strictly beats fair_share under 15% and 25% shortages & protects SLA floors', () => {

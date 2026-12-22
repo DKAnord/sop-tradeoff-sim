@@ -199,10 +199,12 @@ export function computeConsensusDemand({
   currentTrust = 70,
   budgetUnits = null,
   blindConsensus = false,
-  domainId = 'consumer_goods',
+  domainId = null,
+  scenarioId = null,
   labelPack = null,
 } = {}) {
-  const isFashion = domainId === 'fashion_house';
+  const effectiveDomainId = resolveDomainId({ domainId, scenarioId });
+  const isFashion = effectiveDomainId === 'fashion_house';
   const famMap = isFashion ? Object.fromEntries(getDomainPack('fashion_house').families.map((f) => [f.id, f])) : FAMILY_BY_ID;
   const audited = normalizeAuditedSet(auditedIds);
   const byFamily = Object.fromEntries(proposals.map((p) => [p.familyId, p]));
@@ -324,7 +326,8 @@ export function computeConsensusDemand({
       ? 'Statistical baseline adopted (0% Sales weight — Auto-Debias inactive on zero commercial input).'
       : 'Statistical baseline adopted (0% Sales weight — verify strong D2C evidence isn’t ignored).';
   } else if (unDebiasedOptimismUnits > totalStatUnits * 0.025) {
-    fvaRiskNote = `Un-debiased optimism inflates Hero/channel plan by +${Math.round(unDebiasedOptimismUnits).toLocaleString('en-US')} units above market signal; markdown risk elevated.`;
+    const heroLbl = isFashion ? resolvePackLabel(labelPack, 'brands.hero', famMap.hero.name) : 'Hero';
+    fvaRiskNote = `Un-debiased optimism inflates ${heroLbl}/channel plan by +${Math.round(unDebiasedOptimismUnits).toLocaleString('en-US')} units above market signal; markdown risk elevated.`;
   } else if (hasBiasOffsetMasking) {
     const rawWf = famMap[worstBiasFamilyId]?.name || worstBiasFamilyId;
     const wf = isFashion ? resolvePackLabel(labelPack, `brands.${worstBiasFamilyId}`, rawWf) : rawWf;

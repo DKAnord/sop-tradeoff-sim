@@ -36,7 +36,7 @@ export const TAIL_EXIT_CATALOG = Object.freeze({
 export function computeTailExitUnitLossEur(paceId, isFashion = false) {
   const pace = TAIL_EXIT_CATALOG[paceId] || TAIL_EXIT_CATALOG.phased_2m;
   const avgList = isFashion ? 45.53 : 42.20;
-  const avgCogs = isFashion ? 16.93 : 17.80;
+  const avgCogs = isFashion ? 16.93 : 18.00;
   return round(Math.max(1.20, avgCogs - avgList * pace.recoveryOfListFrac + 1.40), 2);
 }
 

@@ -172,3 +172,16 @@ test('tailCutPct = 16 lowers factory_hours & dc_pallets utilization and handles 
   assertNoNanOrInf(res16);
   assertNoNanOrInf(fallbackRes);
 });
+
+test('dc_pallets honors unified Fashion northCap (46k AW vs 68k SS) and centralCap (28k)', () => {
+  const awFlow = evaluateSupplyConstraints({ totalConsensusUnits: 52_000, domainId: 'fashion_house', monthIdx: 2 });
+  const ssFlow = evaluateSupplyConstraints({ totalConsensusUnits: 52_000, domainId: 'fashion_house', monthIdx: 8 });
+  assert.equal(awFlow.northCap, 46_000);
+  assert.equal(ssFlow.northCap, 68_000);
+  assert.equal(awFlow.centralCap, 28_000);
+  const awPallets = evaluateMultiConstraints({ supplyFlow: awFlow }).constraints.find((c) => c.id === 'dc_pallets');
+  const ssPallets = evaluateMultiConstraints({ supplyFlow: ssFlow }).constraints.find((c) => c.id === 'dc_pallets');
+  assert.equal(awPallets.cap, Math.round((46_000 + 28_000) / 18));
+  assert.equal(ssPallets.cap, Math.round((68_000 + 28_000) / 18));
+  assert.ok(awPallets.utilPct > ssPallets.utilPct);
+});

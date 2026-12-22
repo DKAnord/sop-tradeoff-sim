@@ -27,7 +27,24 @@ function normalizePnl(src = {}) {
   const shockFeeEur = hasSplit ? cleanMoney(src.shockFeeEur) : 0;
   const churnAndOpsEur = hasSplit ? lateChurnTaxEur + opsResponseCostEur + shockFeeEur : cleanMoney(src.churnAndOpsEur);
   const hasPortfolioCts = 'portfolioCtsNetCostEur' in src;
-  const portfolioCtsNetCostEur = hasPortfolioCts ? cleanMoney(src.portfolioCtsNetCostEur) : 0;
+  const hasPortfolioSplit = (
+    'complexitySavedEur' in src || 'handlingCostDeltaEur' in src || 'reintroSetupFeeEur' in src
+    || 'tailExitWriteOffEur' in src || 'policySwitchFeeEur' in src || 'fashionLogDeltaEur' in src
+    || 'pickOvertimeCostEur' in src || 'customerNetBenefitEur' in src
+  );
+  const complexitySavedEur = hasPortfolioSplit ? cleanMoney(src.complexitySavedEur) : 0;
+  const handlingCostDeltaEur = hasPortfolioSplit ? cleanMoney(src.handlingCostDeltaEur) : 0;
+  const reintroSetupFeeEur = hasPortfolioSplit ? cleanMoney(src.reintroSetupFeeEur) : 0;
+  const tailExitWriteOffEur = hasPortfolioSplit ? cleanMoney(src.tailExitWriteOffEur) : 0;
+  const policySwitchFeeEur = hasPortfolioSplit ? cleanMoney(src.policySwitchFeeEur) : 0;
+  const fashionLogDeltaEur = hasPortfolioSplit ? cleanMoney(src.fashionLogDeltaEur) : 0;
+  const pickOvertimeCostEur = hasPortfolioSplit ? cleanMoney(src.pickOvertimeCostEur) : 0;
+  const customerNetBenefitEur = hasPortfolioSplit ? cleanMoney(src.customerNetBenefitEur) : 0;
+  const portfolioExitNetEur = handlingCostDeltaEur + reintroSetupFeeEur + tailExitWriteOffEur + policySwitchFeeEur - complexitySavedEur;
+  const customerCtsNetEur = pickOvertimeCostEur - customerNetBenefitEur;
+  const portfolioCtsNetCostEur = hasPortfolioSplit
+    ? portfolioExitNetEur + fashionLogDeltaEur + customerCtsNetEur
+    : (hasPortfolioCts ? cleanMoney(src.portfolioCtsNetCostEur) : 0);
   const fixedOpexEur = cleanMoney(src.fixedOpexEur);
   const ebtEur =
     revenueEur - cogsEur - freightEur - carbonCostEur -
@@ -49,6 +66,10 @@ function normalizePnl(src = {}) {
     shockFeeEur,
     churnAndOpsEur,
     hasPortfolioCts,
+    hasPortfolioSplit,
+    portfolioExitNetEur,
+    fashionLogDeltaEur,
+    customerCtsNetEur,
     portfolioCtsNetCostEur,
     fixedOpexEur,
     ebtEur,
@@ -87,9 +108,21 @@ export function computeZeroPlugBridge({ budgetBaseline = {}, planMetrics = {} } 
     drivers.push({ id: 'ops_churn', label: 'Ops & Churn Tax', deltaEur: -(p.churnAndOpsEur - b.churnAndOpsEur) });
   }
 
-  const portfolioCtsDelta = -(p.portfolioCtsNetCostEur - b.portfolioCtsNetCostEur);
-  if (portfolioCtsDelta !== 0 || p.hasPortfolioCts) {
-    drivers.push({ id: 'portfolio_cts', label: 'Portfolio & CTS', deltaEur: portfolioCtsDelta });
+  const useSplitPortfolio = (b.hasPortfolioSplit || p.hasPortfolioSplit)
+    && !(b.hasPortfolioCts && !b.hasPortfolioSplit && b.portfolioCtsNetCostEur !== 0)
+    && !(p.hasPortfolioCts && !p.hasPortfolioSplit && p.portfolioCtsNetCostEur !== 0);
+  if (useSplitPortfolio) {
+    drivers.push({ id: 'portfolio_exit', label: 'Portfolio & Exit', deltaEur: -(p.portfolioExitNetEur - b.portfolioExitNetEur) });
+    const fashionDelta = -(p.fashionLogDeltaEur - b.fashionLogDeltaEur);
+    if (fashionDelta !== 0) {
+      drivers.push({ id: 'fashion_warehouse', label: 'Fashion Overflow & Rent', deltaEur: fashionDelta });
+    }
+    drivers.push({ id: 'customer_cts', label: 'Customer CTS & Pick', deltaEur: -(p.customerCtsNetEur - b.customerCtsNetEur) });
+  } else {
+    const portfolioCtsDelta = -(p.portfolioCtsNetCostEur - b.portfolioCtsNetCostEur);
+    if (portfolioCtsDelta !== 0 || p.hasPortfolioCts) {
+      drivers.push({ id: 'portfolio_cts', label: 'Portfolio & CTS', deltaEur: portfolioCtsDelta });
+    }
   }
 
   const fixedDelta = -(p.fixedOpexEur - b.fixedOpexEur);

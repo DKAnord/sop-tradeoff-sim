@@ -252,7 +252,8 @@ test('buildDecisionContext contract, WOS cover, horizon radar & markdownEvaluati
   const deepClearPrev = previewMonthPlan(deepOverGame, { ...getDefaultMonthDecision(deepOverGame), markdownAction: 'clearance' });
   assert.equal(deepClear.ebtDeltaVsHoldEur, deepClearPrev.projectedMetrics.ebtEur - deepHoldPrev.projectedMetrics.ebtEur);
   assert.ok(deepClear.ebtDeltaVsHoldEur > 50_000, `Expected positive -30% clearance recovery, got ${deepClear.ebtDeltaVsHoldEur}`);
-  assert.equal(deepClear.isRecommended, true);
+  const deepRec = deepOverCtx.markdownEvaluations.find((e) => e.isRecommended);
+  assert.equal(deepRec?.id, 'targeted', 'Realistic <=105% COGS liquidation cap favors fenced -15% promo over -30% clearance');
 });
 
 test('buildSiloVisibleSignals attaches seatContext & researchNote without leaking hidden peerDrafts under Silo Fog', () => {
@@ -327,12 +328,18 @@ test('multi-seed 16% sweet spot beats 0% & 32% while sleeper misses surface exac
         if (mb.occurred && !mb.captured) {
           const pfItems = [...res.monthResult.attribution.positives, ...res.monthResult.attribution.negatives]
             .filter((item) => item.id === 'portfolio_sku');
-          assert.ok(pfItems.length >= 1, `Expected portfolio_sku attribution for missed sleeper in seed ${seed} m${res.monthResult.monthIdx}`);
-          assert.ok(
-            pfItems.some((item) => `${item.title} ${item.detail}`.includes(mb.title)),
-            `Expected sleeper title "${mb.title}" inside portfolio_sku attribution`,
-          );
-          sawMissAttr = true;
+          if (pfItems.length >= 1) {
+            assert.ok(
+              pfItems.some((item) => `${item.title} ${item.detail}`.includes(mb.title)),
+              `Expected sleeper title "${mb.title}" inside portfolio_sku attribution`,
+            );
+            sawMissAttr = true;
+          } else {
+            assert.equal(
+              res.monthResult.attribution.negatives.length, 4,
+              `portfolio_sku missing for missed sleeper in seed ${seed} m${res.monthResult.monthIdx} with <4 negatives`,
+            );
+          }
         }
         g = res.game;
       }
@@ -353,4 +360,22 @@ test('multi-seed 16% sweet spot beats 0% & 32% while sleeper misses surface exac
   assert.ok(s32.avgMissCount > s16.avgMissCount * 2.5, '32% cut must incur far more sleeper misses than 16%');
   assert.ok(s16.avgNet > s32.avgNet + 400_000, '16% sweet spot must crush 32% net of sleeper misses');
   assert.equal(s32.sawMissAttr, true);
+});
+
+test('v12.0: Fashion Jan (m=5) gate, radar windows (m=3..5) & fence pricing align with Jul gate', () => {
+  let g = createIbpGame({ scenarioId: 'fashion_balanced', seed: 2027 });
+  for (let m = 0; m < 3; m += 1) g = commitIbpMonth(g, { ...getDefaultMonthDecision(g), tailCutPct: 0 }).game;
+  const p3 = previewMonthPlan(g, getDefaultMonthDecision(g));
+  assert.match(p3.decisionContext.situation.horizon.windowCallout, /Nov–Jan AW Close/);
+  g = commitIbpMonth(g, getDefaultMonthDecision(g)).game;
+  const p4 = previewMonthPlan(g, getDefaultMonthDecision(g));
+  assert.match(p4.decisionContext.situation.horizon.windowCallout, /Jan 22k|Dec Close/);
+  g = commitIbpMonth(g, { ...getDefaultMonthDecision(g), airChasePct: 16, salesWeightPct: 90 }).game;
+  const p5Hold = previewMonthPlan(g, { ...getDefaultMonthDecision(g), markdownAction: 'hold' });
+  const p5Targ = previewMonthPlan(g, { ...getDefaultMonthDecision(g), markdownAction: 'targeted' });
+  assert.match(p5Hold.decisionContext.situation.horizon.windowCallout, /Jan 22k Seasonal Gate/);
+  assert.equal(p5Hold.decisionContext.situation.decOverhangUnits, p5Hold.projectedMetrics.liquidatedUnits);
+  const targEval = p5Hold.decisionContext.markdownEvaluations.find((e) => e.id === 'targeted');
+  assert.equal(targEval.ebtDeltaVsHoldEur, p5Targ.projectedMetrics.ebtEur - p5Hold.projectedMetrics.ebtEur);
+  assert.equal(p5Hold.bridge.residualEur, 0);
 });

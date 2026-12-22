@@ -11,14 +11,16 @@ import {
   MANUAL_OVERFLOW_SURCHARGE_EUR, MANUAL_PROACTIVE_MULT, MANUAL_PROACTIVE_UNIT_EUR,
   MANUAL_REACTIVE_MULT, MANUAL_REACTIVE_UNIT_EUR, MANUAL_RENT_PER_UNIT_MO,
   PROACTIVE_CLEARANCE_COGS_MULT, PROACTIVE_INCR_EUR, REACTIVE_INCR_EUR,
-  computeFaceVsAllInMargin, computeWeatherProfile, evaluateFashionFlow,
+  computeFaceVsAllInMargin, computeNonMoverStorageFee, computeWeatherProfile,
+  evaluateFashionFlow, getFashionAutoWaveCap, reconcileFashionNonMovers,
 } from '../src/engine/fashion-physics.mjs';
 import {
   EXAMPLE_LABEL_PACK_TEMPLATE, LABEL_PACK_STORAGE_KEY, clearLabelPack,
   decodeLabelPackHash, encodeLabelPackHash, loadSavedLabelPack,
   resolvePackLabel, sanitizeLabelPack, saveLabelPack,
 } from '../src/engine/label-pack.mjs';
-import { BASE_SKU_COUNT, evaluatePortfolioPolicy } from '../src/engine/portfolio-engine.mjs';
+import { BASE_SKU_COUNT, computeTailExitUnitLossEur, evaluatePortfolioPolicy } from '../src/engine/portfolio-engine.mjs';
+import { computeEconomicServiceTarget } from '../src/engine/inventory-science.mjs';
 import {
   ALL_SCENARIOS, SCENARIOS, getScenario, getScenariosForDomain, getShockForMonth,
 } from '../src/engine/shocks.mjs';
@@ -320,7 +322,7 @@ test('v11.1 supply-network uses Fashion hubs, labelPack, proactiveOffloadPct, an
 
   assert.equal(fh0.hubs[0].name, 'AutoHub Alpha');
   assert.equal(fh0.hubs[1].name, 'Overflow Beta');
-  assert.equal(fh0.northCap, 52_000);
+  assert.equal(fh0.northCap, 46_000);
   assert.equal(fh0.centralCap, 28_000);
   assert.equal(fh0.graph.nodes.find((n) => n.id === 'north_hub').label, 'AutoHub Alpha');
   assert.equal(fh0.graph.nodes.find((n) => n.id === 'central_hub').label, 'Overflow Beta');
@@ -370,4 +372,93 @@ test('v11.1.1 generateSalesInputs infers Fashion domain from scenarioId when dom
     seed: 2026,
   });
   assert.deepEqual(res.proposals.map((p) => p.stakeholderName), FASHION_STAKEHOLDERS.map((s) => s.name));
+});
+
+test('v12.0 fashion-physics helpers: unified auto wave cap, non-mover bounds, clearance inflow fix & reconciliation', () => {
+  assert.equal(getFashionAutoWaveCap(0), 46_000);
+  assert.equal(getFashionAutoWaveCap(5), 46_000);
+  assert.equal(getFashionAutoWaveCap(6), 68_000);
+  assert.equal(getFashionAutoWaveCap(11, 0.9), Math.round(68_000 * 0.9));
+  assert.equal(getFashionAutoWaveCap(-1), 68_000);
+
+  // Clearance month does NOT inflate tailBloatInflow with onHand excess
+  const m4 = evaluateFashionFlow({ monthIdx: 4, totalDemandUnits: 40_000, onHandUnits: 42_000, tailCutPct: 12, nonMoverStartUnits: 12_000 });
+  const m5 = evaluateFashionFlow({ monthIdx: 5, totalDemandUnits: 40_000, onHandUnits: 42_000, tailCutPct: 12, nonMoverStartUnits: 12_000 });
+  assert.equal(m5.isClearanceMonth, true);
+  assert.equal(m5.tailBloatInflow, m4.tailBloatInflow);
+  assert.equal(m5.tailBloatInflow, Math.round((32 - 12) * 85));
+
+  // NONMOVER_AVG_COGS_EUR = 16.93
+  const clr10 = evaluateFashionFlow({ monthIdx: 5, totalDemandUnits: 36_000, onHandUnits: 30_000, skuClearancePct: 10, nonMoverStartUnits: 10_000 });
+  assert.equal(clr10.proactiveClearedUnits, 1_000);
+  assert.equal(clr10.proactiveClearanceLossEur, Math.round(1_000 * 16.93 * 0.34));
+
+  // Bound cleanNonMoverStart by onHandUnits & cap proactiveClearedUnits by availableClearanceCap
+  const bounded = evaluateFashionFlow({
+    monthIdx: 5, totalDemandUnits: 36_000, onHandUnits: 8_000, skuClearancePct: 50,
+    nonMoverStartUnits: 25_000, availableClearanceCap: 2_500,
+  });
+  assert.equal(bounded.proactiveClearedUnits, 2_500);
+  const feeCheck = computeNonMoverStorageFee(bounded.nonMoverEndUnits);
+  assert.equal(bounded.manualBaseRentEur, feeCheck.manualBaseRentEur);
+  assert.equal(bounded.manualOverflowSurchargeEur, feeCheck.manualOverflowSurchargeEur);
+  assert.equal(bounded.nonMoverStorageFeeEur, feeCheck.nonMoverStorageFeeEur);
+
+  // Omitting onHandUnits does not artificially clamp unit tests to 30k
+  const omittedOh = evaluateFashionFlow({ monthIdx: 8, totalDemandUnits: 40_000, nonMoverStartUnits: 35_000, skuClearancePct: 0 });
+  assert.ok(omittedOh.nonMoverEndUnits >= 35_000);
+  assert.ok(omittedOh.manualOverflowSurchargeEur > 0);
+
+  // reconcileFashionNonMovers draws down forcedLiquidatedUnits FIRST and bounds by endOnHand
+  assert.equal(
+    reconcileFashionNonMovers({
+      nonMoverStart: 15_000, proactiveClearedUnits: 3_000, forcedLiquidatedUnits: 8_000,
+      newNonMoverInflowUnits: 1_500, endOnHand: 22_000,
+    }),
+    5_500,
+  );
+  assert.equal(
+    reconcileFashionNonMovers({
+      nonMoverStart: 10_000, proactiveClearedUnits: 2_000, forcedLiquidatedUnits: 12_000,
+      newNonMoverInflowUnits: 5_000, endOnHand: 4_000,
+    }),
+    4_000,
+  );
+});
+
+test('v12.0 supply-network, portfolio & inventory-science coherence fixes', () => {
+  // SS cap = 68k, rebalance_smooth never undoes proactiveOffloadPct, overtime_3pl suppresses 3PL double-bill
+  const fhRebal = evaluateSupplyConstraints({
+    totalConsensusUnits: 64_000, onHandByFamily: { core: 14_000, seasonal: 12_000, hero: 8_000 },
+    domainId: 'fashion_house', proactiveOffloadPct: 35, monthIdx: 2, policyMaturity: 'l3_dynamic',
+  });
+  const fhRebalApplied = evaluateSupplyConstraints({
+    totalConsensusUnits: 64_000, onHandByFamily: { core: 14_000, seasonal: 12_000, hero: 8_000 },
+    domainId: 'fashion_house', proactiveOffloadPct: 35, monthIdx: 2, policyMaturity: 'l3_dynamic',
+    opsResponseId: 'rebalance_smooth',
+  });
+  assert.equal(fhRebal.northCap, 46_000);
+  assert.ok(fhRebalApplied.northLoad <= fhRebal.northLoad, 'rebalance_smooth must never reverse proactiveOffloadPct back onto Automated Hub');
+
+  const fhSs = evaluateSupplyConstraints({
+    totalConsensusUnits: 64_000, onHandByFamily: { core: 14_000, seasonal: 12_000, hero: 8_000 },
+    domainId: 'fashion_house', monthIdx: 8,
+  });
+  assert.equal(fhSs.northCap, 68_000);
+
+  const fhOtBase = evaluateSupplyConstraints({
+    totalConsensusUnits: 74_000, onHandByFamily: { core: 14_000, seasonal: 12_000, hero: 8_000 },
+    domainId: 'fashion_house', monthIdx: 2, opsResponseId: 'overtime_3pl',
+  });
+  assert.ok(fhOtBase.absorbed3plUnits > 0, 'Expected Fashion AW spike to absorb 3PL units');
+  assert.equal(fhOtBase.opsResponseCostEur, Math.round(fhOtBase.overtimeUnits * 3.2));
+
+  // Bug #18: instantAirUnits adds 0.72x to factoryLoad
+  const noAir = evaluateSupplyConstraints({ totalConsensusUnits: 50_000, instantAirUnits: 0 });
+  const withAir = evaluateSupplyConstraints({ totalConsensusUnits: 50_000, instantAirUnits: 10_000 });
+  assert.equal(withAir.factoryLoad - noAir.factoryLoad, 7_200);
+
+  // CG weighted COGS = 18.00 in portfolio-engine and inventory-science
+  assert.equal(computeTailExitUnitLossEur('phased_2m', false), Math.round(Math.max(1.20, 18.00 - 42.20 * 0.30 + 1.40) * 100) / 100);
+  assert.deepEqual(computeEconomicServiceTarget({}), computeEconomicServiceTarget({ unitCogsEur: 18.0 }));
 });

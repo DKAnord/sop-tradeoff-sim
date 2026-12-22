@@ -8,6 +8,7 @@ import { evaluateMultiConstraints } from './constraints-lp.mjs';
 import { FAMILY_IDS, MONTH_NAMES, SEASONALITY_WEIGHTS } from './catalog.mjs';
 import { ALLOCATION_POLICY_CATALOG, allocateCustomerSupply } from './customer-cts.mjs';
 import { getDomainPack } from './domain-packs.mjs';
+import { evaluateFashionFlow } from './fashion-physics.mjs';
 import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow } from './game-eval.mjs';
 import { getDefaultMonthDecision, previewMonthPlan } from './ibp-cycle.mjs';
 import { clamp, round } from './rng.mjs';
@@ -75,28 +76,36 @@ const fmtEurShort = (n, signed = false) => {
 const fmtSignedPct = (n, d = 0) => `${(Number(n) || 0) >= 0 ? '+' : ''}${(Number(n) || 0).toFixed(d)}%`;
 const sumPipeMonth = (actor, m) => FAMILY_IDS.reduce((s, fid) => s + (Number(actor?.pipelineByFamily?.[fid]?.[m]) || 0), 0);
 
-function estimateQ4OverhangUnits(actor, m, pnl, constraints, effLeadDays, weights = SEASONALITY_WEIGHTS) {
-  if (m < 9) return 0;
-  if (m === 11) return Math.max(0, Math.round(pnl.liquidatedUnits || 0));
+function estimateQ4OverhangUnits(actor, m, pnl, constraints, effLeadDays, weights = SEASONALITY_WEIGHTS, domainId = 'consumer_goods') {
+  const isFashion = domainId === 'fashion_house';
+  const isSeasonalGate = m === 11 || (isFashion && m === 5);
+  if (isSeasonalGate) return Math.max(0, Math.round(pnl.liquidatedUnits || 0));
+  const inRadarWindow = isFashion ? ((m >= 3 && m <= 5) || m >= 9) : m >= 9;
+  if (!inRadarWindow) return 0;
+  const gateMonth = isFashion && m <= 5 ? 5 : 11;
   const futOcean = Math.max(0, constraints.oceanUnits - (pnl.exactSameMonthOcean ?? 0));
   const lag = Math.max(0.5, effLeadDays / 30), lo = Math.floor(lag), frac = lag - lo;
   let projStock = Number(pnl.endOnHand) || 0;
-  for (let step = m + 1; step <= 11; step += 1) {
+  for (let step = m + 1; step <= gateMonth; step += 1) {
     const stepDem = pnl.demandUnits * (weights[step] / weights[m]);
-    const pipeArr = sumPipeMonth(actor, step) + (m + lo === step ? futOcean * (1 - frac) : 0) + (m + lo + 1 === step ? futOcean * frac : 0);
+    const futArr = lo > 0
+      ? ((m + lo === step ? futOcean * (1 - frac) : 0) + (m + lo + 1 === step ? futOcean * frac : 0))
+      : (step === m + 1 ? futOcean : 0);
+    const pipeArr = sumPipeMonth(actor, step) + futArr;
     projStock = Math.max(0, projStock + pipeArr + (step > m + 1 ? stepDem * 0.84 : 0) + stepDem * 0.08 - stepDem);
   }
   return Math.max(0, Math.round(projStock - 22_000));
 }
 
-function evalMarkdownPnl(actor, m, demandByFamily, shock, shockFx, baseDec, constraints, portfolio, mdId, domainId = 'consumer_goods', fashionFlow = null) {
+function evalMarkdownPnl(actor, m, demandByFamily, shock, shockFx, baseDec, constraints, portfolio, mdId, domainId = 'consumer_goods', weatherProfile = null) {
   const mdDec = { ...baseDec, markdownAction: mdId };
-  const win = computeSupplyWindow({ actor, monthIdx: m, demandByFamily, shockFx, decision: mdDec, constraints });
+  const isSeasonalGate = m === 11 || (domainId === 'fashion_house' && m === 5);
+  const win = computeSupplyWindow({ actor, monthIdx: m, demandByFamily, shockFx, decision: mdDec, constraints, domainId });
   const prelimDeliv = Math.min(win.physicalAvailable, win.baseThroughputCap);
-  const prelimWc = Math.round((Math.max(0, win.physicalAvailable - Math.min(prelimDeliv, win.demandTotal)) + Math.max(0, win.pipeNow) * 0.82) * (domainId === 'fashion_house' ? 16.93 : 17.8));
+  const prelimWc = Math.round((Math.max(0, win.physicalAvailable - Math.min(prelimDeliv, win.demandTotal)) + Math.max(0, win.pipeNow) * 0.82) * (domainId === 'fashion_house' ? 16.93 : 18.0));
   const prelimAlloc = allocateCustomerSupply({
     totalDemandUnits: win.demandTotal, constrainedSupplyUnits: prelimDeliv,
-    policy: mdDec.customerPolicy, customPriorities: mdDec.customerPriorities, portfolioMeta: portfolio,
+    policy: mdDec.customerPolicy, customPriorities: mdDec.customerPriorities, portfolioMeta: portfolio, domainId,
   });
   const prelimDso = (prelimAlloc.totals?.dsoWorkingCapDeltaEur || 0) || (prelimAlloc.waveDsoWcDeltaEur || 0);
   const multiConstraints = evaluateMultiConstraints({
@@ -109,10 +118,18 @@ function evalMarkdownPnl(actor, m, demandByFamily, shock, shockFx, baseDec, cons
   const customerAllocation = multiConstraints.extraCapShortfallUnits > 0
     ? allocateCustomerSupply({
       totalDemandUnits: win.demandTotal, constrainedSupplyUnits: Math.min(win.physicalAvailable, effCap),
-      policy: mdDec.customerPolicy, customPriorities: mdDec.customerPriorities, portfolioMeta: portfolio,
+      policy: mdDec.customerPolicy, customPriorities: mdDec.customerPriorities, portfolioMeta: portfolio, domainId,
     })
     : prelimAlloc;
-  return computeMonthPnl({ actor, monthIdx: m, demandByFamily, shockFx, decision: mdDec, constraints, isDec: m === 11, portfolio, multiConstraints, customerAllocation, domainId, fashionFlow });
+  const effLead = clamp((actor?.leadTimeDays ?? 34) + (shockFx.leadTimeDelta || 0), 25, 75);
+  const effFashionFlow = domainId === 'fashion_house' ? evaluateFashionFlow({
+    monthIdx: m, totalDemandUnits: win.demandTotal, onHandUnits: win.onHandStart,
+    wholesaleShare: 0.35, proactiveOffloadPct: mdDec.proactiveOffloadPct, skuClearancePct: mdDec.skuClearancePct,
+    tailCutPct: portfolio?.tailCutPct || 0, nonMoverStartUnits: actor?.nonMoverUnits || 0, effLeadDays: effLead,
+    priorProactiveOffloadPct: m > 0 ? (actor?.lastProactiveOffloadPct ?? null) : null,
+    shock: shock ? { ...shock, ...shockFx } : null, weatherProfile,
+  }) : null;
+  return computeMonthPnl({ actor, monthIdx: m, demandByFamily, shockFx, decision: mdDec, constraints, isDec: isSeasonalGate, portfolio, multiConstraints, customerAllocation, domainId, fashionFlow: effFashionFlow });
 }
 
 /** Build pure, side-effect-free Pre-S&OP Decision Context for Executive, Deep 6-Stage & Role-Play UIs. */
@@ -135,7 +152,8 @@ export function buildDecisionContext(game, preview = null, decision = null) {
   const c = preview.constraints, pm = preview.projectedMetrics, pf = preview.portfolio, cons = preview.consensus, demByFam = cons.consensusByFamily;
 
   const effLeadDays = Math.round(clamp((actor?.leadTimeDays ?? game?.scenario?.baseLeadTimeDays ?? 34) + (shockFx.leadTimeDelta || 0), 25, 75));
-  const win = computeSupplyWindow({ actor, monthIdx: m, demandByFamily: demByFam, shockFx, decision: dec, constraints: c });
+  const isSeasonalGate = m === 11 || (isFashion && m === 5);
+  const win = computeSupplyWindow({ actor, monthIdx: m, demandByFamily: demByFam, shockFx, decision: dec, constraints: c, domainId });
   const weeklyDemandUnits = Math.max(1, pm.demandUnits / 4.33);
   const m1 = (m + 1) % 12, m2 = (m + 2) % 12, nextM1Name = mNames[m1], nextM2Name = mNames[m2];
   const nextRatio = weights[m1] / weights[m];
@@ -143,9 +161,9 @@ export function buildDecisionContext(game, preview = null, decision = null) {
 
   const wosWeeks = round(win.onHandStart / weeklyDemandUnits, 1);
   const availableWosWeeks = round(win.physicalAvailable / weeklyDemandUnits, 1);
-  const preLiqEndStock = (Number(pm.endOnHand) || 0) + (m === 11 ? (Number(pm.liquidatedUnits) || 0) : 0);
+  const preLiqEndStock = (Number(pm.endOnHand) || 0) + (isSeasonalGate ? (Number(pm.liquidatedUnits) || 0) : 0);
   const projectedEndWosWeeks = round(preLiqEndStock / nextWeeklyDemand, 1);
-  const decOverhangUnits = estimateQ4OverhangUnits(actor, m, pm, c, effLeadDays, weights);
+  const decOverhangUnits = estimateQ4OverhangUnits(actor, m, pm, c, effLeadDays, weights, domainId);
 
   const coverStatus = (projectedEndWosWeeks > 4.8 || decOverhangUnits > 4_000) ? 'heavy'
     : (projectedEndWosWeeks < 2.2 || pm.serviceLevelPct < 97.5 || pm.stockoutUnits > 0) ? 'lean' : 'healthy';
@@ -174,18 +192,21 @@ export function buildDecisionContext(game, preview = null, decision = null) {
   const prof1 = game?.scenario?.monthlyRiskProfile?.[m1], prof2 = game?.scenario?.monthlyRiskProfile?.[m2];
   const nextRiskPct = m < 11 ? Math.max(Number(prof1?.riskPct ?? 24), m < 10 ? Number(prof2?.riskPct ?? 0) : 0) : Number(prof1?.riskPct ?? 18);
   const oceanLandName = mNames[(m + Math.max(1, Math.round(effLeadDays / 30))) % 12];
+  const inPreGate = m === 10 || (isFashion && m === 4);
+  const inTwoMoGate = m === 9 || (isFashion && m === 3);
   const windowCallout = m === 11
     ? (decOverhangUnits > 0 ? `${gateLabel} 22k Cap: ~${fmtK(decOverhangUnits)} u overhang risk — activate promo/clearance to avoid write-downs`
       : `${gateLabel} ${isFashion ? 'FY Close' : 'Year-End Close'}: End stock within 22k cap (${projectedEndWosWeeks.toFixed(1)}w cover) — hold full list margin`)
     : isFashion && m === 5
-      ? `Jan 22k Seasonal Gate (AW → SS): ${projectedEndWosWeeks.toFixed(1)}w cover — clear non-movers & protect SS manual space`
-      : m === 10
+      ? (decOverhangUnits > 0 ? `Jan 22k Seasonal Gate (AW → SS): ~${fmtK(decOverhangUnits)} u overhang risk — clear non-movers & activate promo to avoid write-downs`
+        : `Jan 22k Seasonal Gate (AW → SS): ${projectedEndWosWeeks.toFixed(1)}w cover — clear non-movers & protect SS manual space`)
+      : inPreGate
         ? (decOverhangUnits > 4_000 || projectedEndWosWeeks > 4.6
-          ? `${gateLabel} 22k Cap Ahead: ${projectedEndWosWeeks.toFixed(1)}w cover (~${fmtK(decOverhangUnits)} u excess) — shape ${isFashion ? 'SS close' : 'Q4'} demand early`
+          ? `${gateLabel} 22k Cap Ahead: ${projectedEndWosWeeks.toFixed(1)}w cover (~${fmtK(decOverhangUnits)} u excess) — shape ${isFashion ? (m <= 5 ? 'AW close' : 'SS close') : 'Q4'} demand early`
           : `${nextM1Name} Close (${fmtSignedPct(rampM1Pct)}): defend 95% Key-Account SLAs & cap ${gateLabel} carry <=22k u`)
-        : m === 9
+        : inTwoMoGate
           ? (isFashion
-            ? `May–Jul SS Close (${fmtSignedPct(rampM1Pct)} → ${fmtSignedPct(rampM2Pct)}): ${effLeadDays}d ocean feeds ${oceanLandName} — clear tail & watch Jul 22k cap`
+            ? `${m <= 5 ? 'Nov–Jan AW Close' : 'May–Jul SS Close'} (${fmtSignedPct(rampM1Pct)} → ${fmtSignedPct(rampM2Pct)}): ${effLeadDays}d ocean feeds ${oceanLandName} — clear tail & watch ${gateLabel} 22k cap`
             : `Nov–Dec Holiday Peak (${fmtSignedPct(rampM1Pct)} → ${fmtSignedPct(rampM2Pct)}): ${effLeadDays}d ocean feeds ${oceanLandName} — balance DCs & watch Dec 22k cap`)
         : Math.max(rampM1Pct, rampM2Pct) >= 12
           ? `${nextM1Name}–${nextM2Name} Peak Ramp (${fmtSignedPct(rampM1Pct)} → ${fmtSignedPct(rampM2Pct)}): ${effLeadDays}d ocean feeds ${oceanLandName} — pre-build & rebalance DCs now`
@@ -194,7 +215,7 @@ export function buildDecisionContext(game, preview = null, decision = null) {
             : `${nextM1Name}–${nextM2Name} Horizon (${fmtSignedPct(rampM1Pct)} → ${fmtSignedPct(rampM2Pct)}): ${effLeadDays}d ocean lands ${oceanLandName} (${nextRiskPct}% risk radar)`;
   const horizon = {
     nextM1Name, nextM2Name, rampM1Pct, rampM2Pct, effLeadDays, nextRiskPct, windowCallout,
-    tone: (m >= 10 && decOverhangUnits > 4_000) ? 'risk' : (effLeadDays >= 46 || Math.max(rampM1Pct, rampM2Pct) >= 18 || nextRiskPct >= 52) ? 'warn' : 'good',
+    tone: ((m >= 10 || (isFashion && (m === 4 || m === 5))) && decOverhangUnits > 4_000) ? 'risk' : (effLeadDays >= 46 || Math.max(rampM1Pct, rampM2Pct) >= 18 || nextRiskPct >= 52) ? 'warn' : 'good',
   };
 
   const props = preview.salesInputs?.proposals || [];
@@ -235,13 +256,13 @@ export function buildDecisionContext(game, preview = null, decision = null) {
     { id: 'clearance', label: 'End-of-Season -30%', shortLabel: 'Clearance -30%', volLiftTxt: '+28% vol' },
   ];
   const pnlByMd = Object.fromEntries(mdSpecs.map((sp) => [
-    sp.id, sp.id === dec.markdownAction ? pm : evalMarkdownPnl(actor, m, demByFam, shock, shockFx, dec, c, pf, sp.id, game?.domainId || 'consumer_goods', preview?.fashionTelemetry?.fashionFlow || null),
+    sp.id, sp.id === dec.markdownAction ? pm : evalMarkdownPnl(actor, m, demByFam, shock, shockFx, dec, c, pf, sp.id, game?.domainId || 'consumer_goods', game?.weatherProfile || null),
   ]));
   const holdPnl = pnlByMd.hold;
   const rawMdEvals = mdSpecs.map((sp) => {
     const cand = pnlByMd[sp.id];
     const ebtDeltaVsHoldEur = sp.id === 'hold' ? 0 : Math.round(cand.ebtEur - holdPnl.ebtEur);
-    const endStock = (Number(cand.endOnHand) || 0) + (m === 11 ? (Number(cand.liquidatedUnits) || 0) : 0);
+    const endStock = (Number(cand.endOnHand) || 0) + (isSeasonalGate ? (Number(cand.liquidatedUnits) || 0) : 0);
     return { ...sp, ebtDeltaVsHoldEur, cashEbtDeltaVsHoldEur: ebtDeltaVsHoldEur, endWosWeeks: round(endStock / nextWeeklyDemand, 1) };
   });
   let bestMdId = 'hold', bestMdVal = 4_000;

@@ -1,7 +1,8 @@
 /**
- * ChainCraft — Simultaneous Multi-Constraint & LP Shadow-Price Engine
+ * ChainCraft — Simultaneous Multi-Constraint & Shadow-Price Engine
  * Evaluates 5 coupled physical, labor, treasury, and green-corridor constraints
- * with continuous dual shadow prices (€/unit), wave overtime, and surge shortfalls.
+ * using analytical piecewise-linear dual shadow-price curves (€/unit), wave
+ * overtime, and surge shortfalls (not a multi-constraint simplex LP solver).
  */
 
 import { DEFAULT_HUBS, FACTORY_OVERTIME_CAP, FACTORY_REGULAR_CAP } from './catalog.mjs';

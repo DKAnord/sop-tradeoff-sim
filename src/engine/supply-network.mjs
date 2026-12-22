@@ -9,6 +9,7 @@ import {
   GLEC_FACTORS, FAMILY_IDS, SEASONALITY_WEIGHTS,
 } from './catalog.mjs';
 import { getDomainPack } from './domain-packs.mjs';
+import { getFashionAutoWaveCap } from './fashion-physics.mjs';
 import { resolvePackLabel } from './label-pack.mjs';
 import { clamp, round } from './rng.mjs';
 import { computeLateChurn } from './vintage-fva.mjs';
@@ -56,7 +57,10 @@ function buildCoreFlow({
 
   const regCap = Math.max(20_000, Math.round(FACTORY_REGULAR_CAP * factoryCapMult * factoryCapReliefMult));
   const otCap = Math.max(regCap + 5_000, Math.round(FACTORY_OVERTIME_CAP * factoryCapMult * factoryCapReliefMult));
-  const northCap = Math.max(18_000, Math.round(hubsCfg[0].capUnits * hubCapMult * palletCapReliefMult));
+  const northCap = Math.max(
+    18_000,
+    Math.round((isFashion ? getFashionAutoWaveCap(monthIdx, hubCapMult) : hubsCfg[0].capUnits * hubCapMult) * palletCapReliefMult),
+  );
   const centralCap = Math.max(16_000, Math.round(hubsCfg[1].capUnits * hubCapMult * palletCapReliefMult));
 
   const effectiveDemand = Math.max(4_000, demand * (1 - rationShare));
@@ -87,7 +91,7 @@ function buildCoreFlow({
   const nearshoreUnits = Math.round(rawOrder * nearshoreShare);
   const oceanUnits = Math.max(0, Math.round(rawOrder - airUnits - nearshoreUnits * 0.65));
   const asiaAirOut = Math.round(airUnits * 0.72);
-  const factoryLoad = oceanUnits + asiaAirOut + Math.round(nearshoreUnits * 0.35);
+  const factoryLoad = oceanUnits + asiaAirOut + Math.round(Math.max(0, Number(instantAirUnits) || 0) * 0.72) + Math.round(nearshoreUnits * 0.35);
 
   const effFactoryCap = overtimeFlex ? otCap : regCap;
   const factoryUtilPct = round((factoryLoad / regCap) * 100, 1);
@@ -103,7 +107,9 @@ function buildCoreFlow({
     0.25,
     isFashion ? 0.85 : 0.78,
   );
-  const northShare = equalizeHubs ? eqNorth : manualNorth;
+  const northShare = equalizeHubs
+    ? (isFashion && effOffload > 0 ? Math.min(eqNorth, manualNorth) : eqNorth)
+    : manualNorth;
   const effectiveHubShiftPct = round((baseShare - northShare) * 100, 1);
   const northLoad = Math.round(hubLoadTotal * northShare);
   const centralLoad = Math.max(0, hubLoadTotal - northLoad);
@@ -263,7 +269,7 @@ function buildPushbackOptions(baseFlow, args, baseCo2) {
       summary: 'Run weekend factory shifts and lease temporary 3PL pallets to protect service.',
       nearshoreShare: 0.08, extraAirUnits: 0, overtimeFlex: true, overflow3pl: true, rationShare: 0,
       hubShiftDelta: 0, pullForwardDelta: 0, trustDelta: 2,
-      costFn: (f) => f.overtimeUnits * OVERTIME_FEE_EUR + f.absorbed3plUnits * THREE_PL_FEE_EUR,
+      costFn: (f) => f.overtimeUnits * OVERTIME_FEE_EUR + (domainId === 'fashion_house' ? 0 : f.absorbed3plUnits * THREE_PL_FEE_EUR),
       effects: { overtimeFlex: true, overflow3pl: true },
     },
     {

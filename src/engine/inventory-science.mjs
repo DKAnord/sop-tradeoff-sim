@@ -88,7 +88,7 @@ export function computeEconomicServiceTarget({
   leadTimeDays = 34,
   reviewMonths = 1,
   unitAspEur = 41,
-  unitCogsEur = 17.8,
+  unitCogsEur = 18.0,
   annualWacc = 0.18,
   holdingFeePerUnitMo = 0.18,
   stockoutPenaltyEur = 6.5,
@@ -98,7 +98,7 @@ export function computeEconomicServiceTarget({
   const lt = clamp(leadTimeDays, 1, 180);
   const rv = clamp(reviewMonths, 0.25, 6);
   const asp = Math.max(1, Number(unitAspEur) || 41);
-  const cogs = Math.max(0.5, Number(unitCogsEur) || 17.8);
+  const cogs = Math.max(0.5, Number(unitCogsEur) || 18.0);
   const wacc = clamp(annualWacc, 0, 0.8);
   const fee = Math.max(0, Number(holdingFeePerUnitMo) || 0);
   const pen = Math.max(0, Number(stockoutPenaltyEur) || 0);

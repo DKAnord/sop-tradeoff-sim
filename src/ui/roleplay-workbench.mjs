@@ -153,12 +153,8 @@ function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVei
         : live ? `Net ${formatSignedEur(live.netEnterpriseDeltaEur ?? live.ebtDeltaEur)} · Fill ${formatSignedPp(live.fillRateDeltaPp)} · Trust ${live.trustDelta >= 0 ? `+${live.trustDelta}` : live.trustDelta}` : fallbackSub;
       return `<button type="button" class="rp-opt-btn${sel ? ' is-selected' : ''}${isStarve ? ' is-warn-opt' : ''}" data-rp-choice="opsResponseId" data-rp-val="${escapeHtml(o.id)}" aria-pressed="${sel}"${dis}><strong>${escapeHtml(live?.practitionerLabel || o.label)}</strong><span>${escapeHtml(subTxt)}</span></button>`;
     }).join('');
-    const fashionOffHtml = isFashion ? `<div class="rp-ctrl-group"><span class="lever-label">Proactive Manual Overflow Offload (4.0× vs 6.0×)</span><div class="seg-group" role="group" aria-label="Proactive manual overflow offload">${[0, 15, 30].map((pct) => {
-      const sel = Number(patch.proactiveOffloadPct ?? 0) === pct;
-      return `<button type="button" class="seg-btn${sel ? ' is-active' : ''}" data-rp-choice="proactiveOffloadPct" data-rp-val="${pct}" aria-pressed="${sel}"${dis}>${pct}%</button>`;
-    }).join('')}</div></div>` : '';
     return `<div class="rp-ctrl-group"><span class="lever-label">Manufacturing &amp; Capacity Posture</span>${baseBar}<div class="rp-option-grid" role="group" aria-label="Operations capacity response">${opsCards}</div></div>
-      ${fashionOffHtml}${renderSlider('pullForwardPct', 'Peak Pull-Forward Production (0–30%)', pf, 0, 30, 2, 'Pre-builds upcoming seasonal ramp in M+1 slushy slots to avoid overtime & churn.', dis, domainId)}`;
+      ${renderSlider('pullForwardPct', 'Peak Pull-Forward Production (0–30%)', pf, 0, 30, 2, 'Pre-builds upcoming seasonal ramp in M+1 slushy slots to avoid overtime & churn.', dis, domainId)}`;
   }
   if (seatId === 'logistics') {
     const air = Math.round(Number(patch.airChasePct) || 0), hub = Math.round(Number(patch.hubShiftPct) || 0);
@@ -166,8 +162,12 @@ function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVei
     const shockNote = signals.shock ? `Active lane disruption: ${signals.shock.title} — pick your tactical response in the alert banner above.` : 'No acute transit shock — Ocean Base Load (€0.85/u · 0.44 kg CO₂e) & regional DC routing active.';
     const hubLabel = isFashion ? `Hub Flow Rebalance (${hub0} → ${hub1})` : 'Regional DC Rebalance (North → Central)';
     const hubHelp = isFashion ? `Shifts inbound flow from ${hub0} toward ${hub1} to ease wave saturation.` : 'Diverts inbound containers from North Hub toward Central Hub to prevent >95% dock saturation.';
+    const fashionOffHtml = isFashion ? `<div class="rp-ctrl-group"><span class="lever-label">Proactive Manual Overflow Offload (4.0× vs 6.0×)</span><div class="seg-group" role="group" aria-label="Proactive manual overflow offload">${[0, 15, 30].map((pct) => {
+      const sel = Number(patch.proactiveOffloadPct ?? 0) === pct;
+      return `<button type="button" class="seg-btn${sel ? ' is-active' : ''}" data-rp-choice="proactiveOffloadPct" data-rp-val="${pct}" aria-pressed="${sel}"${dis}>${pct}%</button>`;
+    }).join('')}</div></div>` : '';
     return `${renderSlider('airChasePct', 'Mode Split: Ocean Base (0%) vs. Air-Bridge Surge (0–40%)', air, 0, 40, 1, escapeHtml(wosHint), dis)}
-      ${renderSlider('hubShiftPct', hubLabel, hub, -30, 40, 2, hubHelp, dis)}
+      ${renderSlider('hubShiftPct', hubLabel, hub, -30, 40, 2, hubHelp, dis)}${fashionOffHtml}
       <div class="rp-ctrl-group"><span class="lever-help">${escapeHtml(shockNote)}</span></div>`;
   }
   const pol = patch.customerPolicy || 'fair_share', prios = { ...DEFAULT_CUSTOMER_PRIORITIES, ...(patch.customerPriorities || {}) };
@@ -270,7 +270,7 @@ export function renderRoleplayWorkbench(rootEl, ctx = {}) {
   const peerDrafts = ctx.peerDrafts || room?.publicRoleDrafts || room?.roleDrafts || {};
   const patch = { ...Object.fromEntries(seat.ownedKeys.map((k) => [k, baseDec[k]])), ...(ctx.localPatch || {}), ...(rawDraft.patch || {}) };
   if (isFashion && activeSeatId === 'portfolio') patch.skuClearancePct = Number(patch.skuClearancePct ?? baseDec.skuClearancePct ?? 0);
-  if (isFashion && activeSeatId === 'operations') patch.proactiveOffloadPct = Number(patch.proactiveOffloadPct ?? baseDec.proactiveOffloadPct ?? 0);
+  if (isFashion && activeSeatId === 'logistics') patch.proactiveOffloadPct = Number(patch.proactiveOffloadPct ?? baseDec.proactiveOffloadPct ?? 0);
   if (savedFocus?.rangeKey && seat.ownedKeys.includes(savedFocus.rangeKey) && Number.isFinite(savedFocus.rangeVal)) patch[savedFocus.rangeKey] = savedFocus.rangeVal;
   let rationaleId = rawDraft.rationaleId ?? ctx.rationaleId ?? seat.rationales[0]?.id ?? '';
   let rationaleText = (prevActive?.id === 'rp-rationale-note' && prevActive.dataset?.rpSeat === activeSeatId && typeof prevActive.value === 'string')

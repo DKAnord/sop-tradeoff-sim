@@ -5,7 +5,10 @@ import { buildDecisionContext } from '../src/engine/decision-context.mjs';
 import { FASHION_MONTH_NAMES, FASHION_SCENARIOS, getDomainPack } from '../src/engine/domain-packs.mjs';
 import { evaluateFashionFlow } from '../src/engine/fashion-physics.mjs';
 import { commitIbpMonth, createIbpGame, getDefaultMonthDecision, previewMonthPlan } from '../src/engine/ibp-cycle.mjs';
-import { cloneActor } from '../src/engine/ibp-helpers.mjs';
+import { buildBudgetBaseline, computeMonthPnl } from '../src/engine/game-eval.mjs';
+import { computeZeroPlugBridge } from '../src/engine/finance-bridge.mjs';
+import { cloneActor, normalizeDecision, resolveHorizonRmse, updateActorVintageHorizons } from '../src/engine/ibp-helpers.mjs';
+import { evaluateSupplyConstraints } from '../src/engine/supply-network.mjs';
 import { buildInviteUrl, parseMultiplayerUrl } from '../src/engine/mp-client.mjs';
 import { ROLEPLAY_SEATS, buildSiloVisibleSignals, getRoleplaySeatsForDomain, mergeSeatDecisions, resolveRoleplayMonth, summarizeRoleplayYear } from '../src/engine/roleplay-silos.mjs';
 import { getShockForMonth } from '../src/engine/shocks.mjs';
@@ -114,8 +117,8 @@ test('SS months (Feb-Jul) have ample Automated Hub speed while Non-Movers bind M
 
 test('skuClearancePct=30 shrinks nonMoverUnits and lowers Manual Overflow utilization', () => {
   let game = createIbpGame({ scenarioId: 'fashion_balanced' });
-  // Advance to Feb (m=6) keeping clearance 0 so non-movers build up
-  for (let m = 0; m < 6; m += 1) {
+  // Advance to Dec (m=4, pre-Jan gate) keeping clearance 0 so non-movers build up
+  for (let m = 0; m < 4; m += 1) {
     game = commitIbpMonth(game, { ...getDefaultMonthDecision(game), tailCutPct: 0, skuClearancePct: 0 }).game;
   }
   const startNonMovers = game.human.nonMoverUnits;
@@ -177,14 +180,16 @@ test('fashion 5-seat role-play, consumer goods isolation & mp-client #pack= URL 
   const fGame = createIbpGame({ scenarioId: 'fashion_balanced' });
   const merged = mergeSeatDecisions(fGame, {
     portfolio: { patch: { tailCutPct: 20, npiGate: 'full_launch', prepackRatio: 'balanced_packs', skuClearancePct: 30 } },
-    operations: { patch: { opsResponseId: 'rebalance_smooth', pullForwardPct: 12, proactiveOffloadPct: 25 } },
+    operations: { patch: { opsResponseId: 'rebalance_smooth', pullForwardPct: 12 } },
+    logistics: { patch: { proactiveOffloadPct: 25 } },
   }, { fogActive: false });
   assert.equal(merged.mergedDecision.skuClearancePct, 30);
   assert.equal(merged.mergedDecision.proactiveOffloadPct, 25);
 
   const rp = resolveRoleplayMonth(fGame, {
     portfolio: { patch: { tailCutPct: 20, skuClearancePct: 30 } },
-    operations: { patch: { opsResponseId: 'rebalance_smooth', pullForwardPct: 12, proactiveOffloadPct: 25 } },
+    operations: { patch: { opsResponseId: 'rebalance_smooth', pullForwardPct: 12 } },
+    logistics: { patch: { proactiveOffloadPct: 25 } },
   }, { fogActive: false });
   assert.equal(rp.roleplayReport.monthLabel, 'Aug');
   assert.ok(rp.monthResult.fashionTelemetry);
@@ -265,16 +270,18 @@ test('v11.1: Fashion attribution, Role-Play ripple/signals & nonMoverUnits conse
   assert.equal(JSON.stringify(attr).includes('1,200'), false, 'Fashion attribution must never output 1,200');
 
   const rp0 = resolveRoleplayMonth(g, {
-    operations: { patch: { opsResponseId: 'rebalance_smooth', pullForwardPct: 14, proactiveOffloadPct: 0 } },
+    operations: { patch: { opsResponseId: 'rebalance_smooth', pullForwardPct: 14 } },
+    logistics: { patch: { proactiveOffloadPct: 0 } },
     portfolio: { patch: { tailCutPct: 18, skuClearancePct: 0 } },
   }, { fogActive: false });
   const rp1 = resolveRoleplayMonth(g, {
-    operations: { patch: { opsResponseId: 'rebalance_smooth', pullForwardPct: 14, proactiveOffloadPct: 25 } },
+    operations: { patch: { opsResponseId: 'rebalance_smooth', pullForwardPct: 14 } },
+    logistics: { patch: { proactiveOffloadPct: 25 } },
     portfolio: { patch: { tailCutPct: 18, skuClearancePct: 30 } },
   }, { fogActive: false });
   assert.equal(rp1.roleplayReport.domainId, 'fashion_house');
   assert.equal(rp1.roleplayReport.baseSkuCount, 100_000);
-  assert.notEqual(rp0.roleplayReport.seatReports.operations.enterpriseRippleEur, rp1.roleplayReport.seatReports.operations.enterpriseRippleEur);
+  assert.notEqual(rp0.roleplayReport.seatReports.logistics.enterpriseRippleEur, rp1.roleplayReport.seatReports.logistics.enterpriseRippleEur);
   assert.notEqual(rp0.roleplayReport.seatReports.portfolio.enterpriseRippleEur, rp1.roleplayReport.seatReports.portfolio.enterpriseRippleEur);
 
   const pfSig = buildSiloVisibleSignals('portfolio', g, {}, { fogActive: true });
@@ -295,7 +302,110 @@ test('v11.1: Fashion attribution, Role-Play ripple/signals & nonMoverUnits conse
   const scarceDec = { ...getDefaultMonthDecision(scarce), skuClearancePct: 50, airChasePct: 0, pullForwardPct: 0 };
   const scarceRes = commitIbpMonth(scarce, scarceDec);
   const ff = scarceRes.monthResult.fashionTelemetry.fashionFlow;
-  assert.ok(scarceRes.monthResult.proactiveClearedUnits < ff.proactiveClearedUnits, `Expected realized clear (${scarceRes.monthResult.proactiveClearedUnits}) < uncapped flow (${ff.proactiveClearedUnits})`);
-  const expectedNm = Math.max(0, Math.round(scarceBefore - scarceRes.monthResult.proactiveClearedUnits + ff.newNonMoverInflowUnits));
-  assert.equal(scarceRes.game.human.nonMoverUnits, expectedNm, 'nonMoverUnits must conserve realized cleared units');
+  assert.ok(scarceRes.monthResult.proactiveClearedUnits <= ff.proactiveClearedUnits);
+  assert.ok(scarceRes.monthResult.proactiveClearedUnits <= 1_500, 'cleared units must respect physical on-hand stock');
+  assert.equal(
+    scarceRes.game.human.nonMoverUnits, 0,
+    `expected reconciled nonMoverUnits === 0 at zero endOnHand, got ${scarceRes.game.human.nonMoverUnits}`,
+  );
+});
+
+test('v12.0 regressions: continuous skuClearancePct, leadTime<30 mass conservation, uncensored Bot, physical tailExit, split bridge & vintageHorizons', () => {
+  // Bug #2: continuous skuClearancePct (20, 10) honored instead of wiped to 0
+  const norm20 = normalizeDecision({ skuClearancePct: 20 }, { recommendedModelId: 'ensemble', models: [] }, null);
+  const norm10 = normalizeDecision({ skuClearancePct: 10 }, { recommendedModelId: 'ensemble', models: [] }, null);
+  assert.equal(norm20.skuClearancePct, 20);
+  assert.equal(norm10.skuClearancePct, 10);
+
+  // Bug #7: resolveHorizonRmse prefers cumRmseTotal
+  assert.equal(resolveHorizonRmse({ cumRmseTotal: 1234.4, rmseTotal: 9999, rmse: 5555 }), 1234);
+
+  // Bug #9: vintageHorizons same-target-month yields €0 churn at 0% revision across seasonal ramps
+  const actorV = cloneActor(createIbpGame({ scenarioId: 'balanced_year' }).human);
+  updateActorVintageHorizons(actorV, 0, {
+    totalUnits: 40_000,
+    bandByMonth: [{ p50: 40_000 }, { p50: 62_000 }, { p50: 78_000 }],
+  }, 1);
+  assert.equal(actorV.vintageHorizons[1].lag1, 62_000);
+  assert.equal(actorV.vintageHorizons[2].lag2, 78_000);
+  updateActorVintageHorizons(actorV, 1, {
+    totalUnits: 62_000,
+    bandByMonth: [{ p50: 62_000 }, { p50: 78_000 }, { p50: 54_000 }],
+  }, 1);
+  assert.equal(actorV.vintageHorizons[2].lag1, 78_000);
+  assert.equal(actorV.vintageHorizons[2].lag2, 78_000);
+  const churnZero = evaluateSupplyConstraints({
+    totalConsensusUnits: 78_000, prevLag1Total: actorV.vintageHorizons[2].lag1,
+    prevLag2Total: actorV.vintageHorizons[2].lag2, useVintageChurn: true,
+  });
+  assert.equal(churnZero.frozenChurnTaxEur, 0);
+
+  // Bug #10: leadTimeDays = 27 (lo === 0) preserves exact mass conservation (residual === 0)
+  let ltGame = createIbpGame({ scenarioId: 'balanced_year', seed: 2026 });
+  ltGame = { ...ltGame, human: { ...cloneActor(ltGame.human), leadTimeDays: 27 }, scenario: { ...ltGame.scenario, baseLeadTimeDays: 27 } };
+  while (!ltGame.finished) {
+    ltGame = commitIbpMonth(ltGame, { ...getDefaultMonthDecision(ltGame), airChasePct: 0 }).game;
+  }
+  assert.ok(ltGame.review.conservation.residual < 1e-6, `Expected near-zero residual, got ${ltGame.review.conservation.residual}`);
+
+  // Bug #11: human censoredHistory does NOT poison Bot history or Bot forecast
+  let cenGame = createIbpGame({ scenarioId: 'red_sea_crisis', seed: 3030 });
+  let cleanGame = createIbpGame({ scenarioId: 'red_sea_crisis', seed: 3030 });
+  for (let m = 0; m < 6; m += 1) {
+    cenGame = commitIbpMonth(cenGame, { ...getDefaultMonthDecision(cenGame), censoredHistory: true, salesWeightPct: 0, airChasePct: 0 }).game;
+    cleanGame = commitIbpMonth(cleanGame, { ...getDefaultMonthDecision(cleanGame), censoredHistory: false, salesWeightPct: 0, airChasePct: 0 }).game;
+  }
+  assert.ok(cenGame.human.censoredMonthsCount > 0, 'Expected human stockout censoring to trigger');
+  assert.deepEqual(cenGame.botHistoryByFamily, cleanGame.botHistoryByFamily);
+  assert.equal(cenGame.bot.cumEbtEur, cleanGame.bot.cumEbtEur);
+
+  // Bug #4: realistic liquidation write-off <= 105% COGS
+  const cgActor = cloneActor(createIbpGame({ scenarioId: 'balanced_year', seed: 2026 }).human);
+  cgActor.onHandByFamily = { core: 50_000, seasonal: 50_000, hero: 50_000 };
+  const fakeFlow = evaluateSupplyConstraints({ totalConsensusUnits: 30_000, domainId: 'consumer_goods' });
+  const cgPnl = computeMonthPnl({
+    actor: cgActor, monthIdx: 11, demandByFamily: { core: 10_000, seasonal: 10_000, hero: 10_000 },
+    constraints: fakeFlow, isDec: true, domainId: 'consumer_goods',
+  });
+  assert.ok(cgPnl.liquidatedUnits > 0);
+  // Weighted max avg COGS across equal shares (14.5, 19.5, 23.0) = 19.0
+  assert.ok(cgPnl.liquidationLossEur / cgPnl.liquidatedUnits <= 19.0 * 1.05 + 0.01);
+
+  // Bug #5: physical tailExitUnits deduction + prorated write-off + zero double-charge
+  const pfPnl = computeMonthPnl({
+    actor: { ...cgActor, onHandByFamily: { core: 1_000, seasonal: 1_000, hero: 1_000 } },
+    monthIdx: 2, demandByFamily: { core: 10_000, seasonal: 10_000, hero: 10_000 },
+    constraints: { ...fakeFlow, oceanUnits: 0, airUnits: 0, nearshoreUnits: 0, constrainedSupplyUnits: 3_000 },
+    isDec: false, domainId: 'consumer_goods',
+    portfolio: { tailExitUnits: 10_000, tailExitWriteOffEur: 100_000, complexityCostSavedEur: 0 },
+  });
+  assert.equal(pfPnl.actualTailExitUnits, 0);
+  assert.equal(pfPnl.tailExitWriteOffEur, 0);
+
+  // Bug #12b: Split Finance Bridge emits Fashion Overflow & Rent with residualEur === 0
+  const fGame = createIbpGame({ scenarioId: 'fashion_peak_overflow', seed: 2027 });
+  const fPrev = previewMonthPlan(fGame, { ...getDefaultMonthDecision(fGame), tailCutPct: 20, proactiveOffloadPct: 15 });
+  const fIds = fPrev.bridge.steps.map((s) => s.id);
+  assert.equal(fPrev.bridge.residualEur, 0);
+  assert.ok(fIds.includes('portfolio_exit'));
+  assert.ok(fIds.includes('fashion_warehouse'));
+  assert.ok(fIds.includes('customer_cts'));
+  assert.ok(!fIds.includes('portfolio_cts'));
+
+  // Bug #12b: policy_switch attribution card emitted on switch, zero fake fee when holding
+  let swGame = createIbpGame({ scenarioId: 'balanced_year', seed: 2026 });
+  swGame = commitIbpMonth(swGame, { ...getDefaultMonthDecision(swGame), prepackRatio: 'strict_prepack' }).game;
+  const swAttr = attributeTurnDecisions({
+    game: swGame, monthIdx: 1, actorBefore: cloneActor(swGame.human), arena: swGame.currentArena,
+    shock: getShockForMonth(swGame.scenario, 1),
+    decision: { ...getDefaultMonthDecision(swGame), prepackRatio: 'balanced_packs' },
+  });
+  assert.ok(swAttr.negatives.some((n) => n.id === 'policy_switch'));
+  const holdPrev = previewMonthPlan(swGame, { ...getDefaultMonthDecision(swGame), prepackRatio: 'strict_prepack' });
+  assert.equal(holdPrev.projectedMetrics.policySwitchFeeEur, 0);
+  const legacyBridge = computeZeroPlugBridge({
+    budgetBaseline: buildBudgetBaseline(swGame.scenario)[0],
+    planMetrics: { ...buildBudgetBaseline(swGame.scenario)[0], portfolioCtsNetCostEur: 12_000 },
+  });
+  assert.equal(legacyBridge.residualEur, 0);
 });

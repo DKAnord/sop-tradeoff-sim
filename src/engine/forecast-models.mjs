@@ -196,22 +196,53 @@ function forecastMlDriver(series, futureDrivers, baseWeights = SEASONALITY_WEIGH
   const season = estimateSeasonals(series, baseWeights);
   const n = series.length;
   const p = 5; // [intercept, tNorm, promo, macro, priceDelta]
-  const XtX = Array.from({ length: p }, () => new Array(p).fill(0));
-  const Xty = new Array(p).fill(0);
   const meanLevel = series.reduce((a, pt) => a + pt.units, 0) / Math.max(1, n);
+  const rawX = [];
+  const zVals = [];
 
   for (let i = 0; i < n; i++) {
     const pt = series[i];
-    const z = pt.units / Math.max(0.2, season[pt.monthIdx ?? (i % 12)]);
-    const x = [1, (i - n / 2) / Math.max(1, n), pt.promo ?? 0, pt.macro ?? 0, (pt.priceIdx ?? 1) - 1];
+    zVals.push(pt.units / Math.max(0.2, season[pt.monthIdx ?? (i % 12)]));
+    rawX.push([1, (i - n / 2) / Math.max(1, n), pt.promo ?? 0, pt.macro ?? 0, (pt.priceIdx ?? 1) - 1]);
+  }
+
+  // Standardize non-intercept features so ridge lambdas apply uniformly across scales.
+  const colMean = new Array(p).fill(0);
+  const colStd = new Array(p).fill(1);
+  for (let k = 1; k < p; k++) {
+    const mu = rawX.reduce((s, row) => s + row[k], 0) / Math.max(1, n);
+    const variance = rawX.reduce((s, row) => s + (row[k] - mu) ** 2, 0) / Math.max(1, n);
+    colMean[k] = mu;
+    colStd[k] = Math.max(1e-3, Math.sqrt(variance));
+  }
+
+  const XtX = Array.from({ length: p }, () => new Array(p).fill(0));
+  const Xty = new Array(p).fill(0);
+  for (let i = 0; i < n; i++) {
+    const xs = [
+      1,
+      (rawX[i][1] - colMean[1]) / colStd[1],
+      (rawX[i][2] - colMean[2]) / colStd[2],
+      (rawX[i][3] - colMean[3]) / colStd[3],
+      (rawX[i][4] - colMean[4]) / colStd[4],
+    ];
+    const z = zVals[i];
     for (let r = 0; r < p; r++) {
-      Xty[r] += x[r] * z;
-      for (let c = 0; c < p; c++) XtX[r][c] += x[r] * x[c];
+      Xty[r] += xs[r] * z;
+      for (let c = 0; c < p; c++) XtX[r][c] += xs[r] * xs[c];
     }
   }
   const lambdas = [0, 0.35, 0.15, 0.25, 0.6];
   for (let r = 0; r < p; r++) XtX[r][r] += lambdas[r];
-  const beta = solveLinearSystem(XtX, Xty);
+  const betaStd = solveLinearSystem(XtX, Xty);
+
+  // Convert standardized coefficients back to original feature units.
+  const beta = new Array(p).fill(0);
+  beta[0] = betaStd[0];
+  for (let k = 1; k < p; k++) {
+    beta[k] = betaStd[k] / colStd[k];
+    beta[0] -= beta[k] * colMean[k];
+  }
 
   return futureDrivers.map((fd, idx) => {
     const m = wrapMonth(fd.monthIdx ?? (n + idx));
@@ -416,11 +447,14 @@ export function runForecastArena({
     damped: round(FAMILY_IDS.reduce((s, f) => s + ensembleWeightsByFamily[f].damped, 0) / FAMILY_IDS.length, 3),
     ml_driver: round(FAMILY_IDS.reduce((s, f) => s + ensembleWeightsByFamily[f].ml_driver, 0) / FAMILY_IDS.length, 3),
   };
+  const cumStepActuals = cumActualRows.map((row) => FAMILY_IDS.reduce((s, fid) => s + (row?.[fid] || 0), 0));
   const models = MODEL_IDS.map((id) => {
     const meta = MODEL_CATALOG[id];
     const stats = computeUnitMetrics(aggPreds[id], aggActuals);
     const valMetrics = computePortfolioValueMetrics(predRowsByModel[id], actualRows, 'margin', domainId);
     const cumStats = computeUnitMetrics(cumAggPreds[id], cumAggActuals);
+    const cumStepPreds = cumPredRowsByModel[id].map((row) => FAMILY_IDS.reduce((s, fid) => s + (row?.[fid] || 0), 0));
+    const cumTotalStats = computeUnitMetrics(cumStepPreds, cumStepActuals);
     const cumValMetrics = computePortfolioValueMetrics(cumPredRowsByModel[id], cumActualRows, 'margin', domainId);
     const forecastByFamily = { core: familyPreds[id].core, seasonal: familyPreds[id].seasonal, hero: familyPreds[id].hero };
     const totalUnits = forecastByFamily.core + forecastByFamily.seasonal + forecastByFamily.hero;
@@ -474,6 +508,7 @@ export function runForecastArena({
       cumWapePct: cumStats.wapePct, cumBiasPct: cumStats.biasPct, cumScorePct: cumStats.scorePct,
       cumValueWapePct: cumValMetrics.valueMaePct, cumValueScorePct: cumValMetrics.valueScorePct,
       cumRmse: round(cumStats.rmse, 2),
+      cumRmseTotal: round(cumTotalStats.rmse, 2),
       forecastByFamily, familyBands, totalUnits,
       p10Total: bandByMonth[0].p10, p50Total: bandByMonth[0].p50, p90Total: bandByMonth[0].p90,
       sumFamilyP90: nonAdd.sumFamilyP90, sumFamilyP10: nonAdd.sumFamilyP10,

@@ -21,7 +21,56 @@ export const PROACTIVE_CLEARANCE_COGS_MULT = 0.38;
 export const FORCED_LIQ_COGS_MULT = 0.72;
 export const SHORT_NOTICE_RAMP_SURCHARGE_EUR = 0.55;
 
-const NONMOVER_AVG_COGS_EUR = 17.4;
+const NONMOVER_AVG_COGS_EUR = 16.93;
+const MANUAL_STORAGE_CAP = 28_000;
+
+/**
+ * Single source of truth for Fashion Automated Hub monthly wave capacity.
+ * AW (Aug–Jan, m=0..5) is wave-speed constrained (46k); SS (Feb–Jul, m=6..11) is 68k.
+ */
+export function getFashionAutoWaveCap(monthIdx, hubCapMult = 1) {
+  const m = ((Math.trunc(Number(monthIdx) || 0) % 12) + 12) % 12;
+  const seasonTag = m <= 5 ? 'AW' : 'SS';
+  const hm = clamp(Number(hubCapMult) || 1, 0.5, 1.3);
+  return Math.round((seasonTag === 'AW' ? 46_000 : 68_000) * hm);
+}
+
+/**
+ * Reconciles end-of-month non-mover units after proactive clearance, forced seasonal
+ * liquidation (drawn down from non-movers first), new inflow, and physical on-hand cap.
+ */
+export function reconcileFashionNonMovers({
+  nonMoverStart = 0,
+  proactiveClearedUnits = 0,
+  forcedLiquidatedUnits = 0,
+  newNonMoverInflowUnits = 0,
+  endOnHand = Infinity,
+} = {}) {
+  let nm = Math.max(0, Math.round(Number(nonMoverStart) || 0));
+  nm = Math.max(0, nm - Math.max(0, Math.round(Number(proactiveClearedUnits) || 0)));
+  nm = Math.max(0, nm - Math.max(0, Math.round(Number(forcedLiquidatedUnits) || 0)));
+  nm = Math.max(0, nm + Math.round(Number(newNonMoverInflowUnits) || 0));
+  if (Number.isFinite(endOnHand)) {
+    nm = Math.max(0, Math.min(Math.round(endOnHand), nm));
+  }
+  return nm;
+}
+
+/**
+ * Computes incremental Manual Overflow Site monthly storage rent & overflow surcharge.
+ */
+export function computeNonMoverStorageFee(nonMoverEndUnits = 0) {
+  const nm = Math.max(0, Number(nonMoverEndUnits) || 0);
+  const manualBaseRentEur = Math.round(nm * (MANUAL_RENT_PER_UNIT_MO - AUTO_RENT_PER_UNIT_MO));
+  const manualOverflowSurchargeEur = Math.round(
+    Math.max(0, nm - MANUAL_STORAGE_CAP) * MANUAL_OVERFLOW_SURCHARGE_EUR,
+  );
+  return {
+    manualBaseRentEur,
+    manualOverflowSurchargeEur,
+    nonMoverStorageFeeEur: manualBaseRentEur + manualOverflowSurchargeEur,
+  };
+}
 
 /**
  * Volume-scaled proactive non-mover clearance economics:
@@ -122,7 +171,7 @@ export function computeWeatherProfile(seed = 2027, scenarioId = 'fashion_balance
 export function evaluateFashionFlow({
   monthIdx = 0,
   totalDemandUnits = 50_000,
-  onHandUnits = 30_000,
+  onHandUnits = undefined,
   wholesaleShare = 0.35,
   proactiveOffloadPct = 0,
   skuClearancePct = 0,
@@ -132,26 +181,27 @@ export function evaluateFashionFlow({
   shock = null,
   weatherProfile = null,
   priorProactiveOffloadPct = null,
+  availableClearanceCap = null,
 } = {}) {
   const m = clamp(Math.trunc(Number(monthIdx) || 0), 0, 11);
   const seasonTag = m <= 5 ? 'AW' : 'SS';
   const isClearanceMonth = m === 5 || m === 11;
 
+  const hasOnHand = onHandUnits !== undefined && onHandUnits !== null;
   const cleanDemand = Math.max(0, Number(totalDemandUnits) || 0);
-  const cleanOnHand = Math.max(0, Number(onHandUnits) || 0);
+  const cleanOnHand = hasOnHand ? Math.max(0, Number(onHandUnits) || 0) : 30_000;
   const cleanWholesaleShare = clamp(Number(wholesaleShare) || 0, 0, 1);
   const cleanProactivePct = clamp(Number(proactiveOffloadPct) || 0, 0, 40);
   const cleanClearancePct = clamp(Number(skuClearancePct) || 0, 0, 50);
   const cleanTailCutPct = clamp(Number(tailCutPct) || 0, 0, 40);
-  const cleanNonMoverStart = Math.max(0, Number(nonMoverStartUnits) || 0);
+  const rawNonMoverStart = Math.max(0, Number(nonMoverStartUnits) || 0);
+  const cleanNonMoverStart = hasOnHand ? Math.min(rawNonMoverStart, cleanOnHand) : rawNonMoverStart;
   const cleanLead = Math.max(0, Number(effLeadDays) || 0);
   const hubMult = clamp(Number(shock?.hubCapMult ?? 1), 0.5, 1.3);
 
-  const autoWaveCap = seasonTag === 'AW'
-    ? Math.round(46_000 * hubMult)
-    : Math.round(68_000 * hubMult);
+  const autoWaveCap = getFashionAutoWaveCap(m, hubMult);
   const autoBinStockCap = seasonTag === 'AW' ? 36_000 : 34_000;
-  const manualStorageCap = 28_000;
+  const manualStorageCap = MANUAL_STORAGE_CAP;
 
   const wholesaleWaveUnits = Math.round(
     cleanDemand * cleanWholesaleShare * (m <= 3 ? 1.48 : m <= 5 ? 1.15 : 1.05),
@@ -174,7 +224,12 @@ export function evaluateFashionFlow({
   const manualOverflowCostEur = proactiveOffloadCostEur + reactiveDoubleHandleCostEur;
 
   const clrEcon = getClearanceEconomics(cleanClearancePct);
-  const proactiveClearedUnits = Math.round(cleanNonMoverStart * (cleanClearancePct / 100));
+  const rawClearedUnits = Math.round(cleanNonMoverStart * (cleanClearancePct / 100));
+  const hasClrCap = availableClearanceCap !== undefined && availableClearanceCap !== null && Number.isFinite(Number(availableClearanceCap));
+  const clearanceCap = hasClrCap
+    ? Math.max(0, Math.round(Number(availableClearanceCap)))
+    : (hasOnHand ? cleanOnHand : Infinity);
+  const proactiveClearedUnits = Math.min(rawClearedUnits, clearanceCap);
   const proactiveClearanceLossEur = Math.round(
     proactiveClearedUnits * NONMOVER_AVG_COGS_EUR * clrEcon.cogsMult,
   );
@@ -183,10 +238,7 @@ export function evaluateFashionFlow({
   const lateArrivalMissedUnits = cleanLead >= 44 && peakArrivalMonth
     ? Math.round(cleanDemand * clamp((cleanLead - 42) / 120, 0.03, 0.14))
     : 0;
-  const tailBloatInflow = Math.round(
-    Math.max(0, 32 - cleanTailCutPct) * 85
-    + (isClearanceMonth ? Math.max(0, cleanOnHand - 22_000) * 0.18 : 0),
-  );
+  const tailBloatInflow = Math.round(Math.max(0, 32 - cleanTailCutPct) * 85);
   const newNonMoverInflowUnits = tailBloatInflow + lateArrivalMissedUnits;
   const nonMoverEndUnits = Math.max(
     0,
@@ -195,11 +247,11 @@ export function evaluateFashionFlow({
 
   const stagedManualUnits = Math.round(proactiveOffloadUnits * 0.35 + reactiveOverflowUnits * 0.45);
   const manualSpaceUtilPct = round(((nonMoverEndUnits + stagedManualUnits) / manualStorageCap) * 100, 1);
-  const manualBaseRentEur = Math.round(nonMoverEndUnits * (MANUAL_RENT_PER_UNIT_MO - AUTO_RENT_PER_UNIT_MO));
-  const manualOverflowSurchargeEur = Math.round(
-    Math.max(0, nonMoverEndUnits - manualStorageCap) * MANUAL_OVERFLOW_SURCHARGE_EUR,
-  );
-  const nonMoverStorageFeeEur = manualBaseRentEur + manualOverflowSurchargeEur;
+  const {
+    manualBaseRentEur,
+    manualOverflowSurchargeEur,
+    nonMoverStorageFeeEur,
+  } = computeNonMoverStorageFee(nonMoverEndUnits);
   const totalFashionLogisticsDeltaEur = manualOverflowCostEur + nonMoverStorageFeeEur;
   const autoBinUtilPct = round((cleanOnHand / Math.max(1, autoBinStockCap)) * 100, 1);
 

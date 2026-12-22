@@ -73,6 +73,9 @@ const PREPACK_LABOR_FALLBACK = Object.freeze({
   flexible_eaches: 1.18, balanced_packs: 1.0, strict_prepack: 0.78,
 });
 
+// Fashion House weighted-avg unit margin vs CG tier weighted-avg gross margin (20.35).
+const FASHION_MARGIN_RATIO = 28.61 / 20.35;
+
 /** Largest-remainder integer split summing strictly to totalInt. */
 function splitIntegerByWeights(totalInt, weights) {
   const n = weights.length;
@@ -252,6 +255,7 @@ function evaluateAllocationMetrics(allocatedUnits, demandUnits, unitEcon, prioMa
 export function allocateCustomerSupply({
   totalDemandUnits = 0, constrainedSupplyUnits = null, policy = 'fair_share',
   customPriorities = {}, portfolioMeta = null, annualWacc = 0.18,
+  domainId = 'consumer_goods',
 } = {}) {
   const resolvedPolicy = ALLOCATION_POLICIES.includes(policy) ? policy : 'fair_share';
   const totalDemand = Number.isFinite(Number(totalDemandUnits)) ? Math.max(0, Math.round(Number(totalDemandUnits))) : 0;
@@ -276,8 +280,9 @@ export function allocateCustomerSupply({
     return cleanP;
   });
 
+  const marginScale = domainId === 'fashion_house' ? FASHION_MARGIN_RATIO : 1.0;
   const unitEcon = CUSTOMER_TIERS.map((tier) => {
-    const grossMarginPerUnit = round(tier.grossMarginEur + aspMixDelta * (tier.id === 'offprice_dist' ? 0.25 : 1.0), 2);
+    const grossMarginPerUnit = round(tier.grossMarginEur * marginScale + aspMixDelta * (tier.id === 'offprice_dist' ? 0.25 : 1.0), 2);
     const pickLaborPerUnit = round(tier.pickPackEur * pickLaborMult, 2);
     const returnsPerUnit = tier.returnCostEur;
     const lastMilePerUnit = tier.lastMileEur;
@@ -299,24 +304,28 @@ export function allocateCustomerSupply({
   let waveTilt = 0;
   let waveBatchMult = 1.0;
   let waveDsoDaysDelta = 0;
-  if (resolvedPolicy === 'pocket_margin_lp') {
-    waveTilt = -0.025; waveBatchMult = 0.96; waveDsoDaysDelta = -0.8;
-  } else if (resolvedPolicy === 'sla_shield') {
-    waveTilt = -0.045; waveBatchMult = 0.94; waveDsoDaysDelta = 2.4;
-  } else if (resolvedPolicy === 'd2c_cash_first') {
-    waveTilt = 0.045; waveBatchMult = 1.03; waveDsoDaysDelta = -3.8;
-  } else if (resolvedPolicy === 'custom') {
-    const wsPrio = (prioMap.key_accounts * 0.32 + prioMap.specialty_boutiques * 0.20 + prioMap.offprice_dist * 0.14) / 0.66;
-    const diff = (prioMap.d2c_flagship - wsPrio) - 2.5;
-    waveTilt = clamp((diff / 100) * 0.075, -0.055, 0.055);
-    waveBatchMult = round(clamp(1 + waveTilt * 0.9, 0.93, 1.05), 3);
-    waveDsoDaysDelta = round(-waveTilt * 70, 2);
+  if (shortageUnits > 0) {
+    if (resolvedPolicy === 'pocket_margin_lp') {
+      waveTilt = -0.025; waveBatchMult = 0.96; waveDsoDaysDelta = -0.8;
+    } else if (resolvedPolicy === 'sla_shield') {
+      waveTilt = -0.045; waveBatchMult = 0.94; waveDsoDaysDelta = 2.4;
+    } else if (resolvedPolicy === 'd2c_cash_first') {
+      waveTilt = 0.045; waveBatchMult = 1.03; waveDsoDaysDelta = -3.8;
+    } else if (resolvedPolicy === 'custom') {
+      const wsPrio = (prioMap.key_accounts * 0.32 + prioMap.specialty_boutiques * 0.20 + prioMap.offprice_dist * 0.14) / 0.66;
+      const diff = (prioMap.d2c_flagship - wsPrio) - 2.5;
+      waveTilt = clamp((diff / 100) * 0.075, -0.055, 0.055);
+      waveBatchMult = round(clamp(1 + waveTilt * 0.9, 0.93, 1.05), 3);
+      waveDsoDaysDelta = round(-waveTilt * 70, 2);
+    }
   }
-  const waveAnchor = (resolvedPolicy === 'pocket_margin_lp' || resolvedPolicy === 'sla_shield')
-    ? Math.min(d2cShareAllocated, baseD2cShare)
-    : (resolvedPolicy === 'd2c_cash_first' ? Math.max(d2cShareAllocated, baseD2cShare) : (shortageUnits > 0 ? d2cShareAllocated : baseD2cShare));
-  const waveD2cShare = round(clamp(waveAnchor + waveTilt, 0.15, 0.78), 4);
-  const waveDsoWcDeltaEur = Math.round(targetSupply * 38 * (waveDsoDaysDelta / 365));
+  const waveAnchor = shortageUnits === 0
+    ? baseD2cShare
+    : (resolvedPolicy === 'pocket_margin_lp' || resolvedPolicy === 'sla_shield')
+      ? Math.min(d2cShareAllocated, baseD2cShare)
+      : (resolvedPolicy === 'd2c_cash_first' ? Math.max(d2cShareAllocated, baseD2cShare) : d2cShareAllocated);
+  const waveD2cShare = shortageUnits === 0 ? baseD2cShare : round(clamp(waveAnchor + waveTilt, 0.15, 0.78), 4);
+  const waveDsoWcDeltaEur = shortageUnits === 0 ? 0 : Math.round(targetSupply * 38 * (waveDsoDaysDelta / 365));
 
   const kaTier = activeEval.tiers[1];
   const trustDelta = kaTier.slaBreached

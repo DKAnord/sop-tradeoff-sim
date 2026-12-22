@@ -58,13 +58,13 @@ export function formatSeatPatchSummary(seatId, patch = {}, domainId = 'consumer_
     return `${mdl} · ${Math.round(Number(patch.salesWeightPct ?? 40))}% Sales · ${patch.autoDebias ? 'Debias On' : 'Debias Off'} · ${md}`;
   }
   if (seatId === 'operations') {
-    const off = isFashion || Number(patch.proactiveOffloadPct) > 0 ? ` · ${Math.round(Number(patch.proactiveOffloadPct) || 0)}% Offload` : '';
-    return `${patch.opsResponseId ? (OPS_SHORT[patch.opsResponseId] || patch.opsResponseId) : 'Hold Baseline (€0 flex)'} · ${Math.round(Number(patch.pullForwardPct) || 0)}% Pull-Fwd${off}`;
+    return `${patch.opsResponseId ? (OPS_SHORT[patch.opsResponseId] || patch.opsResponseId) : 'Hold Baseline (€0 flex)'} · ${Math.round(Number(patch.pullForwardPct) || 0)}% Pull-Fwd`;
   }
   if (seatId === 'logistics') {
     const air = Math.round(Number(patch.airChasePct) || 0);
     const hub = Math.round(Number(patch.hubShiftPct) || 0);
-    return `${air === 0 ? '0% Ocean Base' : `${air}% Air Surge`} · ${hub > 0 ? '+' : ''}${hub}% Hub Shift`;
+    const off = isFashion || Number(patch.proactiveOffloadPct) > 0 ? ` · ${Math.round(Number(patch.proactiveOffloadPct) || 0)}% Offload` : '';
+    return `${air === 0 ? '0% Ocean Base' : `${air}% Air Surge`} · ${hub > 0 ? '+' : ''}${hub}% Hub Shift${off}`;
   }
   return seatId === 'customer' ? (CTS_SHORT[patch.customerPolicy] || 'Pro-Rata Fair Share') : 'Functional plan locked';
 }

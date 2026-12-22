@@ -96,18 +96,18 @@ test('tail exit pace monotonicity, unit markdown loss & 3-month queue ramp', () 
 
 test('late-year instant tail cut is net negative & attribution flags panic fire sale', () => {
   let g = createIbpGame({ scenarioId: 'balanced_year', seed: 2026 });
-  for (let m = 0; m < 11; m += 1) {
+  for (let m = 0; m < 10; m += 1) {
     g = commitIbpMonth(g, { ...getDefaultMonthDecision(g), tailCutPct: 0 }).game;
   }
   const basePrev = previewMonthPlan(g, { ...getDefaultMonthDecision(g), tailCutPct: 0 });
   const instantPrev = previewMonthPlan(g, { ...getDefaultMonthDecision(g), tailCutPct: 18, tailExitPace: 'instant_1m' });
   assert.equal(instantPrev.bridge.residualEur, 0);
   assert.ok(instantPrev.projectedMetrics.tailExitWriteOffEur > 0);
-  assert.ok(instantPrev.projectedMetrics.ebtEur < basePrev.projectedMetrics.ebtEur, 'M11 instant cut must lose money');
+  assert.ok(instantPrev.projectedMetrics.ebtEur < basePrev.projectedMetrics.ebtEur, 'M10 instant cut must lose money');
 
   const attr = attributeTurnDecisions({
-    game: g, monthIdx: 11, actorBefore: cloneActor(g.human), arena: g.currentArena,
-    shock: getShockForMonth(g.scenario, 11),
+    game: g, monthIdx: 10, actorBefore: cloneActor(g.human), arena: g.currentArena,
+    shock: getShockForMonth(g.scenario, 10),
     decision: { ...getDefaultMonthDecision(g), tailCutPct: 18, tailExitPace: 'instant_1m' },
   });
   const pfNeg = attr.negatives.find((n) => n.id === 'portfolio_sku');

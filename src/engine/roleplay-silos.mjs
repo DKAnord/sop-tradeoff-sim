@@ -100,7 +100,7 @@ function sanitizeSeatPatch(seatId, rawPatch, baseDecision, arena, shock, domainI
   const src = rawPatch && typeof rawPatch === 'object' ? rawPatch : {}, draft = { ...baseDecision };
   const extraKeys = seatId === 'portfolio'
     ? (domainId === 'fashion_house' ? ['tailExitPace', 'skuClearancePct'] : ['tailExitPace'])
-    : (domainId === 'fashion_house' && (seatId === 'operations' || seatId === 'logistics') ? ['proactiveOffloadPct'] : []);
+    : (domainId === 'fashion_house' && seatId === 'logistics' ? ['proactiveOffloadPct'] : []);
   const allowedKeys = [...seat.ownedKeys, ...extraKeys];
   for (const k of allowedKeys) {
     if (Object.prototype.hasOwnProperty.call(src, k) && src[k] !== undefined) draft[k] = k === 'prepackRatio' && src[k] === 'flex_eaches' ? 'flexible_eaches' : src[k];
@@ -123,12 +123,13 @@ export function pickAiSiloDecision(seatId, game, { fogActive = true } = {}) {
       const rec = arena.models.find((mod) => mod.id === arena.recommendedModelId) || arena.models[0];
       const sup = evaluateSupplyConstraints({ totalConsensusUnits: sumFamilyUnits(rec.forecastByFamily) * 1.07 * Number(shock?.demandMult ?? 1), onHandByFamily: actor.onHandByFamily, leadTimeDays: actor.leadTimeDays, shock, skipPushbackOptions: true, domainId });
       const stress = Math.max(sup.factoryUtilPct, sup.basePeakHubUtilPct) >= 96;
-      return mk({ opsResponseId: stress ? 'ration_defer' : null, pullForwardPct: 0, ...(isFashion ? { proactiveOffloadPct: 0 } : {}) }, 'guard_cogs', stress ? 'Capping overtime spend & rationing excess order surge' : 'Holding regular shift cap with zero unbudgeted overtime variance');
+      return mk({ opsResponseId: stress ? 'ration_defer' : null, pullForwardPct: 0 }, 'guard_cogs', stress ? 'Capping overtime spend & rationing excess order surge' : 'Holding regular shift cap with zero unbudgeted overtime variance');
     }
     if (seat.id === 'logistics') {
       const opt0 = shock?.options?.[0]?.id ?? null, transit = Boolean(shock && ((shock.leadTimeDelta || 0) > 0 || (shock.hubCapMult ?? 1) < 0.98)) || actor.leadTimeDays >= 42;
       const hiCarb = (shock?.carbonPriceEur ?? actor.carbonPriceEur) >= 115;
-      const patch = transit ? { airChasePct: 18, hubShiftPct: 5, shockOptionId: opt0 } : hiCarb ? { airChasePct: 0, hubShiftPct: 0, shockOptionId: opt0 } : { airChasePct: 4, hubShiftPct: 2, shockOptionId: opt0 };
+      const basePatch = transit ? { airChasePct: 18, hubShiftPct: 5, shockOptionId: opt0 } : hiCarb ? { airChasePct: 0, hubShiftPct: 0, shockOptionId: opt0 } : { airChasePct: 4, hubShiftPct: 2, shockOptionId: opt0 };
+      const patch = isFashion ? { ...basePatch, proactiveOffloadPct: 0 } : basePatch;
       return mk(patch, hiCarb && !transit ? 'hold_green_cap' : 'bridge_transit', 'Reacting to lane transit pressure within freight budget');
     }
     return mk({ customerPolicy: m % 2 === 0 ? 'fair_share' : 'd2c_cash_first', customerPriorities: { ...DEFAULT_CUSTOMER_PRIORITIES } }, 'prioritize_d2c_cash', 'Splitting allocation across accounts / accelerating fast D2C cash');
@@ -146,8 +147,7 @@ export function pickAiSiloDecision(seatId, game, { fogActive = true } = {}) {
   }
   if (seat.id === 'operations') {
     const viral = Boolean(shock && (String(shock.id || '').includes('viral') || String(shock.id || '').includes('wave') || (shock.demandMult ?? 1) >= 1.2));
-    const offPct = isFashion ? (m <= 3 ? 25 : 0) : undefined;
-    return mk({ opsResponseId: viral ? 'overtime_3pl' : 'rebalance_smooth', pullForwardPct: 14, ...(isFashion ? { proactiveOffloadPct: offPct } : {}) }, viral ? 'flex_for_peak' : 'smooth_early', isFashion ? `Pre-staging ${offPct}% AW wholesale wave + 14% pull-forward to prevent 6× overflow` : (viral ? 'Unlocking overtime & 3PL flex + 14% pull-forward for breakout demand' : 'Pulling 14% peak load forward & rebalancing lines to protect SLAs'));
+    return mk({ opsResponseId: viral ? 'overtime_3pl' : 'rebalance_smooth', pullForwardPct: 14 }, viral ? 'flex_for_peak' : 'smooth_early', isFashion ? (viral ? 'Unlocking flex shifts & 14% pull-forward to absorb peak wholesale wave' : 'Pulling 14% NOOS/Core replenishment forward to keep Automated Hub smooth') : (viral ? 'Unlocking overtime & 3PL flex + 14% pull-forward for breakout demand' : 'Pulling 14% peak load forward & rebalancing lines to protect SLAs'));
   }
   if (seat.id === 'logistics') {
     const shockOptionId = pickIntegratedShockOption(shock), sFx = shock?.options?.find((o) => o.id === shockOptionId)?.effects || {};
@@ -157,7 +157,8 @@ export function pickAiSiloDecision(seatId, game, { fogActive = true } = {}) {
     const arrivals = FAMILY_IDS.reduce((s, f) => s + (Number(actor.pipelineByFamily?.[f]?.[m]) || 0), 0);
     const healthyCover = (onHand + arrivals) >= demEst * 1.08 && Number(sFx.demandMult ?? shock?.demandMult ?? 1) <= 1.05;
     const airPct = effCarb >= 115 ? (effLead >= 46 ? 2 : 0) : effLead >= 46 ? 8 : (healthyCover ? 0 : 4);
-    return mk({ airChasePct: airPct, hubShiftPct: 5, shockOptionId }, 'rebalance_dcs', isFashion ? 'Balanced 5% hub split with ocean-first base load & Scope 3 air guard' : 'Shifting 5% load to Central DC with ocean-first base load & surge air guard');
+    const offPct = isFashion ? (m <= 3 ? 25 : 0) : undefined;
+    return mk({ airChasePct: airPct, hubShiftPct: 5, shockOptionId, ...(isFashion ? { proactiveOffloadPct: offPct } : {}) }, 'rebalance_dcs', isFashion ? `Pre-offloading ${offPct}% AW wholesale wave + balanced 5% hub split & Scope 3 air guard` : 'Shifting 5% load to Central DC with ocean-first base load & surge air guard');
   }
   return mk({ customerPolicy: 'pocket_margin_lp', customerPriorities: { ...DEFAULT_CUSTOMER_PRIORITIES } }, 'maximize_pocket_lp', 'Protecting 95% Key-Account & 90% Boutique OTIF floors via Pocket-Margin LP');
 }
@@ -280,8 +281,7 @@ function summarizeSeatCall(seatId, p, shock, domainId = 'consumer_goods') {
     return `${mdl} · ${p.salesWeightPct}% Sales wt · ${p.autoDebias ? 'Auto-Debias' : 'Raw Sales'} · ${MARKDOWN_ACTIONS[p.markdownAction]?.label}`;
   }
   if (seatId === 'operations') {
-    const off = isFashion && p.proactiveOffloadPct !== undefined ? ` · ${p.proactiveOffloadPct}% Pre-Offload` : '';
-    return `${p.opsResponseId ? (OPS_CALL_LABELS[p.opsResponseId] || p.opsResponseId) : 'Hold Schedule'} · ${p.pullForwardPct}% Pull-Fwd${off}`;
+    return `${p.opsResponseId ? (OPS_CALL_LABELS[p.opsResponseId] || p.opsResponseId) : 'Hold Schedule'} · ${p.pullForwardPct}% Pull-Fwd`;
   }
   if (seatId === 'logistics') {
     const sLbl = shock?.options?.find((o) => o.id === p.shockOptionId)?.label;
@@ -376,7 +376,7 @@ const EMPATHY_LESSONS = frz({
 const FASHION_EMPATHY_LESSONS = frz({
   portfolio: frz(['In Decoupled Planning, defending all 100,000 styles breeds SS non-movers that choke Manual Overflow Site racking long after launch.', 'Integrated IBP 18–30% tail pruning and proactive Jan/Jul clearance kept Automated Hub waves fast and Manual Overflow storage lean.']),
   sales: frz(['Chasing ~62% face gross margin creates the High-Margin Speed Illusion when late sell-through and express air silently erase net EBT.', 'Pairing debiased brand demand with realistic clearance windows turned face gross margin into durable all-in pocket profit.']),
-  operations: frz(['Holding shift caps without pre-staging AW wholesale waves pushes peak volume into 6× reactive double-handling and OTIF breaches.', 'Integrated IBP 25% proactive AW offload (4× rate) and 14% pull-forward protected wave flow without rationing key accounts.']),
+  operations: frz(['Holding shift caps without wave smoothing pushes peak NOOS & Core volume into costly overtime and OTIF breaches.', 'Integrated IBP 14% pull-forward and flex shift capacity kept Automated Hub waves smooth without rationing key accounts.']),
   logistics: frz(['Unplanned AW overflow forces 6× reactive double-handling while panic express air spikes Scope 3 tariffs across every brand house.', 'Balanced 5% hub split, proactive 4× manual pre-staging, and ocean-first pacing kept Scope 3 emissions and unit handling under control.']),
   customer: frz(['Decoupled pro-rata cuts breach 95% wholesale OTIF cliffs while leaving excess non-movers trapped in 72% COGS forced liquidation.', 'All-In Margin LP balanced key-account SLA floors with Jan/Jul clearance to protect cash conversion across the full FY.']),
 });

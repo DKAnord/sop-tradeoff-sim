@@ -71,7 +71,7 @@ export const GLOSSARY_TERMS = frz([
     'Ramp ocean orders ahead of peak demand (+30%..+41%) instead of waiting until shelves run dry and paying for air freight.',
     '36d+ ocean lead time'),
   mk('supply_timefence', 'horizon', 'Time-Fence & Shadow €', 'Time-Fence, Tier-2 Material & Shadow Price (€/u)',
-    'Time-Fence defines what is locked: M+0 Frozen (90% PO locked), M+1 Slushy (overtime/3PL/rebalance), M+2+ Liquid (ocean POs). Tier-2 % shows raw material load; Shadow Price (€/u) is the marginal cost of squeezing 1 extra unit past a bottleneck.',
+    'Time-Fence defines what is locked: M+0 Frozen (90% PO locked), M+1 Slushy (overtime/3PL/rebalance), M+2+ Liquid (ocean POs). Tier-2 % shows raw material load; Shadow Price (€/u) uses analytical piecewise-linear dual shadow-price curves across 5 coupled bottlenecks (not a solved multi-constraint simplex LP) to estimate marginal cost past 90% load.',
     'When a bottleneck crosses 90–100% with a high shadow price, relieve it via SKU pruning, NPI phasing, or pre-building.',
     'M+0 locked · M+1 flex · M+2+ open'),
   mk('late_churn', 'horizon', 'Late-Churn Tax', 'Late-Churn Tax (Schedule Whipsaw Penalty)',
@@ -149,7 +149,7 @@ export const GLOSSARY_TERMS = frz([
     'Pick one mode early (e.g. Strict Pre-Pack before peak) rather than flipping back and forth every month.',
     '€6.5k switching fee'),
   mk('customer_cts', 'portfolio', 'CTS & OTIF', 'Cost-to-Serve (CTS) & 95% OTIF SLA',
-    'During shortages, Fair Share cuts every customer equally — breaching contractual 95% Key-Account OTIF SLA cliffs (€11.50/u chargebacks). Pocket-Margin LP shields high-value contractual floors first and rations thin-margin Off-Price pallets.',
+    'During shortages, Fair Share cuts every customer equally — breaching contractual 95% Key-Account OTIF SLA cliffs (€11.50/u chargebacks). Pocket-Margin LP solves an exact 1D piecewise-linear knapsack LP over SLA floors and margin tranches to shield high-value contractual floors first and ration thin-margin Off-Price pallets.',
     'Switch to Pocket-Margin LP before peak months so shortage triage protects real profit automatically.',
     'Applies whenever supply < demand'),
 ]);
