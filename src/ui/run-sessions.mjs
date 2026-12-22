@@ -247,12 +247,12 @@ export function buildRiskRadarPillHtml(game) {
     const odds = Number.isFinite(Number(shock.probabilityPct))
       ? Math.round(shock.probabilityPct) : (risk ? Math.round(risk.riskPct) : null);
     const txt = odds !== null ? `Shock Hit (${odds}% odds)` : 'Shock Hit';
-    return `<span class="risk-radar-pill is-high" title="${escapeHtml(title)}" aria-label="Risk Radar: ${escapeHtml(txt)}. ${escapeHtml(title)}"><span class="status-dot" aria-hidden="true"></span><span>${escapeHtml(txt)}</span></span>`;
+    return `<span class="risk-radar-pill is-high term-tap" data-term="risk_radar" role="button" tabindex="0" title="${escapeHtml(title)}" aria-label="Risk Radar: ${escapeHtml(txt)}. ${escapeHtml(title)}"><span class="status-dot" aria-hidden="true"></span><span>${escapeHtml(txt)}</span></span>`;
   }
   const pct = Math.round(Number(risk.riskPct) || 0);
   const lvl = risk.riskLevel === 'high' ? 'is-high' : risk.riskLevel === 'elevated' ? 'is-elevated' : 'is-low';
   const txt = `Odds: ${pct}% Risk`;
-  return `<span class="risk-radar-pill ${lvl}" title="${escapeHtml(title)}" aria-label="Risk Radar: ${escapeHtml(txt)}. ${escapeHtml(title)}"><span class="status-dot" aria-hidden="true"></span><span>${escapeHtml(txt)}</span></span>`;
+  return `<span class="risk-radar-pill ${lvl} term-tap" data-term="risk_radar" role="button" tabindex="0" title="${escapeHtml(title)}" aria-label="Risk Radar: ${escapeHtml(txt)}. ${escapeHtml(title)}"><span class="status-dot" aria-hidden="true"></span><span>${escapeHtml(txt)}</span></span>`;
 }
 
 export function buildMonthTrackHtml(game) {
@@ -274,9 +274,18 @@ export function buildMonthTrackHtml(game) {
     const hiCls = rp?.riskLevel === 'high' ? ' is-high-risk' : '';
     const title = rp ? `${label} — ${Math.round(rp.riskPct)}% disruption risk (${rp.primaryThreat})${gateNote}` : `${label}${gateNote}`;
     const aria = rp ? `${label} (upcoming, ${Math.round(rp.riskPct)}% disruption risk${gateNote})` : `${label} (upcoming${gateNote})`;
+    if (isGate || rp?.riskLevel === 'high') {
+      const termId = isGate ? 'clearance_gate' : 'high_risk_month';
+      return `<button type="button" class="month-pip${hiCls}${gateCls}" data-term="${termId}" title="${escapeHtml(title)} — tap to explain" aria-label="${escapeHtml(aria)}">${label}</button>`;
+    }
     return `<div class="month-pip${hiCls}${gateCls}" title="${escapeHtml(title)}" aria-label="${escapeHtml(aria)}">${label}</div>`;
   }).join('');
-  return `<div class="month-track" aria-label="12 month progress">${pips}</div>`;
+  const legendHtml = `<div class="month-track-legend" aria-label="Calendar border legend">
+    <span class="legend-chip"><span class="legend-swatch is-now"></span>Current</span>
+    <span class="legend-chip term-tap" data-term="clearance_gate" role="button" tabindex="0"><span class="legend-swatch is-gate"></span>${isFashion ? 'Jan/Jul 22k Clearance Gate' : 'Nov–Dec Peak Close Gate'}</span>
+    <span class="legend-chip term-tap" data-term="high_risk_month" role="button" tabindex="0"><span class="legend-swatch is-risk"></span>High Disruption Risk</span>
+  </div>`;
+  return `<div class="month-track" aria-label="12 month progress">${pips}</div>${legendHtml}`;
 }
 
 export function buildShockBannerHtml(shock, activeOptId) {
@@ -396,15 +405,17 @@ export function buildCompactMissionStripHtml(ui, scenarios, { mpLock = null, adv
   const noticeHtml = ui?.sessionNotice
     ? `<div class="mc-session-notice" id="gm-session-notice" role="status" aria-live="polite"><span>${escapeHtml(ui.sessionNotice)}</span><button type="button" class="mc-notice-dismiss" id="gm-notice-dismiss" aria-label="Dismiss notice">×</button></div>`
     : '';
+  const hintsOn = typeof document !== 'undefined' && document.documentElement?.classList?.contains('has-plain-hints');
+  const helpControls = `<button type="button" class="btn btn-sm${hintsOn ? ' is-active' : ''}" id="gm-toggle-hints" aria-pressed="${Boolean(hintsOn)}" title="Toggle inline plain-English hints"><span class="hints-lbl">${hintsOn ? 'Hints: On' : 'Hints: Off'}</span></button><button type="button" class="btn btn-sm" data-open-glossary="horizon" title="Open Plain-English Terms &amp; Timing Guide">? Terms</button>`;
   const rightAction = mpLock
     ? `<span class="badge badge-neutral mp-mono" title="Locked to Live Room ${escapeHtml(mpLock.roomCode)} (Seed ${escapeHtml(String(mpLock.seed ?? ui?.seed ?? ''))})">ROOM ${escapeHtml(mpLock.roomCode)}</span>`
-    : `<button type="button" class="btn btn-sm" id="gm-open-menu" title="Open Game Menu to switch mode, scenario, or seed">${iconSvg('sliders', 14)} <span>Game Menu</span></button>`;
+    : `${helpControls}<button type="button" class="btn btn-sm" id="gm-open-menu" title="Open Game Menu to switch mode, scenario, or seed">${iconSvg('sliders', 14)} <span>Game Menu</span></button>`;
   return `<div class="mission-strip" role="region" aria-label="Active mission status">
     <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0">
       <span class="badge badge-cobalt">${escapeHtml(scName)}</span>
       <span class="badge badge-neutral tabular">Seed #${escapeHtml(String(ui?.seed ?? ''))}</span>
       ${radarPill}${lastChip}${advPill}
     </div>
-    <div style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0">${rightAction}</div>
+    <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0">${rightAction}</div>
   </div>${noticeHtml}`;
 }

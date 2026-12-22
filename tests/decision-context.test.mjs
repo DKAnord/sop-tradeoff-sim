@@ -274,10 +274,11 @@ test('buildSiloVisibleSignals attaches seatContext & researchNote without leakin
 
 test('forward SKU ratchet & re-onboarding fee keep Zero-Plug PVM exact and expose decision-context signals', () => {
   let g = createIbpGame({ scenarioId: 'balanced_year', seed: 2026 });
-  // M0: commit deep 24% cut
-  const m0Commit = commitIbpMonth(g, { ...getDefaultMonthDecision(g), tailCutPct: 24 });
+  // M0: commit immediate 24% cut via 1-mo fire sale
+  const m0Commit = commitIbpMonth(g, { ...getDefaultMonthDecision(g), tailCutPct: 24, tailExitPace: 'instant_1m' });
   g = m0Commit.game;
   assert.equal(g.human.committedTailCutPct, 24);
+  assert.ok(m0Commit.monthResult.tailExitWriteOffEur > 0, 'Expected exit markdown write-off on instant 24% cut');
   assert.equal(m0Commit.monthResult.missedBreakout.occurred, false);
   assert.deepEqual(
     Object.keys(m0Commit.monthResult.missedBreakout).sort(),

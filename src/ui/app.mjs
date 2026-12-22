@@ -9,6 +9,10 @@ import { parseMultiplayerUrl } from '../engine/mp-client.mjs';
 import { createSandboxView } from './sandbox-view.mjs';
 import { createIbpCockpit } from './ibp-cockpit.mjs';
 import { createMpController } from './mp-controller.mjs';
+import {
+  applyHintsClass, attachTermExplainer, dismissTermPopover,
+  readHintsPref, renderGlossaryModal, saveHintsPref, showTermPopover,
+} from './glossary-modal.mjs';
 
 const THEME_KEY = 'chaincraft-theme';
 
@@ -44,8 +48,26 @@ function boot() {
   const depthDeep = document.getElementById('depth-deep');
   const mpOpenBtn = document.getElementById('mp-open-btn');
   const mpModalHost = document.getElementById('mp-modal-host');
+  const glossaryOpenBtn = document.getElementById('glossary-open-btn');
+  const glossaryModalHost = document.getElementById('glossary-modal-host');
+  const termPopoverHost = document.getElementById('term-popover-host');
   const brandSubEl = document.querySelector('.brand-sub');
   const DEFAULT_BRAND_SUB = 'Enterprise IBP Control Tower';
+
+  let hintsOn = readHintsPref();
+  applyHintsClass(hintsOn);
+  const toggleHints = () => {
+    hintsOn = !hintsOn;
+    saveHintsPref(hintsOn);
+    applyHintsClass(hintsOn);
+  };
+  const openGlossary = (initialCategory = 'all', initialTermId = null) => {
+    dismissTermPopover(termPopoverHost);
+    const domainId = cockpit?.getRunInfo?.()?.game?.domainId || 'consumer_goods';
+    renderGlossaryModal(glossaryModalHost, {
+      domainId, initialCategory, initialTermId, hintsOn, onToggleHints: toggleHints,
+    });
+  };
 
   function syncBrandSub(pack) {
     if (!brandSubEl) return;
@@ -126,6 +148,15 @@ function boot() {
   tabSandbox.addEventListener('click', () => setMode('sandbox'));
   depthSimple.addEventListener('click', () => setDepth('simple'));
   depthDeep.addEventListener('click', () => setDepth('deep'));
+  glossaryOpenBtn?.addEventListener('click', () => openGlossary('all', null));
+  attachTermExplainer(() => ({
+    domainId: cockpit?.getRunInfo?.()?.game?.domainId || 'consumer_goods',
+    onToggleHints: toggleHints,
+    onOpenGlossary: openGlossary,
+    onExplainTerm: (el, termId) => showTermPopover(termPopoverHost, el, {
+      termId, domainId: cockpit?.getRunInfo?.()?.game?.domainId || 'consumer_goods', onOpenGlossary: openGlossary,
+    }),
+  }));
 
   window.addEventListener('keydown', (e) => {
     const tag = (e.target?.tagName || '').toLowerCase();
@@ -133,6 +164,7 @@ function boot() {
     if (document.querySelector('[role="dialog"]')) return;
     if (e.key === '1') setMode('game');
     else if (e.key === '2') setMode('sandbox');
+    else if (e.key === 'g' || e.key === 'G') openGlossary('all', null);
     else if ((e.key === 'd' || e.key === 'D') && currentMode === 'game' && !isLaunchMenuOpen && !isGameFinished && !isRoleplayActive && !isDepthLockedSimple) {
       setDepth(currentDepth === 'deep' ? 'simple' : 'deep');
     } else if (e.key === 't' || e.key === 'T') {

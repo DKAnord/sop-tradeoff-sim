@@ -98,9 +98,9 @@ function sanitizeSeatPatch(seatId, rawPatch, baseDecision, arena, shock, domainI
   const seat = ROLEPLAY_SEATS[seatId];
   if (!seat) return {};
   const src = rawPatch && typeof rawPatch === 'object' ? rawPatch : {}, draft = { ...baseDecision };
-  const extraKeys = domainId === 'fashion_house'
-    ? (seatId === 'operations' || seatId === 'logistics' ? ['proactiveOffloadPct'] : seatId === 'portfolio' ? ['skuClearancePct'] : [])
-    : [];
+  const extraKeys = seatId === 'portfolio'
+    ? (domainId === 'fashion_house' ? ['tailExitPace', 'skuClearancePct'] : ['tailExitPace'])
+    : (domainId === 'fashion_house' && (seatId === 'operations' || seatId === 'logistics') ? ['proactiveOffloadPct'] : []);
   const allowedKeys = [...seat.ownedKeys, ...extraKeys];
   for (const k of allowedKeys) {
     if (Object.prototype.hasOwnProperty.call(src, k) && src[k] !== undefined) draft[k] = k === 'prepackRatio' && src[k] === 'flex_eaches' ? 'flexible_eaches' : src[k];
@@ -135,10 +135,10 @@ export function pickAiSiloDecision(seatId, game, { fogActive = true } = {}) {
   }
   if (seat.id === 'portfolio') {
     const baseCut = isFashion ? 24 : 15;
-    const cut = Math.max(baseCut, Math.max(0, (actor.committedTailCutPct || 0) - SKU_REINTRO_MAX_PCT_PER_MO));
+    const cut = Math.max(baseCut, Math.max(0, (actor.plannedTailCutPct ?? actor.committedTailCutPct ?? 0) - SKU_REINTRO_MAX_PCT_PER_MO));
     const nm = actor.nonMoverUnits || 0;
     const clrPct = isFashion ? (nm > 10_000 || ((m === 4 || m === 5 || m === 10 || m === 11) && nm > 4_000) ? 30 : nm > 6_000 ? 15 : 0) : undefined;
-    return mk({ tailCutPct: cut, npiGate: shock ? 'phased_focus' : 'full_launch', prepackRatio: 'balanced_packs', ...(isFashion ? { skuClearancePct: clrPct } : {}) }, shock ? 'phase_capsule' : 'prune_noise', shock ? `Pruning ${cut}% tail SKUs & phasing Hero drop to ease network constraint` : `Pruning ${cut}% long-tail SKUs to reduce WAPE noise & setup losses`);
+    return mk({ tailCutPct: cut, tailExitPace: 'phased_2m', npiGate: shock ? 'phased_focus' : 'full_launch', prepackRatio: 'balanced_packs', ...(isFashion ? { skuClearancePct: clrPct } : {}) }, shock ? 'phase_capsule' : 'prune_noise', shock ? `Pruning ${cut}% tail SKUs (2-mo exit) & phasing Hero drop to ease network constraint` : `Pruning ${cut}% long-tail SKUs (2-mo exit) to reduce WAPE noise & setup losses`);
   }
   if (seat.id === 'sales') {
     const clear = isFashion ? (m === 5 || m === 11) && onHand > 34_000 : m === 11 && onHand > 42_000;

@@ -12,7 +12,7 @@ import { FASHION_ANNUAL_BASE_UNITS, FASHION_FAMILIES, FASHION_SEASONALITY_WEIGHT
 import { FAMILY_DRIVERS, MODEL_IDS } from './forecast-models.mjs';
 import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow, sumFamilyUnits } from './game-eval.mjs';
 import { DEMAND_REGIME_IDS, POLICY_MATURITY_IDS } from './inventory-science.mjs';
-import { NPI_GATES, PREPACK_MODES, SKU_REINTRO_MAX_PCT_PER_MO } from './portfolio-engine.mjs';
+import { NPI_GATES, PREPACK_MODES, SKU_REINTRO_MAX_PCT_PER_MO, TAIL_EXIT_PACES } from './portfolio-engine.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 import { getShockForMonth } from './shocks.mjs';
 import { PUSHBACK_IDS, evaluateSupplyConstraints } from './supply-network.mjs';
@@ -50,7 +50,10 @@ export function createActor(scenario, onHandTotal, domainId = 'consumer_goods') 
     initialInflow: onHandTotal + initialPipeline, cumOrdered: 0, cumTrimmed: 0,
     cumRevenueEur: 0, cumEbtEur: 0, cumDemand: 0, cumStockouts: 0, cumSold: 0, cumLiquidated: 0,
     cumMoved: 0, cumCo2Kg: 0, cumChurnTaxEur: 0, cumSlaChargebacksEur: 0, cumCustomerAdvantageEur: 0,
-    committedTailCutPct: 0, cumReintroFeeEur: 0, cumMissedBreakoutUnits: 0, cumMissedBreakoutEur: 0, sleeperHits: [],
+    committedTailCutPct: 0, plannedTailCutPct: 0, tailExitQueue: [],
+    cumTailExitWriteOffEur: 0, cumPolicySwitchFeeEur: 0,
+    lastPrepackRatio: null, lastNpiGate: null, lastProactiveOffloadPct: null,
+    cumReintroFeeEur: 0, cumMissedBreakoutUnits: 0, cumMissedBreakoutEur: 0, sleeperHits: [],
     backlogUnits: 0, censoredMonthsCount: 0, cumulativeLostSignalUnits: 0,
     nonMoverUnits: isFashion ? 11_500 : 0,
     peakWorkingCapitalEur: 0, peakHubUtilPct: 0,
@@ -64,6 +67,7 @@ export function cloneActor(a) {
     pipelineByFamily: Object.fromEntries(FAMILY_IDS.map((f) => [f, [...a.pipelineByFamily[f]]])),
     monthlyLog: [...a.monthlyLog], decisionLog: [...a.decisionLog],
     sleeperHits: (a.sleeperHits || []).map((h) => ({ ...h })),
+    tailExitQueue: (a.tailExitQueue || []).map((t) => ({ ...t })),
     vintage: { cycles: a.vintage.cycles.map((c) => ({ ...c })) },
   };
 }
@@ -89,6 +93,7 @@ export function normalizeDecision(decision, arena, shock) {
     markdownAction: MARKDOWN_ACTIONS[decision?.markdownAction] ? decision.markdownAction : 'hold',
     shockOptionId: shock ? (shock.options.find((o) => o.id === decision?.shockOptionId)?.id || shock.options[0].id) : null,
     tailCutPct: clamp(Number(decision?.tailCutPct ?? 0), 0, 35),
+    tailExitPace: TAIL_EXIT_PACES.includes(decision?.tailExitPace) ? decision.tailExitPace : 'phased_2m',
     npiGate: NPI_GATES.includes(decision?.npiGate) ? decision.npiGate : 'full_launch',
     prepackRatio: PREPACK_MODES.includes(decision?.prepackRatio) ? decision.prepackRatio : 'balanced_packs',
     customerPolicy: ALLOCATION_POLICIES.includes(decision?.customerPolicy) ? decision.customerPolicy : 'fair_share',
@@ -116,9 +121,10 @@ export function pickBotDecision(game, actor, shock, domainId = null) {
     hubShiftPct: 5, pullForwardPct: 14,
     markdownAction: game.monthIndex === 11 && sumFamilyUnits(actor.onHandByFamily) > 42_000 ? 'targeted' : 'hold',
     shockOptionId: shockOpt?.id || null,
+    tailExitPace: 'phased_2m',
     tailCutPct: isFashion
-      ? Math.max(24, Math.max(0, (actor.committedTailCutPct || 0) - SKU_REINTRO_MAX_PCT_PER_MO))
-      : Math.max(14, Math.max(0, (actor.committedTailCutPct || 0) - SKU_REINTRO_MAX_PCT_PER_MO)),
+      ? Math.max(24, Math.max(0, (actor.plannedTailCutPct ?? actor.committedTailCutPct ?? 0) - SKU_REINTRO_MAX_PCT_PER_MO))
+      : Math.max(14, Math.max(0, (actor.plannedTailCutPct ?? actor.committedTailCutPct ?? 0) - SKU_REINTRO_MAX_PCT_PER_MO)),
     npiGate: shock ? 'phased_focus' : 'full_launch',
     prepackRatio: 'balanced_packs', customerPolicy: 'pocket_margin_lp',
     ...(isFashion ? {
@@ -185,7 +191,14 @@ export function scaleFamilyMap(map, mult) {
 }
 
 export function isNeutralPortfolio(pf) {
-  return !pf || (pf.tailCutPct === 0 && pf.npiGate === 'full_launch' && pf.prepackRatio === 'balanced_packs');
+  return !pf || (
+    pf.tailCutPct === 0
+    && (pf.targetTailCutPct ?? 0) === 0
+    && (pf.tailExitWriteOffEur ?? 0) === 0
+    && (pf.policySwitchFeeEur ?? 0) === 0
+    && pf.npiGate === 'full_launch'
+    && pf.prepackRatio === 'balanced_packs'
+  );
 }
 
 export function applyPortfolioDemand({ rawConsensus, arena = null, selectedModel, salesInputs, portfolio, decision = {}, currentTrust = 70, budgetUnits = null }) {

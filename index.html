@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="./styles/multiplayer.css" />
   <link rel="stylesheet" href="./styles/roleplay.css" />
   <link rel="stylesheet" href="./styles/cockpit-overhaul.css" />
+  <link rel="stylesheet" href="./styles/glossary.css" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to workspace</a>
@@ -53,6 +54,7 @@
       </div>
 
       <div class="topbar-actions">
+        <button id="glossary-open-btn" class="icon-btn" type="button" aria-label="Open plain-English glossary and timing guide" title="Plain-English Terms &amp; Timing Guide (G)"><span>? Terms</span></button>
         <button id="mp-open-btn" class="icon-btn mp-open-btn" type="button" aria-label="Host or join live multiplayer room" title="Host or Join Live Multiplayer Game"><span>Host / Join Live</span></button>
         <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch color theme" title="Toggle Light / Dark (T)">
           <span id="theme-icon" aria-hidden="true"></span>
@@ -75,6 +77,8 @@
   </footer>
 
   <div id="mp-modal-host"></div>
+  <div id="glossary-modal-host"></div>
+  <div id="term-popover-host"></div>
   <script type="module" src="./src/ui/app.mjs"></script>
 </body>
 </html>

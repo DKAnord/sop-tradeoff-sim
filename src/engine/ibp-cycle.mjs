@@ -67,8 +67,10 @@ function evalStagePreview(game, actor, arena, shock, rawDecision, includeDebate)
   });
   const portfolio = evaluatePortfolioPolicy({
     tailCutPct: decision.tailCutPct, npiGate: decision.npiGate, prepackRatio: decision.prepackRatio,
-    baseDemandByFamily: rawConsensus.consensusByFamily,
-    priorCommittedCutPct: actor.committedTailCutPct || 0,
+    baseDemandByFamily: rawConsensus.consensusByFamily, priorCommittedCutPct: actor.committedTailCutPct || 0,
+    tailExitPace: decision.tailExitPace, priorExitQueue: actor.tailExitQueue || [],
+    priorPrepackRatio: game.monthIndex > 0 ? (actor.lastPrepackRatio ?? null) : null,
+    priorNpiGate: game.monthIndex > 0 ? (actor.lastNpiGate ?? null) : null,
     seed: game.seed, monthIdx: game.monthIndex, scenarioId: game.scenario.id, domainId,
   });
   const {
@@ -91,6 +93,7 @@ function evalStagePreview(game, actor, arena, shock, rawDecision, includeDebate)
     monthIdx: game.monthIndex, totalDemandUnits: win.demandTotal, onHandUnits: win.onHandStart,
     wholesaleShare: 0.35, proactiveOffloadPct: decision.proactiveOffloadPct, skuClearancePct: decision.skuClearancePct,
     tailCutPct: portfolio.tailCutPct, nonMoverStartUnits: actor.nonMoverUnits || 0, effLeadDays: fLead,
+    priorProactiveOffloadPct: game.monthIndex > 0 ? (actor.lastProactiveOffloadPct ?? null) : null,
     shock: shock ? { ...shock, ...fFx } : null, weatherProfile: game.weatherProfile,
   }) : null;
 
@@ -174,7 +177,8 @@ export function getDefaultMonthDecision(game) {
     modelId: arena.recommendedModelId, salesWeightPct: 40, familyWeights: {}, autoDebias: false,
     auditedIds: [], opsResponseId: null, airChasePct: 0, hubShiftPct: 0,
     pullForwardPct: 0, markdownAction: 'hold', shockOptionId: shock?.options[0]?.id ?? null,
-    tailCutPct: Math.round(game.human?.committedTailCutPct || 0), npiGate: 'full_launch', prepackRatio: 'balanced_packs',
+    tailCutPct: Math.round(game.human?.plannedTailCutPct ?? game.human?.committedTailCutPct ?? 0),
+    tailExitPace: 'phased_2m', npiGate: 'full_launch', prepackRatio: 'balanced_packs',
     customerPolicy: 'fair_share', customerPriorities: { ...DEFAULT_CUSTOMER_PRIORITIES },
     censoredHistory: false, blindConsensus: false, demandRegime: 'lost_sales', policyMaturity: 'default',
     proactiveOffloadPct: 0, skuClearancePct: 0,
@@ -258,6 +262,7 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     monthIdx: m, totalDemandUnits: winReal.demandTotal, onHandUnits: winReal.onHandStart,
     wholesaleShare: 0.35, proactiveOffloadPct: decision.proactiveOffloadPct, skuClearancePct: decision.skuClearancePct,
     tailCutPct: portfolio.tailCutPct, nonMoverStartUnits: actor.nonMoverUnits || 0, effLeadDays: realLead,
+    priorProactiveOffloadPct: m > 0 ? (actor.lastProactiveOffloadPct ?? null) : null,
     shock: shock ? { ...shock, ...shockFx } : null, weatherProfile: game.weatherProfile,
   }) : null;
   const realized = computeMonthPnl({
@@ -341,8 +346,8 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
   if (realized.workingCapitalEur > actor.peakWorkingCapitalEur) actor.peakWorkingCapitalEur = realized.workingCapitalEur;
   if (constraints.peakHubUtilPct > actor.peakHubUtilPct) actor.peakHubUtilPct = constraints.peakHubUtilPct;
 
-  const effDecision = portfolio.tailCutPct !== decision.tailCutPct
-    ? { ...decision, tailCutPct: portfolio.tailCutPct }
+  const effDecision = portfolio.targetTailCutPct !== decision.tailCutPct
+    ? { ...decision, tailCutPct: portfolio.targetTailCutPct }
     : decision;
   const rawSleeper = evaluateSleeperBreakout({
     seed: game.seed, monthIdx: m, scenarioId: game.scenario.id,
@@ -360,6 +365,13 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     lockedOutByPriorCut: rawSleeper.lockedOutByPriorCut,
   };
   actor.committedTailCutPct = portfolio.tailCutPct;
+  actor.plannedTailCutPct = portfolio.targetTailCutPct;
+  actor.tailExitQueue = portfolio.nextExitQueue || [];
+  actor.cumTailExitWriteOffEur = (actor.cumTailExitWriteOffEur || 0) + (portfolio.tailExitWriteOffEur || 0);
+  actor.cumPolicySwitchFeeEur = (actor.cumPolicySwitchFeeEur || 0) + (portfolio.policySwitchFeeEur || 0);
+  actor.lastPrepackRatio = effDecision.prepackRatio;
+  actor.lastNpiGate = effDecision.npiGate;
+  actor.lastProactiveOffloadPct = isFashion ? effDecision.proactiveOffloadPct : null;
   actor.cumReintroFeeEur = (actor.cumReintroFeeEur || 0) + (portfolio.reintroSetupFeeEur || 0);
   if (missedBreakout.occurred) {
     actor.sleeperHits.push({ monthIdx: m, month: mNames[m], ...missedBreakout });
@@ -385,7 +397,9 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     familyBiasById: consensus.familyBiasById, biasSeverity: consensus.biasSeverity,
     opsResponseId: effDecision.opsResponseId, trustDelta: consensus.trustDelta, opsTrustDelta,
     slaChargebackEur: realized.slaChargebackEur, policyAdvantageEur: realized.policyAdvantageEur,
-    activeSkuCount: portfolio.activeSkuCount, tailCutPct: effDecision.tailCutPct,
+    activeSkuCount: portfolio.activeSkuCount, tailCutPct: portfolio.tailCutPct,
+    targetTailCutPct: portfolio.targetTailCutPct, tailExitPace: effDecision.tailExitPace,
+    tailExitWriteOffEur: portfolio.tailExitWriteOffEur || 0, policySwitchFeeEur: portfolio.policySwitchFeeEur || 0,
     reintroSetupFeeEur: portfolio.reintroSetupFeeEur || 0,
     missedBreakoutEur: missedBreakout.occurred && !missedBreakout.captured ? missedBreakout.missedMarginEur : 0,
     npiGate: effDecision.npiGate, prepackRatio: effDecision.prepackRatio, customerPolicy: effDecision.customerPolicy,
@@ -409,7 +423,9 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     autoDebias: Boolean(effDecision.autoDebias), salesWeightPct: effDecision.salesWeightPct,
     monthGrossFvaEur: realizedVintage?.grossFvaEur ?? 0, monthNetFvaEur: realizedVintage?.netFvaEur ?? 0,
     slaChargebackEur: realized.slaChargebackEur, policyAdvantageEur: realized.policyAdvantageEur,
-    activeSkuCount: portfolio.activeSkuCount, tailCutPct: effDecision.tailCutPct,
+    activeSkuCount: portfolio.activeSkuCount, tailCutPct: portfolio.tailCutPct,
+    targetTailCutPct: portfolio.targetTailCutPct, tailExitPace: effDecision.tailExitPace,
+    tailExitWriteOffEur: portfolio.tailExitWriteOffEur || 0, policySwitchFeeEur: portfolio.policySwitchFeeEur || 0,
     reintroSetupFeeEur: portfolio.reintroSetupFeeEur || 0, missedBreakout,
     npiGate: effDecision.npiGate, prepackRatio: effDecision.prepackRatio, customerPolicy: effDecision.customerPolicy,
     topBottleneck, bindingCount: multiConstraints.bindingCount,

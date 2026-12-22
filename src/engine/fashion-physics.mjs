@@ -19,8 +19,33 @@ export const MANUAL_OVERFLOW_SURCHARGE_EUR = 0.35;
 export const AUTO_RENT_PER_UNIT_MO = 0.18;
 export const PROACTIVE_CLEARANCE_COGS_MULT = 0.38;
 export const FORCED_LIQ_COGS_MULT = 0.72;
+export const SHORT_NOTICE_RAMP_SURCHARGE_EUR = 0.55;
 
 const NONMOVER_AVG_COGS_EUR = 17.4;
+
+/**
+ * Volume-scaled proactive non-mover clearance economics:
+ * 0% hold, 1-15% controlled outlet (-60%), 16-30% bulk outlet (-70%), 31-50% fire sale (-85%).
+ */
+export function getClearanceEconomics(skuClearancePct = 0) {
+  const pct = clamp(Number(skuClearancePct) || 0, 0, 50);
+  if (pct <= 0) return { cogsMult: 0.34, discountOffListPct: 60, tierLabel: 'Hold' };
+  if (pct <= 15) return { cogsMult: 0.34, discountOffListPct: 60, tierLabel: 'Controlled Outlet (-60%)' };
+  if (pct <= 30) {
+    const t = (pct - 15) / 15;
+    return {
+      cogsMult: round(0.34 + t * 0.10, 4),
+      discountOffListPct: Math.round(60 + t * 10),
+      tierLabel: 'Bulk Outlet (-70%)',
+    };
+  }
+  const t = (pct - 30) / 20;
+  return {
+    cogsMult: round(0.44 + t * 0.18, 4),
+    discountOffListPct: Math.round(70 + t * 15),
+    tierLabel: 'Fire Sale (-85%)',
+  };
+}
 
 const WEATHER_REGIMES = Object.freeze({
   mild_normal: Object.freeze({
@@ -106,6 +131,7 @@ export function evaluateFashionFlow({
   effLeadDays = 36,
   shock = null,
   weatherProfile = null,
+  priorProactiveOffloadPct = null,
 } = {}) {
   const m = clamp(Math.trunc(Number(monthIdx) || 0), 0, 11);
   const seasonTag = m <= 5 ? 'AW' : 'SS';
@@ -138,13 +164,19 @@ export function evaluateFashionFlow({
   const autoWaveUtilPct = round((autoWaveLoadUnits / Math.max(1, autoWaveCap)) * 100, 1);
   const reactiveOverflowUnits = Math.max(0, autoWaveLoadUnits - autoWaveCap);
 
-  const proactiveOffloadCostEur = Math.round(proactiveOffloadUnits * PROACTIVE_INCR_EUR);
+  const hasPriorOff = priorProactiveOffloadPct !== null && priorProactiveOffloadPct !== undefined && Number.isFinite(Number(priorProactiveOffloadPct));
+  const abruptRampPct = hasPriorOff ? Math.max(0, cleanProactivePct - (Number(priorProactiveOffloadPct) + 15)) : 0;
+  const shortNoticeRampUnits = abruptRampPct > 0 ? Math.round((wholesaleWaveUnits * abruptRampPct) / 100) : 0;
+  const shortNoticeRampFeeEur = Math.round(shortNoticeRampUnits * SHORT_NOTICE_RAMP_SURCHARGE_EUR);
+
+  const proactiveOffloadCostEur = Math.round(proactiveOffloadUnits * PROACTIVE_INCR_EUR) + shortNoticeRampFeeEur;
   const reactiveDoubleHandleCostEur = Math.round(reactiveOverflowUnits * REACTIVE_INCR_EUR);
   const manualOverflowCostEur = proactiveOffloadCostEur + reactiveDoubleHandleCostEur;
 
+  const clrEcon = getClearanceEconomics(cleanClearancePct);
   const proactiveClearedUnits = Math.round(cleanNonMoverStart * (cleanClearancePct / 100));
   const proactiveClearanceLossEur = Math.round(
-    proactiveClearedUnits * NONMOVER_AVG_COGS_EUR * PROACTIVE_CLEARANCE_COGS_MULT,
+    proactiveClearedUnits * NONMOVER_AVG_COGS_EUR * clrEcon.cogsMult,
   );
 
   const peakArrivalMonth = m === 2 || m === 3 || m === 4 || m === 8 || m === 9 || m === 10;
@@ -176,9 +208,9 @@ export function evaluateFashionFlow({
   else if (seasonTag === 'SS' && manualSpaceUtilPct >= 85) bindingMode = 'ss_nonmover_space';
   else if (manualSpaceUtilPct >= 95) bindingMode = 'ss_nonmover_space';
 
-  const proactiveSavingsVsReactiveEur = Math.round(
+  const proactiveSavingsVsReactiveEur = Math.max(0, Math.round(
     proactiveOffloadUnits * (REACTIVE_INCR_EUR - PROACTIVE_INCR_EUR),
-  );
+  ) - shortNoticeRampFeeEur);
   const weatherDemandMult = Number(weatherProfile?.monthlyDemandMults?.[m] ?? 1.0);
 
   return {
@@ -195,10 +227,14 @@ export function evaluateFashionFlow({
     autoWaveUtilPct,
     reactiveOverflowUnits,
     proactiveOffloadCostEur,
+    shortNoticeRampFeeEur,
     reactiveDoubleHandleCostEur,
     manualOverflowCostEur,
     proactiveClearedUnits,
     proactiveClearanceLossEur,
+    clearanceCogsMult: clrEcon.cogsMult,
+    clearanceDiscountPct: clrEcon.discountOffListPct,
+    clearanceTierLabel: clrEcon.tierLabel,
     lateArrivalMissedUnits,
     tailBloatInflow,
     newNonMoverInflowUnits,

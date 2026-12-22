@@ -205,16 +205,17 @@ export function buildFashionExecBarHtml(preview, decision = {}, labelPack = null
   }).join('');
 
   return `<div class="fashion-exec-bar" role="region" aria-label="Fashion house season and flow controls">
-    <span class="badge ${seasonTag === 'AW' ? 'badge-cobalt' : 'badge-warn'} fex-badge">${escapeHtml(seasonTag)} · ${escapeHtml(shortWeatherTag(weather))}</span>
-    <span class="fex-stat tabular ${autoCls}" title="Automated Hub wave speed utilization">${escapeHtml(autoLbl)} ${formatPct(flow.autoWaveUtilPct, 0)}</span>
-    <span class="fex-stat tabular ${manCls}" title="Manual Overflow Site non-mover storage">${escapeHtml(manLbl)} ${formatPct(flow.manualSpaceUtilPct, 0)} (${formatCompactUnits(flow.nonMoverEndUnits)} nm)</span>
+    <span class="badge ${seasonTag === 'AW' ? 'badge-cobalt' : 'badge-warn'} fex-badge term-tap" data-term="season_weather" role="button" tabindex="0" title="Tap to explain season &amp; weather tag">${escapeHtml(seasonTag)} · ${escapeHtml(shortWeatherTag(weather))}</span>
+    <span class="fex-stat tabular ${autoCls} term-tap" data-term="auto_hub" role="button" tabindex="0" title="Automated Hub wave speed utilization — tap to explain">${escapeHtml(autoLbl)} ${formatPct(flow.autoWaveUtilPct, 0)}</span>
+    <span class="fex-stat tabular ${manCls} term-tap" data-term="manual_hub" role="button" tabindex="0" title="Manual Overflow Site non-mover storage — tap to explain">${escapeHtml(manLbl)} ${formatPct(flow.manualSpaceUtilPct, 0)} (${formatCompactUnits(flow.nonMoverEndUnits)} nm)</span>
     <div class="fex-group" role="group" aria-label="Wholesale proactive offload">
-      <span class="fex-lbl">Offload</span>${offloadPills}
+      <span class="fex-lbl term-tap" data-term="proactive_offload" role="button" tabindex="0" title="Tap to explain proactive offload">Offload</span>${offloadPills}
     </div>
     <div class="fex-group" role="group" aria-label="Non-mover clearance gate">
-      <span class="fex-lbl">Clear</span>${clrPills}
+      <span class="fex-lbl term-tap" data-term="sku_clearance" role="button" tabindex="0" title="Tap to explain clearance discount tiers">Clear</span>${clrPills}
     </div>
-    ${face ? `<span class="badge ${faceCls} fex-badge tabular" title="${escapeHtml(face.illusionHeadline || '')}">GM ${formatPct(face.faceGrossMarginPct, 0)} → Net ${formatPct(face.allInNetPct, 0)}</span>` : ''}
+    ${face ? `<span class="badge ${faceCls} fex-badge tabular term-tap" data-term="margin_illusion" role="button" tabindex="0" title="${escapeHtml(face.illusionHeadline || 'Tap to explain GM vs Net')}">GM ${formatPct(face.faceGrossMarginPct, 0)} → Net ${formatPct(face.allInNetPct, 0)}</span>` : ''}
+    <p class="plain-hint fex-hint-line">Auto &gt;100% triggers 6&times; reactive overflow (€3.30/u). Offload pre-stages at 4&times; (€2.20/u; +€0.55/u ramp fee if jumped &gt;+15pp). Clear: 15% (-60% · 0.34&times;), 30% (-70% · 0.44&times;) vs 0.72&times; gate.</p>
   </div>`;
 }
 
@@ -328,16 +329,20 @@ export function buildFashionClearanceCardHtml(preview, decision = {}, labelPack 
   const curClr = Math.round(Number(decision.skuClearancePct) || 0);
   const activeSkus = Number(preview?.portfolio?.activeSkuCount) || 100_000;
   const curMonthLabel = monthNames[flow.monthIdx] || 'Month';
+  const clrMult = Number.isFinite(Number(flow.clearanceCogsMult)) ? Number(flow.clearanceCogsMult) : 0.34;
+  const clrDisc = Number.isFinite(Number(flow.clearanceDiscountPct)) ? Math.round(flow.clearanceDiscountPct) : 60;
+  const clrTier = flow.clearanceTierLabel || 'Hold';
   const gatePills = CLEARANCE_DEEP_STEPS.map((pct) => {
     const act = curClr === pct;
-    return `<button type="button" class="pill-btn${act ? ' is-active' : ''}" data-fashion-clearance="${pct}" aria-pressed="${act}">${pct}% Clear</button>`;
+    const tag = pct === 0 ? '0% Hold' : pct === 15 ? '15% (-60%)' : pct === 30 ? '30% (-70%)' : '50% (-85%)';
+    return `<button type="button" class="pill-btn${act ? ' is-active' : ''}" data-fashion-clearance="${pct}" aria-pressed="${act}">${tag}</button>`;
   }).join('');
 
   return `<section class="card fashion-clearance-card" aria-label="Fashion SKU tail and proactive clearance gate">
     <div class="card-head">
       <div>
-        <h3 class="card-title">${iconSvg('layers', 16)} 100,000 SKUs (90/10 Pareto Tail) · IBP SKU Clearance Gate</h3>
-        <p class="card-subtitle">Clear slow non-movers early at <strong>0.38× COGS</strong> to free ${escapeHtml(manLbl)} racking — avoiding <strong>0.72× COGS</strong> forced post-season liquidation.</p>
+        <h3 class="card-title">${iconSvg('layers', 16)} 100,000 SKUs (90/10 Pareto Tail) · IBP SKU Clearance Gate <button type="button" class="term-help-btn" data-term="sku_clearance" aria-label="Explain clearance discount tiers">?</button></h3>
+        <p class="card-subtitle">Clear slow non-movers early — depth scales with volume (<strong>15%: 0.34×</strong> · <strong>30%: 0.44×</strong> · <strong>50%: 0.62× COGS</strong>) vs. <strong>0.72×</strong> forced gate liquidation at ${escapeHtml(manLbl)}.</p>
       </div>
       <span class="badge ${flow.isClearanceMonth ? 'badge-warn' : 'badge-cobalt'}">${flow.isClearanceMonth ? `${escapeHtml(curMonthLabel)} Dual Gate Active` : 'Next Gate: Jan / Jul'}</span>
     </div>
@@ -345,11 +350,11 @@ export function buildFashionClearanceCardHtml(preview, decision = {}, labelPack 
       <div class="fc-stat"><span class="mp-label">Active Assortment</span><strong class="tabular">${formatUnits(activeSkus)} SKUs</strong></div>
       <div class="fc-stat"><span class="mp-label">Non-Mover Pool (End)</span><strong class="tabular">${formatUnits(flow.nonMoverEndUnits)} u</strong></div>
       <div class="fc-stat"><span class="mp-label">Cube Freed Now</span><strong class="tabular">${formatUnits(flow.proactiveClearedUnits)} u</strong></div>
-      <div class="fc-stat"><span class="mp-label">Early Write-Off (0.38×)</span><strong class="tabular">${formatEur(flow.proactiveClearanceLossEur)}</strong></div>
+      <div class="fc-stat"><span class="mp-label">Write-Off (${clrMult.toFixed(2)}× · -${clrDisc}%)</span><strong class="tabular">${formatEur(flow.proactiveClearanceLossEur)}</strong></div>
     </div>
     <div class="lever-top" style="flex-wrap:wrap;gap:8px;margin-top:8px">
       <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap" role="group" aria-label="Clearance gate percentage">${gatePills}</div>
-      <span class="mp-label-sub tabular">Tail bloat inflow: +${formatUnits(flow.tailBloatInflow)} u/mo · Forced post-season liq costs <strong>0.72× COGS</strong></span>
+      <span class="mp-label-sub tabular">${escapeHtml(clrTier)} · Bloat: +${formatUnits(flow.tailBloatInflow)} u/mo · Forced gate: <strong>0.72× COGS</strong></span>
     </div>
   </section>`;
 }

@@ -9,6 +9,8 @@ import {
   NPI_GATES,
   PREPACK_CATALOG,
   PREPACK_MODES,
+  TAIL_EXIT_CATALOG,
+  TAIL_EXIT_PACES,
 } from '../engine/portfolio-engine.mjs';
 import { FASHION_BASE_SKU_COUNT, getDomainPack } from '../engine/domain-packs.mjs';
 import { resolvePackLabel } from '../engine/label-pack.mjs';
@@ -60,9 +62,15 @@ export function renderPortfolioStage(host, ctx) {
   const minCut = Math.round(pf.minAllowedTailCutPct ?? 0);
   const priorCut = Math.round(pf.priorCommittedCutPct ?? 0);
   const reintroFee = Math.round(pf.reintroSetupFeeEur ?? 0);
+  const exitWriteOffNow = Math.round(pf.tailExitWriteOffEur ?? 0);
+  const exitWriteOffFuture = Math.round(pf.futureExitWriteOffEur ?? 0);
+  const pendingExitPct = Number(pf.pendingExitCutPct ?? 0);
+  const switchFee = Math.round(pf.policySwitchFeeEur ?? 0);
+  const activePaceId = decision.tailExitPace || pf.tailExitPace || 'phased_2m';
   const missRisk = Number(pf.sleeperMissRiskPct ?? 0);
   const missRiskCls = missRisk <= 15 ? 'badge-good' : missRisk <= 30 ? 'badge-warn' : 'badge-risk';
-  const tailCut = Math.max(minCut, Math.round(Number(decision.tailCutPct ?? pf.tailCutPct ?? 0)));
+  const targetCut = Math.max(minCut, Math.round(Number(decision.tailCutPct ?? pf.targetTailCutPct ?? pf.tailCutPct ?? 0)));
+  const tailCut = Math.round(Number(pf.tailCutPct ?? targetCut));
   const activeNpiId = decision.npiGate || pf.npiGate || 'full_launch';
   const activePrepackId = decision.prepackRatio || pf.prepackRatio || 'balanced_packs';
   const activePrepack = PREPACK_CATALOG?.[activePrepackId] || pf.prepackMeta || {
@@ -130,19 +138,35 @@ export function renderPortfolioStage(host, ctx) {
           <div class="card-subtle" style="margin-bottom:14px">
             <div class="lever-item">
               <div class="lever-top">
-                <label class="lever-label" for="s1-tail-cut">Long-Tail SKU Rationalization (0–35%)</label>
-                <span class="lever-val tabular" id="s1-tail-cut-val">${tailCut}% cut · ${formatUnits(activeSkus)} SKUs</span>
+                <label class="lever-label" for="s1-tail-cut">Long-Tail SKU Rationalization (0–35%) <button type="button" class="term-help-btn" data-term="tail_cut" aria-label="Explain SKU rationalization">?</button></label>
+                <span class="lever-val tabular" id="s1-tail-cut-val">${targetCut !== tailCut ? `${tailCut}% active → ${targetCut}% target` : `${tailCut}% cut`} · ${formatUnits(activeSkus)} SKUs</span>
               </div>
-              <input id="s1-tail-cut" type="range" min="${minCut}" max="35" step="1" value="${tailCut}" />
+              <input id="s1-tail-cut" type="range" min="${minCut}" max="35" step="1" value="${targetCut}" />
               <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;font-size:0.8rem">
                 <span class="badge badge-neutral">Gross Pruned: -${formatPct(grossPrunedPct, 1)}</span>
                 <span class="badge badge-cobalt">Halo Substituted: +${formatPct(subPct, 1)}</span>
                 <span class="badge ${netRetainedPct >= 97 ? 'badge-good' : netRetainedPct >= 93 ? 'badge-warn' : 'badge-risk'}">Net Retained: ${formatPct(netRetainedPct, 1)}</span>
+                ${pendingExitPct > 0 ? `<span class="badge badge-cobalt">Phasing Out: ${pendingExitPct.toFixed(1)}% left</span>` : ''}
+                ${exitWriteOffNow > 0 ? `<span class="badge badge-risk">Exit Write-Off: -${formatCompactEur(exitWriteOffNow)}${exitWriteOffFuture > 0 ? ` (+${formatCompactEur(exitWriteOffFuture)} queued)` : ''}</span>` : ''}
+                ${switchFee > 0 ? `<span class="badge badge-warn">Policy Switch Fee: -${formatCompactEur(switchFee)}</span>` : ''}
                 ${priorCut > 0 ? `<span class="badge badge-warn">Locked Floor: ${minCut}% (max +4% SKUs/mo re-onboard)</span>` : ''}
                 ${reintroFee > 0 ? `<span class="badge badge-risk">Re-Onboarding Fee: ${formatCompactEur(reintroFee)}</span>` : ''}
                 <span class="badge ${missRiskCls}">Sleeper Miss Risk: ${missRisk.toFixed(1)}%</span>
               </div>
-              <p class="lever-help" style="margin-top:6px">Pruning cuts complexity every month, but delisted SKUs take months to re-onboard (max +4%/mo) and risk cutting a seasonal breakout hit.</p>
+              <div class="tail-pace-wrap">
+                <div class="lever-top">
+                  <strong style="font-size:0.82rem">Tail-Cut Exit Pace (markdown horizon) <button type="button" class="term-help-btn" data-term="tail_exit_pace" aria-label="Explain tail-cut exit pace">?</button></strong>
+                  <span class="mp-label-sub">Savings ramp in as SKUs exit</span>
+                </div>
+                <div class="tail-pace-grid" role="group" aria-label="Tail-cut exit markdown pace">
+                  ${TAIL_EXIT_PACES.map((pid) => {
+                    const meta = TAIL_EXIT_CATALOG[pid];
+                    const act = pid === activePaceId;
+                    return `<button type="button" class="tail-pace-btn${act ? ' is-active' : ''}" data-tail-exit-pace="${escapeHtml(pid)}" aria-pressed="${act}"><strong>${escapeHtml(meta.shortLabel)}</strong><span>${meta.months === 1 ? 'Fast fire sale · steep write-off' : meta.months === 2 ? 'Balanced 2-mo outlet exit' : 'Lowest markdown · 3-mo sell-down'}</span></button>`;
+                  }).join('')}
+                </div>
+              </div>
+              <p class="lever-help" style="margin-top:6px">Instant delisting triggers a -90% fire sale; phasing over 2–3 months cuts exit losses sharply. Delisted SKUs take months to re-onboard (max +4%/mo).</p>
             </div>
           </div>
 
@@ -228,6 +252,9 @@ export function renderPortfolioStage(host, ctx) {
     onDecisionChange({ tailCutPct: v });
   });
 
+  host.querySelectorAll('[data-tail-exit-pace]').forEach((btn) => {
+    btn.addEventListener('click', () => onDecisionChange({ tailExitPace: btn.dataset.tailExitPace }));
+  });
   host.querySelectorAll('[data-npi-gate]').forEach((btn) => {
     btn.addEventListener('click', () => onDecisionChange({ npiGate: btn.dataset.npiGate }));
   });

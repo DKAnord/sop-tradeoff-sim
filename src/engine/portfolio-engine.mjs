@@ -12,6 +12,33 @@ import { clamp, createRng, round } from './rng.mjs';
 export const BASE_SKU_COUNT = 1200;
 export const SKU_REINTRO_MAX_PCT_PER_MO = 4;
 export const SKU_REINTRO_FEE_PER_PCT_EUR = 2_500;
+export const PREPACK_SWITCH_FEE_EUR = 6_500;
+export const NPI_RELAUNCH_FEE_EUR = 8_000;
+export const TAIL_EXIT_PACES = Object.freeze(['instant_1m', 'phased_2m', 'runout_3m']);
+export const TAIL_EXIT_CATALOG = Object.freeze({
+  instant_1m: Object.freeze({
+    id: 'instant_1m', label: '1-Mo Fire Sale (-90% off list)', shortLabel: '1-Mo (-90%)',
+    months: 1, discountOffListPct: 90, recoveryOfListFrac: 0.10,
+    summary: 'Immediate cut next cycle; deep clearance dump clears stock in 1 month at heavy write-off.',
+  }),
+  phased_2m: Object.freeze({
+    id: 'phased_2m', label: '2-Mo Outlet Exit (-70% off list)', shortLabel: '2-Mo (-70%)',
+    months: 2, discountOffListPct: 70, recoveryOfListFrac: 0.30,
+    summary: 'Balanced 2-month outlet exit; spreads operational relief and cuts markdown loss sharply.',
+  }),
+  runout_3m: Object.freeze({
+    id: 'runout_3m', label: '3-Mo Managed Run-Out (-60% off list)', shortLabel: '3-Mo (-60%)',
+    months: 3, discountOffListPct: 60, recoveryOfListFrac: 0.40,
+    summary: 'Gradual 3-month sell-down recovers max margin while phasing capacity relief evenly.',
+  }),
+});
+
+export function computeTailExitUnitLossEur(paceId, isFashion = false) {
+  const pace = TAIL_EXIT_CATALOG[paceId] || TAIL_EXIT_CATALOG.phased_2m;
+  const avgList = isFashion ? 45.53 : 42.20;
+  const avgCogs = isFashion ? 16.93 : 17.80;
+  return round(Math.max(1.20, avgCogs - avgList * pace.recoveryOfListFrac + 1.40), 2);
+}
 
 const SLEEPER_UNIT_MARGIN_EUR = 19.5;
 const SLEEPER_TITLES = Object.freeze([
@@ -297,43 +324,107 @@ export function evaluateSleeperBreakout({
   };
 }
 
-/**
- * Evaluates Stage 1 Portfolio & SKU Rationalization policy.
- * Backward-compatible: when priorCommittedCutPct === 0 and seed === null,
- * all existing outputs match legacy baselines bit-identically.
- * @param {object} [params]
- * @returns {object}
- */
+function sanitizeExitQueue(queue) {
+  if (!Array.isArray(queue) || !queue.length) return [];
+  return queue.reduce((out, raw) => {
+    const monthsLeft = Math.trunc(Number(raw?.monthsLeft));
+    const remainingCutPct = round(Math.max(0, Number(raw?.remainingCutPct) || 0), 2);
+    if (!raw || !Number.isFinite(monthsLeft) || monthsLeft < 1 || remainingCutPct <= 0) return out;
+    const paceId = TAIL_EXIT_PACES.includes(raw.paceId) ? raw.paceId : 'phased_2m';
+    out.push({
+      paceId, stepCutPct: round(Math.max(0, Number(raw.stepCutPct) || remainingCutPct / monthsLeft), 2),
+      remainingCutPct, monthsLeft, unitsPerMo: Math.max(0, Math.round(Number(raw.unitsPerMo) || 0)),
+      writeOffPerMoEur: Math.max(0, Math.round(Number(raw.writeOffPerMoEur) || 0)),
+      discountOffListPct: Math.round(Number(raw.discountOffListPct) || TAIL_EXIT_CATALOG[paceId].discountOffListPct),
+    });
+    return out;
+  }, []);
+}
+
+function resolveTailTransition({ rawCutPct, cleanPrior, paceId, priorExitQueue, isFashion }) {
+  const queue = sanitizeExitQueue(priorExitQueue), pace = TAIL_EXIT_CATALOG[paceId] || TAIL_EXIT_CATALOG.phased_2m;
+  const pendingBeforePct = round(queue.reduce((s, t) => s + t.remainingCutPct, 0), 2);
+  const plannedBeforePct = round(clamp(cleanPrior + pendingBeforePct, 0, 35), 2);
+  const minAllowedTailCutPct = pendingBeforePct > 0 ? plannedBeforePct : Math.max(0, round(cleanPrior - SKU_REINTRO_MAX_PCT_PER_MO, 2));
+  const targetTailCutPct = round(clamp(Math.max(minAllowedTailCutPct, rawCutPct), 0, 35), 2);
+  let completedThisMonthCutPct = 0, tailExitUnits = 0, tailExitWriteOffEur = 0, newCutPct = 0;
+  const nextExitQueue = [];
+  for (const t of queue) {
+    const stepCut = t.monthsLeft <= 1 ? t.remainingCutPct : round(Math.min(t.remainingCutPct, t.stepCutPct), 2);
+    completedThisMonthCutPct = round(completedThisMonthCutPct + stepCut, 2);
+    tailExitUnits += t.unitsPerMo; tailExitWriteOffEur += t.writeOffPerMoEur;
+    const remAfter = round(Math.max(0, t.remainingCutPct - stepCut), 2);
+    if (t.monthsLeft > 1 && remAfter > 0) nextExitQueue.push({ ...t, remainingCutPct: remAfter, monthsLeft: t.monthsLeft - 1 });
+  }
+  if (targetTailCutPct > plannedBeforePct) {
+    newCutPct = round(targetTailCutPct - plannedBeforePct, 2);
+    const dGross = Math.max(0, computeTailPoint(targetTailCutPct, isFashion).grossPrunedSharePct - computeTailPoint(plannedBeforePct, isFashion).grossPrunedSharePct);
+    const newUnits = Math.round((ANNUAL_BASE_UNITS / 12) * (dGross / 100) * (isFashion ? 3.4 : 2.6));
+    const totalLoss = Math.round(newUnits * computeTailExitUnitLossEur(pace.id, isFashion));
+    const step1Cut = pace.months <= 1 ? newCutPct : round(newCutPct / pace.months, 2);
+    const step1Units = pace.months <= 1 ? newUnits : Math.round(newUnits / pace.months);
+    const step1Loss = pace.months <= 1 ? totalLoss : Math.round(totalLoss / pace.months);
+    completedThisMonthCutPct = round(completedThisMonthCutPct + step1Cut, 2);
+    tailExitUnits += step1Units; tailExitWriteOffEur += step1Loss;
+    const remMo = pace.months - 1, remCut = round(Math.max(0, newCutPct - step1Cut), 2);
+    if (remMo > 0 && remCut > 0) {
+      nextExitQueue.push({
+        paceId: pace.id, stepCutPct: step1Cut, remainingCutPct: remCut, monthsLeft: remMo,
+        unitsPerMo: Math.round((newUnits - step1Units) / remMo),
+        writeOffPerMoEur: Math.round((totalLoss - step1Loss) / remMo), discountOffListPct: pace.discountOffListPct,
+      });
+    }
+  }
+  const reintroPct = pendingBeforePct === 0 ? Math.max(0, round(cleanPrior - targetTailCutPct, 2)) : 0;
+  const effectiveTailCutPct = round(clamp(cleanPrior + completedThisMonthCutPct - reintroPct, 0, 35), 2);
+  return {
+    minAllowedTailCutPct, targetTailCutPct, effectiveTailCutPct, reintroPct, newCutPct,
+    pendingExitCutPct: round(nextExitQueue.reduce((s, t) => s + t.remainingCutPct, 0), 2),
+    tailExitUnits, tailExitWriteOffEur,
+    futureExitWriteOffEur: Math.round(nextExitQueue.reduce((s, t) => s + t.writeOffPerMoEur * t.monthsLeft, 0)),
+    nextExitQueue,
+  };
+}
+
+/** Evaluates Stage 1 Portfolio & SKU Rationalization policy (legacy-safe when tailExitPace is null). */
 export function evaluatePortfolioPolicy({
-  tailCutPct = 0,
-  npiGate = 'full_launch',
-  prepackRatio = 'balanced_packs',
-  baseDemandByFamily = null,
-  priorCommittedCutPct = 0,
-  seed = null,
-  monthIdx = 0,
-  scenarioId = 'balanced_year',
-  domainId = 'consumer_goods',
+  tailCutPct = 0, npiGate = 'full_launch', prepackRatio = 'balanced_packs', baseDemandByFamily = null,
+  priorCommittedCutPct = 0, seed = null, monthIdx = 0, scenarioId = 'balanced_year', domainId = 'consumer_goods',
+  tailExitPace = null, priorExitQueue = null, priorPrepackRatio = null, priorNpiGate = null,
 } = {}) {
   const isFashion = domainId === 'fashion_house';
   const baseSkuCount = isFashion ? FASHION_BASE_SKU_COUNT : BASE_SKU_COUNT;
   const paretoLabel = isFashion ? '90/10' : '80/20';
-
-  const cleanPrior = round(clamp(Number(priorCommittedCutPct ?? 0), 0, 35), 2);
-  const minAllowedTailCutPct = Math.max(0, round(cleanPrior - SKU_REINTRO_MAX_PCT_PER_MO, 2));
-  const rawCutPct = round(clamp(Number(tailCutPct ?? 0), 0, 35), 2);
-  const cleanCutPct = round(clamp(Math.max(minAllowedTailCutPct, rawCutPct), 0, 35), 2);
-  const reintroPct = Math.max(0, round(cleanPrior - cleanCutPct, 2));
-  const reintroSetupFeeEur = Math.round(reintroPct * SKU_REINTRO_FEE_PER_PCT_EUR);
-  const sleeper = evaluateSleeperBreakout({
-    seed, monthIdx, scenarioId, tailCutPct: cleanCutPct, priorCommittedCutPct: cleanPrior, domainId,
-  });
   const cleanNpiGate = NPI_GATES.includes(npiGate) ? npiGate : 'full_launch';
   const cleanPrepack = PREPACK_MODES.includes(prepackRatio) ? prepackRatio : 'balanced_packs';
-
+  const cleanPrior = round(clamp(Number(priorCommittedCutPct ?? 0), 0, 35), 2);
+  const rawCutPct = round(clamp(Number(tailCutPct ?? 0), 0, 35), 2);
+  const hasExitMode = (tailExitPace !== null && tailExitPace !== undefined && tailExitPace !== '')
+    || (Array.isArray(priorExitQueue) && priorExitQueue.length > 0);
+  const cleanExitPace = TAIL_EXIT_PACES.includes(tailExitPace) ? tailExitPace : 'phased_2m';
+  const tailExitMeta = TAIL_EXIT_CATALOG[cleanExitPace];
+  const tr = hasExitMode
+    ? resolveTailTransition({ rawCutPct, cleanPrior, paceId: cleanExitPace, priorExitQueue, isFashion })
+    : (() => {
+      const minA = Math.max(0, round(cleanPrior - SKU_REINTRO_MAX_PCT_PER_MO, 2));
+      const eff = round(clamp(Math.max(minA, rawCutPct), 0, 35), 2);
+      return {
+        minAllowedTailCutPct: minA, targetTailCutPct: eff, effectiveTailCutPct: eff,
+        reintroPct: Math.max(0, round(cleanPrior - eff, 2)), newCutPct: 0, pendingExitCutPct: 0,
+        tailExitUnits: 0, tailExitWriteOffEur: 0, futureExitWriteOffEur: 0, nextExitQueue: [],
+      };
+    })();
+  const { minAllowedTailCutPct, targetTailCutPct, effectiveTailCutPct: cleanCutPct, reintroPct } = tr;
+  const { newCutPct, pendingExitCutPct, tailExitUnits, tailExitWriteOffEur, futureExitWriteOffEur, nextExitQueue } = tr;
+  const reintroSetupFeeEur = Math.round(reintroPct * SKU_REINTRO_FEE_PER_PCT_EUR);
+  const policySwitchFeeEur = (priorPrepackRatio && PREPACK_MODES.includes(priorPrepackRatio) && cleanPrepack !== priorPrepackRatio ? PREPACK_SWITCH_FEE_EUR : 0)
+    + (priorNpiGate === 'defer_hold' && cleanNpiGate === 'full_launch' ? NPI_RELAUNCH_FEE_EUR : 0);
+  const sleeper = evaluateSleeperBreakout({ seed, monthIdx, scenarioId, tailCutPct: cleanCutPct, priorCommittedCutPct: cleanPrior, domainId });
   const npiMeta = NPI_CATALOG[cleanNpiGate];
   const prepackMeta = PREPACK_CATALOG[cleanPrepack];
   const tail = computeTailPoint(cleanCutPct, isFashion);
+  const steadyComplexitySavedEur = computeTailPoint(targetTailCutPct, isFashion).complexityCostSavedEur;
+  const priorComplexitySavedEur = computeTailPoint(cleanPrior, isFashion).complexityCostSavedEur;
 
   const lostFrac = tail.lostDemandSharePct / 100;
   const convMult = prepackMeta.demandConversionMult;
@@ -401,6 +492,18 @@ export function evaluatePortfolioPolicy({
     baseSkuCount,
     paretoLabel,
     tailCutPct: cleanCutPct,
+    targetTailCutPct,
+    tailExitPace: cleanExitPace,
+    tailExitMeta,
+    newCutPct,
+    pendingExitCutPct,
+    tailExitUnits,
+    tailExitWriteOffEur,
+    futureExitWriteOffEur,
+    nextExitQueue,
+    policySwitchFeeEur,
+    steadyComplexitySavedEur,
+    priorComplexitySavedEur,
     priorCommittedCutPct: cleanPrior,
     minAllowedTailCutPct,
     reintroPct,

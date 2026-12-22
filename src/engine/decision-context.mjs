@@ -268,8 +268,14 @@ export function buildDecisionContext(game, preview = null, decision = null) {
 
   const pfFloor = Number(pf.minAllowedTailCutPct || 0);
   const pfReintroFee = Math.round(Number(pf.reintroSetupFeeEur || 0));
+  const pfExitFee = Math.round(Number(pf.tailExitWriteOffEur || 0));
+  const pfPendingCut = Number(pf.pendingExitCutPct || 0);
+  const pfSwitchFee = Math.round(Number(pf.policySwitchFeeEur || 0));
   const pfSleeperRisk = round(Number(pf.sleeperMissRiskPct || 0), 1);
   const pfExtraParts = [];
+  if (pfPendingCut > 0) pfExtraParts.push(`phasing → ${pf.targetTailCutPct}% (${pfPendingCut}% left)`);
+  if (pfExitFee > 0) pfExtraParts.push(`-${fmtEurShort(pfExitFee)} exit md`);
+  if (pfSwitchFee > 0) pfExtraParts.push(`-${fmtEurShort(pfSwitchFee)} switch fee`);
   if (pfFloor > 0) pfExtraParts.push(`ratchet floor ${pfFloor}%`);
   if (pfReintroFee > 0) pfExtraParts.push(`${fmtEurShort(pfReintroFee)} re-intro fee`);
   if (pfSleeperRisk > 0) pfExtraParts.push(`${pfSleeperRisk.toFixed(1)}% sleeper risk`);
@@ -279,11 +285,11 @@ export function buildDecisionContext(game, preview = null, decision = null) {
       id: 'portfolio', stage: 1, noteId: 'whale_curve_portfolio',
       tone: pf.sweetSpotStatus === 'optimal_zone' ? 'good' : pf.sweetSpotStatus === 'over_pruned' ? 'risk' : 'warn',
       badge: `${pf.activeSkuCount.toLocaleString('en-US')} SKUs · ${pf.sweetSpotStatus === 'optimal_zone' ? 'Pareto Zone' : pf.sweetSpotStatus === 'over_pruned' ? 'Over-Pruned' : 'Unpruned Tail'}`,
-      liveContext: pf.tailCutPct === 0 ? `${baseSkusLabel} active SKUs carry full setup, WAPE noise & pick load (€0 complexity saved, ${pfSleeperRisk.toFixed(1)}% sleeper risk${pfReintroFee > 0 ? `, ${fmtEurShort(pfReintroFee)} re-intro fee` : ''}).`
-        : `${pf.tailCutPct}% tail cut (${pf.activeSkuCount.toLocaleString('en-US')} SKUs) saves ${fmtEurShort(pf.complexityCostSavedEur)}/mo & ${pf.wapeDeltaPp.toFixed(2)} pp WAPE${pfExtraSuffix}.`,
+      liveContext: pf.tailCutPct === 0 && (pf.targetTailCutPct || 0) === 0 ? `${baseSkusLabel} active SKUs carry full setup, WAPE noise & pick load (€0 complexity saved, ${pfSleeperRisk.toFixed(1)}% sleeper risk${pfReintroFee > 0 ? `, ${fmtEurShort(pfReintroFee)} re-intro fee` : ''}).`
+        : `${pf.tailCutPct}% active cut (${pf.activeSkuCount.toLocaleString('en-US')} SKUs) saves ${fmtEurShort(pf.complexityCostSavedEur)}/mo & ${pf.wapeDeltaPp.toFixed(2)} pp WAPE${pfExtraSuffix}.`,
       ruleOfThumb: game?.domainId === 'fashion_house'
-        ? 'Prune 18–30% long-tail SKUs (70k–82k active) — max 4%/mo re-onboarding at €2.5k/% setup fee; cuts past 30% spike sleeper-breakout miss risk.'
-        : 'Prune 12–20% long-tail SKUs (960–1,056 active) — max 4%/mo re-onboarding at €2.5k/% setup fee; cuts past 20% spike sleeper-breakout miss risk.',
+        ? 'Prune 18–30% long-tail SKUs via 2-Mo (-70%) or 3-Mo (-60%) run-out instead of 1-Mo (-90%) fire sale; max 4%/mo re-onboarding at €2.5k/%.'
+        : 'Prune 12–20% long-tail SKUs via 2-Mo (-70%) or 3-Mo (-60%) run-out instead of 1-Mo (-90%) fire sale; max 4%/mo re-onboarding at €2.5k/%.',
     },
     demand: {
       id: 'demand', stage: 3, noteId: 'fva_debiasing', tone: commercialTone,

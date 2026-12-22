@@ -174,17 +174,20 @@ export function renderLaunchMenu(rootEl, opts = {}) {
       </div>
       <p class="launch-scenario-desc">${escapeHtml(sc.subtitle)}</p>
       <div class="launch-scenario-meta">
-        <span class="badge badge-cobalt">${escapeHtml(oddsTag)}</span>
-        <span class="mp-label-sub tabular">Benchmark #${sc.defaultSeed}</span>
+        <span class="badge badge-cobalt term-tap" data-term="shocks_vol" role="button" tabindex="0" title="Explain shocks and volatility">${escapeHtml(oddsTag)}</span>
+        <span class="mp-label-sub tabular term-tap" data-term="seed_benchmark" role="button" tabindex="0" title="Explain benchmark seed">Benchmark #${sc.defaultSeed}</span>
       </div>
     </button>`;
   }).join('');
 
   const scenarioSectionHtml = showScenarioSetup
     ? `<section class="launch-section" aria-label="Scenario and seed setup">
-        <div class="lever-top">
+        <div class="lever-top" style="flex-wrap:wrap;gap:6px">
           <h2 class="card-title" style="font-size:0.96rem">2. Scenario &amp; Seed</h2>
-          <span class="mp-label-sub">${selectedMode === 'solo' ? 'Applies directly to your 12-month run' : 'Carries straight into the room lobby'}</span>
+          <span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm" data-open-glossary="setup">? What do these terms mean?</button>
+            <span class="mp-label-sub">${selectedMode === 'solo' ? 'Applies directly to your 12-month run' : 'Carries straight into the room lobby'}</span>
+          </span>
         </div>
         <div class="launch-scenario-grid">${scenarioCardsHtml}</div>
         <div class="launch-seed-bar">

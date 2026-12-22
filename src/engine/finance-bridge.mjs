@@ -241,13 +241,13 @@ export function runExecutiveDebate({
         decisionPatch: {
           salesWeightPct: 25, familyWeights: {}, autoDebias: true, opsResponseId: 'rebalance_smooth',
           airChasePct: 3, hubShiftPct: 12, pullForwardPct: 16, markdownAction: 'hold',
-          tailCutPct: 24, proactiveOffloadPct: 25, skuClearancePct: 20, customerPolicy: 'pocket_margin_lp',
+          tailCutPct: 24, tailExitPace: 'runout_3m', proactiveOffloadPct: 25, skuClearancePct: 20, customerPolicy: 'pocket_margin_lp',
         },
       },
       {
         id: 'balanced_consensus',
         name: 'Balanced House Consensus',
-        tagline: 'Prune 20% tail SKUs, pre-offload 15% wholesale, clear 10% non-movers & balance Automated Hub.',
+        tagline: 'Prune 20% tail SKUs (2-mo exit), pre-offload 15% wholesale, clear 10% non-movers & balance Automated Hub.',
         badge: 'Pareto Recommended',
         decisionPatch: {
           salesWeightPct: 45,
@@ -259,6 +259,7 @@ export function runExecutiveDebate({
           pullForwardPct: 12,
           markdownAction: 'hold',
           tailCutPct: 20,
+          tailExitPace: 'phased_2m',
           proactiveOffloadPct: 15,
           skuClearancePct: 10,
           customerPolicy: 'pocket_margin_lp',
@@ -267,12 +268,12 @@ export function runExecutiveDebate({
       {
         id: 'service_shield',
         name: 'Wholesale SLA Shield',
-        tagline: 'Defend tier-1 drop SLAs with flex shifts, 14% SKU prune & proactive express air cover.',
+        tagline: 'Defend tier-1 drop SLAs with flex shifts, 14% SKU prune (2-mo exit) & proactive express air cover.',
         badge: 'Max SLA',
         decisionPatch: {
           salesWeightPct: 62, familyWeights: {}, autoDebias: true, opsResponseId: 'overtime_3pl',
           airChasePct: 14, hubShiftPct: 8, pullForwardPct: 12, markdownAction: 'targeted',
-          tailCutPct: 14, proactiveOffloadPct: 0, skuClearancePct: 0, customerPolicy: 'sla_shield',
+          tailCutPct: 14, tailExitPace: 'phased_2m', proactiveOffloadPct: 0, skuClearancePct: 0, customerPolicy: 'sla_shield',
         },
       },
     ]
@@ -280,18 +281,18 @@ export function runExecutiveDebate({
       {
         id: 'margin_protect',
         name: 'Margin Protector',
-        tagline: 'Prune 16% tail SKUs, de-bias aggressively, route Pocket-Margin LP & minimize air.',
+        tagline: 'Prune 16% tail SKUs (3-mo run-out), de-bias aggressively, route Pocket-Margin LP & minimize air.',
         badge: 'Profit & CO₂ Lead',
         decisionPatch: {
           salesWeightPct: 25, familyWeights: {}, autoDebias: true, opsResponseId: 'rebalance_smooth',
           airChasePct: 3, hubShiftPct: 20, pullForwardPct: 16, markdownAction: 'hold',
-          tailCutPct: 16, customerPolicy: 'pocket_margin_lp',
+          tailCutPct: 16, tailExitPace: 'runout_3m', customerPolicy: 'pocket_margin_lp',
         },
       },
       {
         id: 'balanced_consensus',
         name: 'Balanced Consensus',
-        tagline: 'Prune 12% tail SKUs, audit commercial signals, balance DC headroom & LP allocation.',
+        tagline: 'Prune 12% tail SKUs (2-mo exit), audit commercial signals, balance DC headroom & LP allocation.',
         badge: 'Pareto Recommended',
         decisionPatch: {
           salesWeightPct: 45,
@@ -303,18 +304,19 @@ export function runExecutiveDebate({
           pullForwardPct: 12,
           markdownAction: 'hold',
           tailCutPct: 12,
+          tailExitPace: 'phased_2m',
           customerPolicy: 'pocket_margin_lp',
         },
       },
       {
         id: 'service_shield',
         name: 'Service Shield',
-        tagline: 'Defend 100% Key Account SLAs with overtime/3PL, light SKU prune & proactive air cover.',
+        tagline: 'Defend 100% Key Account SLAs with overtime/3PL, light SKU prune (2-mo exit) & proactive air cover.',
         badge: 'Max SLA',
         decisionPatch: {
           salesWeightPct: 62, familyWeights: {}, autoDebias: true, opsResponseId: 'overtime_3pl',
           airChasePct: 14, hubShiftPct: 12, pullForwardPct: 12, markdownAction: 'targeted',
-          tailCutPct: 8, customerPolicy: 'sla_shield',
+          tailCutPct: 8, tailExitPace: 'phased_2m', customerPolicy: 'sla_shield',
         },
       },
     ];

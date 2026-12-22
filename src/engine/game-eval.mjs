@@ -194,7 +194,8 @@ export function computeMonthPnl({
     revenueEur += salesTotal * share * (fam.aspEur + priceBonus + aspMixDelta) * CHANNEL_MARGIN_MULT * effPriceFactor;
     cogsEur += salesTotal * share * fam.cogsEur;
     if (isFashion) {
-      liquidationLossEur += proactiveClearedUnits * share * fam.cogsEur * PROACTIVE_CLEARANCE_COGS_MULT * effLiqMult;
+      const clrMult = Number.isFinite(Number(fashionFlow.clearanceCogsMult)) ? Number(fashionFlow.clearanceCogsMult) : PROACTIVE_CLEARANCE_COGS_MULT;
+      liquidationLossEur += proactiveClearedUnits * share * fam.cogsEur * clrMult * effLiqMult;
       liquidationLossEur += forcedLiquidated * share * (fam.cogsEur * FORCED_LIQ_COGS_MULT + 4.8 + glutHaircut) * effLiqMult;
     } else {
       const unitLiqWriteOff = fam.cogsEur * (0.96 + 0.55 * fam.markdownLoss) + 4.8 + glutHaircut;
@@ -234,6 +235,8 @@ export function computeMonthPnl({
   const handlingCostDeltaEur = Math.round(salesTotal * Number(portfolio?.handlingDeltaPerUnitEur || 0));
   const pickOvertimeCostEur = Math.round(multiConstraints?.pickOvertimeCostEur || 0);
   const reintroSetupFeeEur = Math.round(portfolio?.reintroSetupFeeEur || 0);
+  const tailExitWriteOffEur = Math.round(portfolio?.tailExitWriteOffEur || 0);
+  const policySwitchFeeEur = Math.round(portfolio?.policySwitchFeeEur || 0);
   const caTotals = customerAllocation?.totals;
   const slaChargebackEur = Math.round(caTotals?.slaChargebackEur || 0);
   const policyAdvantageEur = Math.round(caTotals?.policyAdvantageEur || 0);
@@ -241,7 +244,7 @@ export function computeMonthPnl({
   const customerNetBenefitEur = caTotals ? (policyAdvantageEur - fairShareSlaEur) : 0;
   const fashionLogDeltaEur = isFashion ? Math.round(fashionFlow.totalFashionLogisticsDeltaEur || 0) : 0;
   const portfolioCtsNetCostEur = handlingCostDeltaEur + pickOvertimeCostEur + reintroSetupFeeEur
-    + fashionLogDeltaEur - complexitySavedEur - customerNetBenefitEur;
+    + tailExitWriteOffEur + policySwitchFeeEur + fashionLogDeltaEur - complexitySavedEur - customerNetBenefitEur;
 
   const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur
     - stockoutPenaltyEur - liquidationLossEur - churnAndOpsEur - portfolioCtsNetCostEur - FIXED_OPEX_EUR;
@@ -260,7 +263,7 @@ export function computeMonthPnl({
       revenueEur, cogsEur, freightEur, carbonCostEur,
       manualOverflowCostEur: Math.round(fashionFlow.manualOverflowCostEur || 0),
       nonMoverStorageFeeEur: Math.round(fashionFlow.nonMoverStorageFeeEur || 0),
-      liquidationLossEur, holdingEur, fixedOpexEur: FIXED_OPEX_EUR, ebtEur,
+      liquidationLossEur: liquidationLossEur + tailExitWriteOffEur, holdingEur, fixedOpexEur: FIXED_OPEX_EUR, ebtEur,
     }),
   } : {};
 
@@ -272,6 +275,7 @@ export function computeMonthPnl({
     endOnHand: Math.round(endOnHand), workingCapitalEur, revenueEur, cogsEur, freightEur, carbonCostEur,
     holdingEur, stockoutPenaltyEur, liquidationLossEur, lateChurnTaxEur, opsResponseCostEur, shockFeeEur,
     churnAndOpsEur, complexitySavedEur, handlingCostDeltaEur, pickOvertimeCostEur, reintroSetupFeeEur,
+    tailExitWriteOffEur, policySwitchFeeEur,
     slaChargebackEur, policyAdvantageEur, portfolioCtsNetCostEur,
     activeSkuCount: portfolio?.activeSkuCount ?? (domainId === 'fashion_house' ? 100_000 : 1200), fixedOpexEur: FIXED_OPEX_EUR,
     ebtEur, ebtMarginPct: round(ebtMarginPct, 2), serviceLevelPct, co2Tonnes, co2PerUnitKg,

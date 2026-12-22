@@ -80,7 +80,7 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
   const fw = decision.familyWeights;
   const budgetUnits = game?.budgetBaseline?.[m]?.unitsSold ?? null;
   const salesKey = `${domainId}|${decision.modelId}`;
-  const demandKey = `${domainId}|${decision.modelId}|${decision.salesWeightPct}|${decision.autoDebias ? 1 : 0}|${decision.blindConsensus ? 1 : 0}|${decision.auditedIds.join(',')}|${decision.tailCutPct}|${decision.npiGate}|${decision.prepackRatio}|${fw.core ?? ''}:${fw.seasonal ?? ''}:${fw.hero ?? ''}`;
+  const demandKey = `${domainId}|${decision.modelId}|${decision.salesWeightPct}|${decision.autoDebias ? 1 : 0}|${decision.blindConsensus ? 1 : 0}|${decision.auditedIds.join(',')}|${decision.tailCutPct}|${decision.tailExitPace}|${decision.npiGate}|${decision.prepackRatio}|${fw.core ?? ''}:${fw.seasonal ?? ''}:${fw.hero ?? ''}`;
 
   let dem = cache?.demand.get(demandKey);
   if (!dem) {
@@ -99,10 +99,15 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
       budgetUnits, blindConsensus: decision.blindConsensus,
     });
     const priorCut = actorBefore.committedTailCutPct || 0;
-    const isNeutPf = priorCut === 0 && decision.tailCutPct === 0 && decision.npiGate === 'full_launch' && decision.prepackRatio === 'balanced_packs';
+    const hasQueue = Boolean(actorBefore.tailExitQueue?.length > 0);
+    const hasPriorGates = m > 0 && Boolean(actorBefore.lastPrepackRatio || actorBefore.lastNpiGate);
+    const isNeutPf = !hasQueue && !hasPriorGates && priorCut === 0 && decision.tailCutPct === 0 && decision.npiGate === 'full_launch' && decision.prepackRatio === 'balanced_packs';
     const portfolio = isNeutPf ? NEUTRAL_PORTFOLIO_BY_DOMAIN[domainId] : evaluatePortfolioPolicy({
       tailCutPct: decision.tailCutPct, npiGate: decision.npiGate, prepackRatio: decision.prepackRatio,
       baseDemandByFamily: rawConsensus.consensusByFamily, priorCommittedCutPct: priorCut,
+      tailExitPace: decision.tailExitPace, priorExitQueue: actorBefore.tailExitQueue || [],
+      priorPrepackRatio: m > 0 ? (actorBefore.lastPrepackRatio ?? null) : null,
+      priorNpiGate: m > 0 ? (actorBefore.lastNpiGate ?? null) : null,
       seed, monthIdx: m, scenarioId: scenario.id, domainId,
     });
     const { selectedModel, consensus: baseConsensus, statByFamily, salesByFamily } = applyPortfolioDemand({
@@ -168,6 +173,7 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
     monthIdx: m, totalDemandUnits: winReal.demandTotal, onHandUnits: winReal.onHandStart,
     wholesaleShare: 0.35, proactiveOffloadPct, skuClearancePct,
     tailCutPct: dem.portfolio.tailCutPct, nonMoverStartUnits: actorBefore.nonMoverUnits || 0, effLeadDays: effLead,
+    priorProactiveOffloadPct: m > 0 ? (actorBefore.lastProactiveOffloadPct ?? null) : null,
     shock: shock ? { ...shock, ...shockFx } : null, weatherProfile: game?.weatherProfile || null,
   }) : null;
   const realized = computeMonthPnl({
@@ -384,23 +390,39 @@ export function attributeTurnDecisions(ctx = {}) {
     ? ` Includes ${fmtEurK(cur.portfolio.reintroSetupFeeEur)} SKU re-onboarding fee (${cur.portfolio.reintroPct}% restored).`
     : '';
   const effCut = cur.portfolio.tailCutPct;
+  const planCut = cur.portfolio.targetTailCutPct ?? effCut;
+  const remMo = Math.max(0, 11 - m);
+  const tailCarry = cur.portfolio.newCutPct > 0
+    ? Math.round((cur.portfolio.steadyComplexitySavedEur - cur.portfolio.priorComplexitySavedEur) * Math.min(remMo, 6) * 0.65 - (cur.portfolio.futureExitWriteOffEur || 0))
+    : 0;
   let pfEmitted = false;
-  if (!isNeutralPortfolio(cur.portfolio)) {
-    const gainVsNeut = cur.ebtEur - sim({ tailCutPct: 0, npiGate: 'full_launch', prepackRatio: 'balanced_packs' }).ebtEur;
-    const gapVsSweet = effCut > pruneCfg.max ? (cur.ebtEur - sim({ tailCutPct: pruneCfg.target }).ebtEur) : 0;
-    const gainDefer = dec.npiGate === 'defer_hold' ? (cur.ebtEur - sim({ npiGate: 'full_launch' }).ebtEur) : 0;
-    if (effCut > pruneCfg.max && (gainVsNeut <= -3_000 || gapVsSweet <= -3_000 || cur.portfolioTrustDelta <= -1.5)) {
+  if (dec.tailExitPace === 'instant_1m' && cur.portfolio.newCutPct >= 6) {
+    const phasedSim = sim({ tailExitPace: 'phased_2m' });
+    const curNet = cur.ebtEur - (cur.portfolio.futureExitWriteOffEur || 0);
+    const phasedNet = phasedSim.ebtEur - (phasedSim.portfolio.futureExitWriteOffEur || 0);
+    const gapEur = curNet - phasedNet;
+    if (gapEur <= -12_000 && phasedSim.stockoutUnits - cur.stockoutUnits < 1_500) {
       pfEmitted = true;
-      rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, Math.min(-3_000, gainVsNeut, gapVsSweet), `Over-pruning (${effCut}% SKU cut) eroded halo demand & trust`, `${fmtUnits(cur.portfolio.activeSkuCount)} SKUs · ${cur.portfolioTrustDelta} trust`, `Cutting past the ${pruneCfg.min}–${pruneCfg.max}% Pareto sweet spot forfeited revenue and retailer confidence.${reintroNote}${sleeperMissNote}`));
-    } else if (dec.npiGate === 'defer_hold' && gainDefer < 3_000 && (gainVsNeut <= -3_000 || gainDefer <= -3_000 || cur.portfolioTrustDelta <= -1.5)) {
+      rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, gapEur, `1-Mo fire sale (-90%) overpaid vs 2-Mo outlet exit (-70%)`, `-${fmtEurK(cur.portfolio.tailExitWriteOffEur)} exit loss`, `Instant delisting liquidated ${fmtUnits(cur.portfolio.tailExitUnits)} u at -90% off list; phasing over 2–3 months cuts exit markdowns.${reintroNote}${sleeperMissNote}`));
+    }
+  }
+  if (!pfEmitted && !isNeutralPortfolio(cur.portfolio)) {
+    const gainVsNeut = cur.ebtEur - sim({ tailCutPct: 0, npiGate: 'full_launch', prepackRatio: 'balanced_packs' }).ebtEur;
+    const fairGainVsNeut = gainVsNeut + tailCarry;
+    const gapVsSweet = planCut > pruneCfg.max ? (cur.ebtEur - sim({ tailCutPct: pruneCfg.target }).ebtEur) : 0;
+    const gainDefer = dec.npiGate === 'defer_hold' ? (cur.ebtEur - sim({ npiGate: 'full_launch' }).ebtEur) : 0;
+    if (planCut > pruneCfg.max && (fairGainVsNeut <= -3_000 || gapVsSweet <= -3_000 || cur.portfolioTrustDelta <= -1.5)) {
+      pfEmitted = true;
+      rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, Math.min(-3_000, gainVsNeut, gapVsSweet), `Over-pruning (${planCut}% SKU cut) eroded halo demand & trust`, `${fmtUnits(cur.portfolio.activeSkuCount)} SKUs · ${cur.portfolioTrustDelta} trust`, `Cutting past the ${pruneCfg.min}–${pruneCfg.max}% Pareto sweet spot forfeited revenue and retailer confidence.${reintroNote}${sleeperMissNote}`));
+    } else if (dec.npiGate === 'defer_hold' && gainDefer < 3_000 && (fairGainVsNeut <= -3_000 || gainDefer <= -3_000 || cur.portfolioTrustDelta <= -1.5)) {
       pfEmitted = true;
       rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, Math.min(-3_000, gainVsNeut, gainDefer), 'Deferring Hero NPI depressed ASP mix & commercial trust', `${cur.portfolioTrustDelta} trust`, `Reserve Defer NPI for severe Tier-2 specialty material bottlenecks.${reintroNote}${sleeperMissNote}`));
-    } else if (gainVsNeut >= 3_000) {
+    } else if (fairGainVsNeut >= 3_000) {
       pfEmitted = true;
-      rawPos.push(mkPos('portfolio_sku', 'Portfolio & SKU', 1, gainVsNeut, `${effCut > 0 ? `${effCut}% SKU pruning` : 'Stage 1 assortment'} cut complexity & relieved capacity`, `${fmtUnits(cur.portfolio.activeSkuCount)} SKUs · ${cur.portfolio.wapeDeltaPp.toFixed(2)} pp WAPE`, `Saved ${fmtEurK(cur.portfolio.complexityCostSavedEur)} complexity OpEx while easing factory and DC load.${reintroNote}${sleeperMissNote}`));
-    } else if (gainVsNeut <= -3_000) {
+      rawPos.push(mkPos('portfolio_sku', 'Portfolio & SKU', 1, Math.max(3_000, gainVsNeut > 0 ? gainVsNeut : fairGainVsNeut), `${effCut > 0 ? `${effCut}% SKU pruning` : 'Stage 1 assortment'} cut complexity & relieved capacity`, `${fmtUnits(cur.portfolio.activeSkuCount)} SKUs · ${cur.portfolio.wapeDeltaPp.toFixed(2)} pp WAPE`, `Saved ${fmtEurK(cur.portfolio.complexityCostSavedEur)} complexity OpEx while easing factory and DC load.${cur.portfolio.tailExitWriteOffEur > 0 ? ` Exit write-off: -${fmtEurK(cur.portfolio.tailExitWriteOffEur)}.` : ''}${reintroNote}${sleeperMissNote}`));
+    } else if (fairGainVsNeut <= -3_000) {
       pfEmitted = true;
-      rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, gainVsNeut, `Assortment settings trailed baseline by ${fmtEurK(Math.abs(gainVsNeut))}`, `${fmtUnits(cur.portfolio.activeSkuCount)} SKUs`, `Re-align Stage 1 SKU cut (${pruneCfg.min}–${pruneCfg.max}%), NPI gate, and pre-pack mode.${reintroNote}${sleeperMissNote}`));
+      rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, Math.min(-3_000, fairGainVsNeut), `Assortment settings trailed baseline by ${fmtEurK(Math.abs(fairGainVsNeut))}`, `${fmtUnits(cur.portfolio.activeSkuCount)} SKUs`, `Re-align Stage 1 SKU cut (${pruneCfg.min}–${pruneCfg.max}%), exit pace, NPI gate, and pre-pack mode.${reintroNote}${sleeperMissNote}`));
     }
   }
   if (!pfEmitted && sleeper.occurred && !sleeper.captured) {

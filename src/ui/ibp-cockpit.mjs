@@ -281,12 +281,12 @@ export function createIbpCockpit(rootEl, {
   function commitTurn() {
     if (isTurnLocked()) return;
     const {
-      tailCutPct, npiGate, prepackRatio, customerPolicy, customerPriorities,
+      tailExitPace, npiGate, prepackRatio, customerPolicy, customerPriorities,
       censoredHistory, blindConsensus, demandRegime, policyMaturity,
       proactiveOffloadPct, skuClearancePct,
     } = ui.decision;
     const carryProps = {
-      tailCutPct, npiGate, prepackRatio, customerPolicy, customerPriorities,
+      tailExitPace, npiGate, prepackRatio, customerPolicy, customerPriorities,
       censoredHistory, blindConsensus, demandRegime, policyMaturity,
       proactiveOffloadPct, skuClearancePct,
     };

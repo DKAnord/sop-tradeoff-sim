@@ -31,22 +31,28 @@ function toneSurfaceClass(tone) {
 
 const fmtWos = (val) => (Number.isFinite(Number(val)) ? Number(val).toFixed(1) : '0.0');
 
-function renderHorizonTile(label, subTxt, valueTxt, titleTxt, toneCls = '', rightHtml = '') {
+const termBtn = (termId, label) => `<button type="button" class="term-help-btn" data-term="${termId}" aria-label="Explain ${escapeHtml(label)}" title="Plain-English explanation">?</button>`;
+
+function renderHorizonTile(label, subTxt, valueTxt, titleTxt, toneCls = '', rightHtml = '', { termId = '', hint = '' } = {}) {
+  const hintHtml = hint ? `<p class="plain-hint">${escapeHtml(hint)}</p>` : '';
+  const qBtn = termId ? termBtn(termId, label.replace(/&amp;/g, '&')) : '';
   if (rightHtml) {
     return `
     <div class="horizon-tile has-action ${toneCls}" title="${escapeHtml(titleTxt)}">
-      <span class="horizon-tile-label">${label}</span>
+      <span class="horizon-tile-label">${label}${qBtn}</span>
       ${rightHtml}
       <div class="horizon-tile-value">${escapeHtml(valueTxt)}</div>
+      ${hintHtml}
     </div>`;
   }
   return `
     <div class="horizon-tile ${toneCls}" title="${escapeHtml(titleTxt)}">
       <div class="horizon-tile-head">
-        <span class="horizon-tile-label">${label}</span>
+        <span class="horizon-tile-label">${label}${qBtn}</span>
         ${subTxt ? `<span class="horizon-tile-sub tabular">${escapeHtml(subTxt)}</span>` : ''}
       </div>
       <div class="horizon-tile-value">${escapeHtml(valueTxt)}</div>
+      ${hintHtml}
     </div>`;
 }
 
@@ -68,10 +74,10 @@ export function buildHorizonContextStripHtml(dctx, { researchOpen = false, inclu
   const coverCls = sit.coverStatus === 'heavy' && (sit.decOverhangUnits || 0) > 4_000 ? 'is-risk' : `is-${sit.coverStatus || 'healthy'}`;
 
   return `<section class="exec-horizon-strip" aria-label="Rolling IBP situation and 2-month horizon">${
-    renderHorizonTile('Stock Cover (WOS)', availHint, sit.coverBadge || `End Cover ${fmtWos(sit.projectedEndWosWeeks)}w`, sit.coverSummary || sit.coverBadge || '', coverCls)
-    + renderHorizonTile('Rolling M+1..M+2', leadHint, hor.windowCallout || 'Steady seasonal demand window', hor.windowCallout || 'Rolling 2-month demand and transit outlook', toneSurfaceClass(hor.tone))
-    + renderHorizonTile('Commercial Pitch &amp; FVA', '', comm.headline || 'Sales & stat aligned', comm.detail || comm.headline || '', toneSurfaceClass(comm.tone))
-    + renderHorizonTile('Supply &amp; Time-Fence', '', sup.headline || 'Network within buffer', supTitle || sup.headline || '', toneSurfaceClass(sup.tone), resBtn)
+    renderHorizonTile('Stock Cover (WOS)', availHint, sit.coverBadge || `End Cover ${fmtWos(sit.projectedEndWosWeeks)}w`, sit.coverSummary || sit.coverBadge || '', coverCls, '', { termId: 'wos', hint: 'Weeks of sales in stock. Aim for 2.2–4.8w ending cover.' })
+    + renderHorizonTile('Rolling M+1..M+2', leadHint, hor.windowCallout || 'Steady seasonal demand window', hor.windowCallout || 'Rolling 2-month demand and transit outlook', toneSurfaceClass(hor.tone), '', { termId: 'rolling_horizon', hint: 'Next 2 months demand. Ocean freight needs 36+ days lead time.' })
+    + renderHorizonTile('Commercial Pitch &amp; FVA', '', comm.headline || 'Sales & stat aligned', comm.detail || comm.headline || '', toneSurfaceClass(comm.tone), '', { termId: 'commercial_fva', hint: 'How much Sales wants above Stat math; FVA tracks override value.' })
+    + renderHorizonTile('Supply &amp; Time-Fence', '', sup.headline || 'Network within buffer', supTitle || sup.headline || '', toneSurfaceClass(sup.tone), resBtn, { termId: 'supply_timefence', hint: 'M+0 locked, M+1 flex. Shadow €/u is marginal bottleneck cost.' })
   }</section>`;
 }
 
@@ -121,24 +127,26 @@ export function buildSimpleCockpitGridHtml({ decision, mName, mdBtns, turnLocked
     <div class="exec-cockpit-grid">
       <div class="exec-controls-grid">
         <div class="card">
-          <div class="card-head"><h2 class="card-title">${iconSvg('users', 16)} 1. Demand Review: Stat ↔ Sales Consensus</h2><span class="badge badge-neutral" id="exec-trust-pill">Trust —</span></div>
+          <div class="card-head"><h2 class="card-title">${iconSvg('users', 16)} 1. Demand Review: Stat ↔ Sales Consensus ${termBtn('demand_consensus', 'Demand Consensus')}</h2><span class="badge badge-neutral" id="exec-trust-pill">Trust —</span></div>
           <div class="lever-item">
             <div class="lever-top"><label class="lever-label" for="exec-sales-weight">Weight on Sales Proposal</label><span class="lever-val tabular" id="exec-sales-val">—</span></div>
             <input id="exec-sales-weight" type="range" min="0" max="100" step="5" value="${Math.round(decision.salesWeightPct)}" />
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span class="badge badge-good" id="exec-bias-pill">Bias 0.0%</span><label class="checkbox-hit" for="exec-autodebias"><input id="exec-autodebias" type="checkbox" ${decision.autoDebias ? 'checked' : ''} /><span>Auto-Debias</span></label></div>
+            <p class="plain-hint">Blend 35–45% Sales with Auto-Debias ON to keep real signals and trim chronic optimism.</p>
             <p class="lever-context-line" id="exec-demand-ctx"></p>
           </div>
         </div>
         <div class="card">
-          <div class="card-head"><h2 class="card-title">${iconSvg('plane', 16)} 2. Mode Split: Ocean Base vs. Air-Bridge Surge</h2><span class="badge badge-neutral" id="exec-air-badge">€5.50/u · 9.1 kg</span></div>
+          <div class="card-head"><h2 class="card-title">${iconSvg('plane', 16)} 2. Mode Split: Ocean Base vs. Air-Bridge Surge ${termBtn('air_bridge', 'Air-Bridge Surge')}</h2><span class="badge badge-neutral" id="exec-air-badge">€5.50/u · 9.1 kg</span></div>
           <div class="lever-item">
             <div class="lever-top"><label class="lever-label" for="exec-air-chase">Air-Bridge Surge Share</label><span class="lever-val tabular" id="exec-air-val">—</span></div>
             <input id="exec-air-chase" type="range" min="0" max="40" step="1" value="${Math.round(decision.airChasePct)}" />
+            <p class="plain-hint">Hold 0% Air when stock cover is &ge;4w with zero stockouts; air emits ~20&times; more CO₂e than ocean.</p>
             <p class="lever-context-line" id="exec-air-note">—</p>
           </div>
         </div>
-        <div class="card" style="grid-column:1 / -1"><div class="card-head"><h2 class="card-title">${iconSvg('shield', 16)} 3. Supply &amp; Capacity Stance</h2><span class="badge badge-good" id="exec-ops-badge">Balanced</span></div><div id="exec-ops-wrap"></div></div>
-        <div class="card" style="grid-column:1 / -1"><div class="card-head"><h2 class="card-title">${iconSvg('dollar', 16)} 4. Demand Shaping &amp; Price / Markdown</h2><span class="badge badge-neutral" id="exec-wos-badge">End Cover —</span></div><div class="seg-group" role="group" aria-label="Demand shaping and markdown stance">${mdBtns}</div></div>
+        <div class="card" style="grid-column:1 / -1"><div class="card-head"><h2 class="card-title">${iconSvg('shield', 16)} 3. Supply &amp; Capacity Stance ${termBtn('ops_stance', 'Supply & Capacity Stance')}</h2><span class="badge badge-good" id="exec-ops-badge">Balanced</span></div><p class="plain-hint" style="margin:-4px 0 8px">Keep Baseline (€0 flex) in calm months; pre-build before peaks or approve OT/3PL when utilization hits &ge;95%.</p><div id="exec-ops-wrap"></div></div>
+        <div class="card" style="grid-column:1 / -1"><div class="card-head"><h2 class="card-title">${iconSvg('dollar', 16)} 4. Demand Shaping &amp; Price / Markdown ${termBtn('markdown_pricing', 'Price / Markdown')}</h2><span class="badge badge-neutral" id="exec-wos-badge">End Cover —</span></div><p class="plain-hint" style="margin:-4px 0 8px">Hold List Price unless excess stock threatens the 22k clearance-gate cap.</p><div class="seg-group" role="group" aria-label="Demand shaping and markdown stance">${mdBtns}</div></div>
       </div>
       <aside class="exec-rail">
         <div class="card"><div class="card-head"><h2 class="card-title">${iconSvg('network', 16)} Mini Supply Network</h2><span class="badge badge-neutral" id="exec-budget-badge">—</span></div><div id="exec-mini-graph"></div></div>
