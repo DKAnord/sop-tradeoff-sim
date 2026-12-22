@@ -10,6 +10,9 @@ import {
   PREPACK_CATALOG,
   PREPACK_MODES,
 } from '../engine/portfolio-engine.mjs';
+import { FASHION_BASE_SKU_COUNT, getDomainPack } from '../engine/domain-packs.mjs';
+import { resolvePackLabel } from '../engine/label-pack.mjs';
+import { buildFashionClearanceCardHtml } from './fashion-panels.mjs';
 import { iconSvg } from './icons.mjs';
 import {
   escapeHtml,
@@ -23,7 +26,7 @@ import { renderSkuParetoChart } from './portfolio-charts.mjs';
 import { buildStageContextBannerHtml, resolveDecisionContext } from './ibp-horizon-ticker.mjs';
 
 const SWEET_META = {
-  optimal_zone: { cls: 'is-optimal', badgeCls: 'badge-good', label: 'Optimal Zone 12–20%' },
+  optimal_zone: { cls: 'is-optimal', badgeCls: 'badge-good', label: 'Optimal Zone' },
   under_pruned: { cls: 'is-under', badgeCls: 'badge-neutral', label: 'Under-Pruned' },
   over_pruned: { cls: 'is-over', badgeCls: 'badge-risk', label: 'Over-Pruned Assortment Risk' },
 };
@@ -45,9 +48,15 @@ function formatAspDelta(val) {
  */
 export function renderPortfolioStage(host, ctx) {
   const { preview, decision, onDecisionChange } = ctx;
+  const isFashion = ctx.game?.domainId === 'fashion_house';
+  const pack = getDomainPack(ctx.game?.domainId);
+  const lp = ctx.labelPack || null;
+  const orgName = resolvePackLabel(lp, 'orgName', '');
+  const manualHubLbl = resolvePackLabel(lp, 'hubs.manual', pack.hubs[1]?.name || (isFashion ? 'Manual Overflow Site' : 'Central Hub DC'));
+  const heroLbl = resolvePackLabel(lp, 'brands.hero', pack.families.find((f) => f.id === 'hero')?.name || 'Hero');
   const dctx = ctx.dctx || resolveDecisionContext(ctx.game, preview, decision);
   const pf = preview.portfolio || {};
-  const baseSkus = BASE_SKU_COUNT || 1200;
+  const baseSkus = pf.baseSkuCount || (isFashion ? FASHION_BASE_SKU_COUNT : (BASE_SKU_COUNT || 1200));
   const minCut = Math.round(pf.minAllowedTailCutPct ?? 0);
   const priorCut = Math.round(pf.priorCommittedCutPct ?? 0);
   const reintroFee = Math.round(pf.reintroSetupFeeEur ?? 0);
@@ -64,8 +73,12 @@ export function renderPortfolioStage(host, ctx) {
     demandConversionMult: 1.0,
   };
 
-  const sweetKey = pf.sweetSpotStatus || (tailCut < 12 ? 'under_pruned' : tailCut <= 20 ? 'optimal_zone' : 'over_pruned');
-  const sweet = SWEET_META[sweetKey] || SWEET_META.under_pruned;
+  const optLow = isFashion ? 18 : 12;
+  const optHigh = isFashion ? 30 : 20;
+  const optLbl = isFashion ? '18–30%' : '12–20%';
+  const sweetKey = pf.sweetSpotStatus || (tailCut < optLow ? 'under_pruned' : tailCut <= optHigh ? 'optimal_zone' : 'over_pruned');
+  const baseSweet = SWEET_META[sweetKey] || SWEET_META.under_pruned;
+  const sweet = sweetKey === 'optimal_zone' ? { ...baseSweet, label: `Optimal Zone ${optLbl}` } : baseSweet;
   const activeSkus = pf.activeSkuCount ?? Math.round(baseSkus * (1 - tailCut / 100));
   const prunedSkus = pf.prunedSkuCount ?? Math.max(0, baseSkus - activeSkus);
   const factoryReliefPct = ((pf.factoryCapReliefMult ?? 1) - 1) * 100;
@@ -106,9 +119,12 @@ export function renderPortfolioStage(host, ctx) {
           <div class="card-head">
             <div>
               <h2 class="card-title">${iconSvg('layers', 17)} Stage 1 · Portfolio, SKU Rationalization &amp; NPI Gate</h2>
-              <p class="card-subtitle">Prune low-velocity long-tail SKUs, govern Hero capsule launches, and standardize master-carton pre-packs before demand forecasting.</p>
+              <p class="card-subtitle">Prune low-velocity long-tail SKUs, govern ${escapeHtml(heroLbl)} capsule launches, and standardize master-carton pre-packs before demand forecasting.</p>
             </div>
-            <span class="sweet-pill ${sweet.cls}">${escapeHtml(sweet.label)}</span>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+              ${orgName ? `<span class="badge badge-cobalt">${escapeHtml(orgName)}</span>` : ''}
+              <span class="sweet-pill ${sweet.cls}">${escapeHtml(sweet.label)}</span>
+            </div>
           </div>
 
           <div class="card-subtle" style="margin-bottom:14px">
@@ -178,15 +194,16 @@ export function renderPortfolioStage(host, ctx) {
         <div class="card">
           <div class="card-head">
             <div>
-              <h2 class="card-title">${iconSvg('chart', 17)} 80/20 Assortment Pareto &amp; Complexity Curve</h2>
-              <p class="card-subtitle">Revenue retained vs. operational setup &amp; carrying complexity saved across 0–35% SKU rationalization.</p>
+              <h2 class="card-title">${iconSvg('chart', 17)} ${isFashion ? '90/10' : '80/20'} Assortment Pareto &amp; Complexity Curve</h2>
+              <p class="card-subtitle">Revenue retained vs. operational setup &amp; carrying complexity saved across 0–35% SKU rationalization${isFashion ? ' (100k style-colorway tail).' : '.'}</p>
             </div>
           </div>
           <div id="s1-pareto-chart"></div>
+          ${isFashion ? buildFashionClearanceCardHtml(preview, decision, ctx.labelPack) : ''}
           <div class="card-subtle" style="margin-top:12px;display:flex;flex-direction:column;gap:6px;font-size:0.8rem;color:var(--ink-secondary);line-height:1.44">
             <strong style="color:var(--ink)">Executive Assortment Trade-Off</strong>
-            <div>• <strong>12–20% Optimal Zone:</strong> Eliminates bottom-decile dead stock, unlocks factory line hours &amp; DC pallet slots, and lowers Stage 2 forecast WAPE while keeping &gt;97% net revenue via halo substitution.</div>
-            <div>• <strong>Over-Pruning (&gt;20%):</strong> Cuts into core depth; substitution decays toward 32% and retail buyers penalize Commercial Trust for hollowed assortment range.</div>
+            <div>• <strong>${optLbl} Optimal Zone:</strong> Eliminates bottom-decile dead stock, unlocks factory line hours &amp; ${isFashion ? `${escapeHtml(manualHubLbl)} racking` : 'DC pallet slots'}, and lowers Stage 2 forecast WAPE while keeping &gt;97% net revenue via halo substitution.</div>
+            <div>• <strong>Over-Pruning (&gt;${optHigh}%):</strong> Cuts into core depth; substitution decays toward 32% and retail buyers penalize Commercial Trust for hollowed assortment range.</div>
             <div>• <strong>Pre-Pack Synergy:</strong> Switching to Strict Pre-Pack cuts DC wave pick-pack labor to 0.78× during peak D2C &amp; wholesale crunches.</div>
           </div>
         </div>
@@ -194,7 +211,7 @@ export function renderPortfolioStage(host, ctx) {
     </div>
   `;
 
-  renderSkuParetoChart(host.querySelector('#s1-pareto-chart'), pf);
+  renderSkuParetoChart(host.querySelector('#s1-pareto-chart'), pf, { isFashion });
 
   const tailSlider = host.querySelector('#s1-tail-cut');
   const tailLabel = host.querySelector('#s1-tail-cut-val');
@@ -216,5 +233,8 @@ export function renderPortfolioStage(host, ctx) {
   });
   host.querySelectorAll('[data-prepack]').forEach((btn) => {
     btn.addEventListener('click', () => onDecisionChange({ prepackRatio: btn.dataset.prepack }));
+  });
+  host.querySelectorAll('[data-fashion-clearance]').forEach((btn) => {
+    btn.addEventListener('click', () => onDecisionChange({ skuClearancePct: Number(btn.dataset.fashionClearance) }));
   });
 }

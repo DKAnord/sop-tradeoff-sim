@@ -77,11 +77,15 @@ export function renderLaunchMenu(rootEl, opts = {}) {
   const {
     scenarios = [],
     sessions = null,
+    selectedDomainId = 'consumer_goods',
+    activePack = null,
     selectedMode = 'solo',
     selectedDepth = 'simple',
     selectedScenarioId = scenarios[0]?.id || 'balanced_year',
     selectedSeed = 2026,
     seedError = '',
+    onSelectDomain,
+    onOpenPackModal,
     onSelectMode,
     onSelectDepth,
     onSelectScenario,
@@ -96,11 +100,33 @@ export function renderLaunchMenu(rootEl, opts = {}) {
   const scName = activeSc?.name || 'Balanced Year';
   const resumeSlot = findResumeCandidate(scenarios, sessions);
   const resumeSc = resumeSlot ? scenarios.find((s) => s.id === resumeSlot.scenarioId) : null;
+  const resumeIdx = resumeSlot?.game?.monthIndex ?? 0;
+  const resumeMonthLbl = resumeSlot?.game?.monthNames?.[resumeIdx] || MONTH_NAMES[resumeIdx] || 'Jan';
   const resumeStatus = resumeSlot?.game?.finished
     ? 'Done'
-    : `Month ${(resumeSlot?.game?.monthIndex ?? 0) + 1}/12 (${MONTH_NAMES[resumeSlot?.game?.monthIndex ?? 0] || 'Jan'})`;
+    : `Month ${resumeIdx + 1}/12 (${resumeMonthLbl})`;
   const resumeDepth = resumeSlot?.depth === 'deep' ? 'Deep 6-Stage' : 'Executive';
   const showScenarioSetup = selectedMode !== 'sandbox';
+  const isFashion = selectedDomainId === 'fashion_house';
+  const packBtnLabel = activePack?.packName
+    ? `Pack: ${activePack.packName}`
+    : activePack?.orgName
+      ? `Pack: ${activePack.orgName}`
+      : 'Workshop Pack';
+
+  const domainBarHtml = `<div class="domain-switch-bar" role="group" aria-label="Industry domain selector">
+      <div class="domain-pills-wrap">
+        <button type="button" class="pill-btn domain-pill${!isFashion ? ' is-active' : ''}" data-launch-domain="consumer_goods" aria-pressed="${!isFashion}">
+          <span>Consumer Goods</span><span class="domain-pill-meta">€24M · 1.2k SKUs</span>
+        </button>
+        <button type="button" class="pill-btn domain-pill${isFashion ? ' is-active' : ''}" data-launch-domain="fashion_house" aria-pressed="${isFashion}">
+          <span>Multi-Brand Fashion House</span><span class="domain-pill-meta">FY Aug–Jul · 100k SKUs</span>
+        </button>
+      </div>
+      <button type="button" class="btn btn-sm" id="launch-pack-btn" title="Configure client-side Workshop Label Pack (${activePack ? 'active' : 'clean-room defaults'})">
+        ${iconSvg('layers', 14)} <span>${escapeHtml(packBtnLabel)}</span>
+      </button>
+    </div>`;
 
   const resumeBannerHtml = resumeSlot
     ? `<section class="launch-resume-banner" aria-label="Resume saved run">
@@ -138,7 +164,7 @@ export function renderLaunchMenu(rootEl, opts = {}) {
     const savedBadge = sessions?.getBadge?.(sc.id, null) || '';
     const oddsTag = getScenarioTag(sc);
     const diffCls = sc.difficulty === 'Expert' ? 'badge-risk' : sc.difficulty === 'Hard' ? 'badge-warn' : 'badge-neutral';
-    return `<button type="button" class="launch-scenario-card${act ? ' is-selected' : ''}" data-launch-scenario="${escapeHtml(sc.id)}" aria-pressed="${act}">
+    return `<button type="button" class="launch-scenario-card${act ? ' is-selected' : ''}" data-launch-scenario="${escapeHtml(sc.id)}" data-scenario="${escapeHtml(sc.id)}" aria-pressed="${act}">
       <div class="lever-top">
         <strong>${escapeHtml(sc.name)}</strong>
         <span style="display:inline-flex;align-items:center;gap:5px">
@@ -182,6 +208,7 @@ export function renderLaunchMenu(rootEl, opts = {}) {
       </div>
     </header>
     ${resumeBannerHtml}
+    ${domainBarHtml}
     <section class="launch-section" aria-label="Play style selector">
       <h2 class="card-title" style="font-size:0.96rem">1. Play Style</h2>
       <div class="launch-mode-grid">${modeCardsHtml}</div>
@@ -200,6 +227,10 @@ export function renderLaunchMenu(rootEl, opts = {}) {
   rootEl.querySelector('#launch-resume-btn')?.addEventListener('click', () => {
     if (resumeSlot) onResume?.(resumeSlot.scenarioId);
   });
+  rootEl.querySelectorAll('[data-launch-domain]').forEach((btn) => {
+    btn.addEventListener('click', () => onSelectDomain?.(btn.dataset.launchDomain));
+  });
+  rootEl.querySelector('#launch-pack-btn')?.addEventListener('click', () => onOpenPackModal?.());
   rootEl.querySelectorAll('[data-launch-mode]').forEach((btn) => {
     btn.addEventListener('click', () => onSelectMode?.(btn.dataset.launchMode));
   });

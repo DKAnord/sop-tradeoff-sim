@@ -3,6 +3,8 @@
  * Curated supply chain disruptions with 2-3 tactical response options each.
  */
 
+import { FASHION_SCENARIOS, FASHION_SHOCK_DECK, isFashionScenario } from './domain-packs.mjs';
+
 export const SHOCK_DECK = Object.freeze({
   red_sea_reroute: {
     id: 'red_sea_reroute',
@@ -259,16 +261,24 @@ const SCENARIO_ALIASES = Object.freeze({
   carbon_crunch: 'eu_carbon_crunch',
 });
 
+export const ALL_SCENARIOS = Object.freeze([...SCENARIOS, ...FASHION_SCENARIOS]);
+
+export function getScenariosForDomain(domainId) {
+  return domainId === 'fashion_house' || isFashionScenario(domainId)
+    ? FASHION_SCENARIOS
+    : SCENARIOS;
+}
+
 export function getScenario(id) {
   const resolved = SCENARIO_ALIASES[id] || id;
-  return SCENARIOS.find((s) => s.id === resolved || s.shortId === id) || SCENARIOS[0];
+  return ALL_SCENARIOS.find((s) => s.id === resolved || s.shortId === id) || SCENARIOS[0];
 }
 
 export function getShockForMonth(scenario, monthIndex) {
   const resolved = scenario?.resolvedShocksByMonth?.[monthIndex];
   if (resolved) return resolved;
   const shockId = scenario?.shocksByMonth?.[monthIndex];
-  return shockId ? SHOCK_DECK[shockId] || null : null;
+  return shockId ? SHOCK_DECK[shockId] || FASHION_SHOCK_DECK[shockId] || null : null;
 }
 
 export {

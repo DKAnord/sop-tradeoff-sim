@@ -6,6 +6,7 @@
  */
 
 import { ANNUAL_BASE_UNITS, FAMILIES, FAMILY_IDS } from './catalog.mjs';
+import { FASHION_BASE_SKU_COUNT } from './domain-packs.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 
 export const BASE_SKU_COUNT = 1200;
@@ -104,6 +105,11 @@ const HILL_P = 2.65;
 const HILL_K = 13.8;
 const HILL_NORM_35 = (35 ** HILL_P) / ((35 ** HILL_P) + (HILL_K ** HILL_P));
 
+const FASHION_MAX_COMPLEXITY_SAVED_EUR = 62_000;
+const FASHION_HILL_P = 2.4;
+const FASHION_HILL_K = 18.0;
+const FASHION_HILL_NORM_35 = (35 ** FASHION_HILL_P) / ((35 ** FASHION_HILL_P) + (FASHION_HILL_K ** FASHION_HILL_P));
+
 /** Share-weighted tail exposure weights (0.44*0.55 + 0.36*1.15 + 0.20*1.72 === 1.000). */
 const FAMILY_TAIL_LOSS_WEIGHT = Object.freeze({
   core: 0.55,
@@ -115,10 +121,11 @@ const DEFAULT_MONTHLY_BY_FAMILY = Object.freeze(
   Object.fromEntries(FAMILIES.map((f) => [f.id, Math.round((ANNUAL_BASE_UNITS / 12) * f.share)])),
 );
 
-function computeTailPoint(cutPct) {
+function computeTailPoint(cutPct, isFashion = false) {
+  const baseCount = isFashion ? FASHION_BASE_SKU_COUNT : BASE_SKU_COUNT;
   const x = clamp(Number(cutPct) || 0, 0, 40);
-  const prunedSkuCount = Math.round(BASE_SKU_COUNT * (x / 100));
-  const activeSkuCount = BASE_SKU_COUNT - prunedSkuCount;
+  const prunedSkuCount = Math.round(baseCount * (x / 100));
+  const activeSkuCount = baseCount - prunedSkuCount;
   if (x <= 0) {
     return {
       activeSkuCount, prunedSkuCount: 0, grossPrunedSharePct: 0, substitutedSharePct: 0,
@@ -126,17 +133,25 @@ function computeTailPoint(cutPct) {
     };
   }
 
-  const rawGross = 0.065 * x + 13.225 * ((x / 35) ** 1.90);
-  const subRate = clamp(0.68 - 0.36 * (Math.max(0, (x - 18) / 17) ** 1.15), 0.18, 0.68);
+  const rawGross = isFashion
+    ? 0.032 * x + 6.4 * ((x / 35) ** 2.35)
+    : 0.065 * x + 13.225 * ((x / 35) ** 1.90);
+  const subRate = isFashion
+    ? clamp(0.74 - 0.44 * (Math.max(0, (x - 20) / 15) ** 1.15), 0.24, 0.74)
+    : clamp(0.68 - 0.36 * (Math.max(0, (x - 18) / 17) ** 1.15), 0.18, 0.68);
   const grossPrunedSharePct = round(rawGross, 2);
   const substitutedSharePct = round(rawGross * subRate, 2);
   const lostDemandSharePct = round(Math.max(0, grossPrunedSharePct - substitutedSharePct), 2);
   const netDemandRetentionMult = round(1 - (grossPrunedSharePct - substitutedSharePct) / 100, 4);
 
   const effX = Math.min(35, x);
-  const rawHill = (effX ** HILL_P) / ((effX ** HILL_P) + (HILL_K ** HILL_P));
-  const complexityFrac = clamp(rawHill / HILL_NORM_35, 0, 1);
-  const complexityCostSavedEur = Math.round(MAX_COMPLEXITY_SAVED_EUR * complexityFrac);
+  const p = isFashion ? FASHION_HILL_P : HILL_P;
+  const k = isFashion ? FASHION_HILL_K : HILL_K;
+  const norm35 = isFashion ? FASHION_HILL_NORM_35 : HILL_NORM_35;
+  const maxSaved = isFashion ? FASHION_MAX_COMPLEXITY_SAVED_EUR : MAX_COMPLEXITY_SAVED_EUR;
+  const rawHill = (effX ** p) / ((effX ** p) + (k ** p));
+  const complexityFrac = clamp(rawHill / norm35, 0, 1);
+  const complexityCostSavedEur = Math.round(maxSaved * complexityFrac);
 
   return {
     activeSkuCount, prunedSkuCount, grossPrunedSharePct, substitutedSharePct,
@@ -156,7 +171,7 @@ function resolveMonthlyUnits(baseDemandByFamily) {
   return sum > 0 ? clamp(sum, 20_000, 120_000) : ANNUAL_BASE_UNITS / 12;
 }
 
-function buildSleeperSchedule(seed) {
+function buildSleeperSchedule(seed, isFashion = false) {
   const rng = createRng((Math.trunc(Number(seed)) ^ 0x51ee7) >>> 0);
   const waveCount = rng() < 0.55 ? 3 : 2;
   const monthPool = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
@@ -172,11 +187,12 @@ function buildSleeperSchedule(seed) {
   }
   return waveMonths.map((month, idx) => {
     const bucket = rng();
-    const cutThresholdPct = bucket < 0.14
+    const rawThresh = bucket < 0.14
       ? 9 + Math.floor(rng() * 5)
       : bucket < 0.42
         ? 14 + Math.floor(rng() * 7)
         : 21 + Math.floor(rng() * 14);
+    const cutThresholdPct = isFashion ? Math.min(34, rawThresh + 10) : rawThresh;
     const baseUnits = Math.round(1_400 + rng() * 1_600);
     return {
       monthIdx: month,
@@ -199,13 +215,19 @@ export function evaluateSleeperBreakout({
   scenarioId = 'balanced_year',
   tailCutPct = 0,
   priorCommittedCutPct = 0,
+  domainId = 'consumer_goods',
 } = {}) {
-  void scenarioId;
+  const isFashion = domainId === 'fashion_house' || String(scenarioId || '').startsWith('fashion_');
   const cleanCutPct = round(clamp(Number(tailCutPct ?? 0), 0, 35), 2);
   const cleanPrior = round(clamp(Number(priorCommittedCutPct ?? 0), 0, 35), 2);
   const minAllowedTailCutPct = Math.max(0, round(cleanPrior - SKU_REINTRO_MAX_PCT_PER_MO, 2));
+  const safeThresh = isFashion ? 28 : 18;
+  const baseSlope = isFashion ? 0.55 : 0.9;
+  const excessSlope = isFashion ? 2.4 : 2.8;
   const sleeperMissRiskPct = round(clamp(
-    cleanCutPct <= 0 ? 0 : (cleanCutPct <= 18 ? 0.9 * cleanCutPct : 16.2 + 2.8 * (cleanCutPct - 18)),
+    cleanCutPct <= 0 ? 0 : (cleanCutPct <= safeThresh
+      ? baseSlope * cleanCutPct
+      : baseSlope * safeThresh + excessSlope * (cleanCutPct - safeThresh)),
     0,
     72,
   ), 1);
@@ -227,7 +249,7 @@ export function evaluateSleeperBreakout({
     };
   }
 
-  const wave = buildSleeperSchedule(seed).find((w) => w.monthIdx === m);
+  const wave = buildSleeperSchedule(seed, isFashion).find((w) => w.monthIdx === m);
   if (!wave) {
     return {
       occurred: false,
@@ -291,7 +313,12 @@ export function evaluatePortfolioPolicy({
   seed = null,
   monthIdx = 0,
   scenarioId = 'balanced_year',
+  domainId = 'consumer_goods',
 } = {}) {
+  const isFashion = domainId === 'fashion_house';
+  const baseSkuCount = isFashion ? FASHION_BASE_SKU_COUNT : BASE_SKU_COUNT;
+  const paretoLabel = isFashion ? '90/10' : '80/20';
+
   const cleanPrior = round(clamp(Number(priorCommittedCutPct ?? 0), 0, 35), 2);
   const minAllowedTailCutPct = Math.max(0, round(cleanPrior - SKU_REINTRO_MAX_PCT_PER_MO, 2));
   const rawCutPct = round(clamp(Number(tailCutPct ?? 0), 0, 35), 2);
@@ -299,14 +326,14 @@ export function evaluatePortfolioPolicy({
   const reintroPct = Math.max(0, round(cleanPrior - cleanCutPct, 2));
   const reintroSetupFeeEur = Math.round(reintroPct * SKU_REINTRO_FEE_PER_PCT_EUR);
   const sleeper = evaluateSleeperBreakout({
-    seed, monthIdx, scenarioId, tailCutPct: cleanCutPct, priorCommittedCutPct: cleanPrior,
+    seed, monthIdx, scenarioId, tailCutPct: cleanCutPct, priorCommittedCutPct: cleanPrior, domainId,
   });
   const cleanNpiGate = NPI_GATES.includes(npiGate) ? npiGate : 'full_launch';
   const cleanPrepack = PREPACK_MODES.includes(prepackRatio) ? prepackRatio : 'balanced_packs';
 
   const npiMeta = NPI_CATALOG[cleanNpiGate];
   const prepackMeta = PREPACK_CATALOG[cleanPrepack];
-  const tail = computeTailPoint(cleanCutPct);
+  const tail = computeTailPoint(cleanCutPct, isFashion);
 
   const lostFrac = tail.lostDemandSharePct / 100;
   const convMult = prepackMeta.demandConversionMult;
@@ -331,24 +358,34 @@ export function evaluatePortfolioPolicy({
     adjustedDemandByFamily[fid] = Math.max(0, Math.round(baseUnits * familyDemandMultipliers[fid]));
   }
 
-  const tailSetupRelief = cleanCutPct <= 0 ? 1.0 : 1 + 0.085 * ((cleanCutPct / 35) ** 0.82);
+  const setupCoeff = isFashion ? 0.11 : 0.085;
+  const palletCoeff = isFashion ? 0.15 : 0.11;
+  const wapeCoeff = isFashion ? -1.55 : -1.15;
+  const liqCoeff = isFashion ? 0.24 : 0.16;
+  const optLow = isFashion ? 18 : 12;
+  const optHigh = isFashion ? 30 : 20;
+
+  const tailSetupRelief = cleanCutPct <= 0 ? 1.0 : 1 + setupCoeff * ((cleanCutPct / 35) ** 0.82);
   const npiSetupRelief = NPI_CATALOG.full_launch.changeoverLoadMult / npiMeta.changeoverLoadMult;
   const factoryCapReliefMult = round(tailSetupRelief * npiSetupRelief, 4);
-  const palletCapReliefMult = cleanCutPct <= 0 ? 1.0 : round(1 + 0.11 * ((cleanCutPct / 35) ** 0.85), 4);
+  const palletCapReliefMult = cleanCutPct <= 0 ? 1.0 : round(1 + palletCoeff * ((cleanCutPct / 35) ** 0.85), 4);
 
-  const wapeDeltaPp = cleanCutPct <= 0 ? 0 : round(-1.15 * ((cleanCutPct / 35) ** 0.78), 2);
-  const tailLiqRelief = cleanCutPct <= 0 ? 1.0 : 1 - 0.16 * ((cleanCutPct / 35) ** 0.85);
+  const wapeDeltaPp = cleanCutPct <= 0 ? 0 : round(wapeCoeff * ((cleanCutPct / 35) ** 0.78), 2);
+  const tailLiqRelief = cleanCutPct <= 0 ? 1.0 : 1 - liqCoeff * ((cleanCutPct / 35) ** 0.85);
   const liquidationRiskMult = round(npiMeta.liquidationRiskMult * tailLiqRelief, 4);
 
-  const assortmentPenalty = cleanCutPct <= 20 ? 0 : -5.5 * (((cleanCutPct - 20) / 15) ** 1.35);
+  const assortmentPenalty = cleanCutPct <= optHigh
+    ? 0
+    : -5.5 * (((cleanCutPct - optHigh) / (isFashion ? 10 : 15)) ** 1.35);
   const trustDelta = round(npiMeta.trustDelta + assortmentPenalty, 2);
-  const sweetSpotStatus = cleanCutPct < 12 ? 'under_pruned' : cleanCutPct <= 20 ? 'optimal_zone' : 'over_pruned';
+  const sweetSpotStatus = cleanCutPct < optLow ? 'under_pruned' : cleanCutPct <= optHigh ? 'optimal_zone' : 'over_pruned';
 
   const monthlyUnits = resolveMonthlyUnits(baseDemandByFamily);
-  const unitTailContributionEur = 20.4 + npiMeta.aspMixDeltaEur * 0.4;
+  const unitTailContributionEur = (isFashion ? 24.5 : 20.4) + npiMeta.aspMixDeltaEur * 0.4;
+  const carryMaxEur = isFashion ? 14_000 : 8_000;
   const paretoCurve = PARETO_CUT_POINTS.map((cutPct) => {
-    const pt = computeTailPoint(cutPct);
-    const deadStockCarrySavedEur = 8_000 * pt.complexityFrac;
+    const pt = computeTailPoint(cutPct, isFashion);
+    const deadStockCarrySavedEur = carryMaxEur * pt.complexityFrac;
     const lostMarginEur = (pt.lostDemandSharePct / 100) * monthlyUnits * unitTailContributionEur;
     return {
       cutPct,
@@ -356,11 +393,13 @@ export function evaluatePortfolioPolicy({
       revRetainedPct: round(pt.netDemandRetentionMult * 100, 2),
       complexitySavedPct: round(pt.complexityFrac * 100, 1),
       netMonthlyValueEur: Math.round(pt.complexityCostSavedEur + deadStockCarrySavedEur - lostMarginEur),
-      isOptimalZone: cutPct >= 12 && cutPct <= 20,
+      isOptimalZone: cutPct >= optLow && cutPct <= optHigh,
     };
   });
 
   return {
+    baseSkuCount,
+    paretoLabel,
     tailCutPct: cleanCutPct,
     priorCommittedCutPct: cleanPrior,
     minAllowedTailCutPct,

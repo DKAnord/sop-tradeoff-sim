@@ -137,12 +137,13 @@ export function createSessionStore(scenarios, { storage } = {}) {
 }
 
 /**
- * Format a compact month status label (e.g. "Mar" or "Done").
+ * Format a compact month status label (e.g. "Mar" / "Aug" or "Done").
  */
 export function formatRunMonthLabel(game) {
   if (!game) return 'Jan';
   if (game.finished) return 'Done';
-  return MONTH_NAMES[Math.max(0, Math.min(11, game.monthIndex))] || 'Jan';
+  const names = game.monthNames || MONTH_NAMES;
+  return names[Math.max(0, Math.min(11, game.monthIndex))] || 'Jan';
 }
 
 export const parseValidSeed = (raw) => {
@@ -172,6 +173,7 @@ export function resolveClosedMonthResults(game, lastMonthResult = null) {
   let bCum = 0;
   const pSeries = [];
   const bSeries = [];
+  const mNames = game?.monthNames || MONTH_NAMES;
   for (let m = 0; m < pLog.length; m += 1) {
     const pRow = pLog[m];
     const bRow = bLog[m] || pRow;
@@ -182,14 +184,14 @@ export function resolveClosedMonthResults(game, lastMonthResult = null) {
     if (!byIdx.has(m)) {
       const dec = dLog[m] || { id: pRow.decId || `DEC-${String(m + 1).padStart(2, '0')}`, status: pRow.status || 'ON_TARGET', note: '' };
       byIdx.set(m, {
-        monthIdx: m, monthLabel: MONTH_NAMES[m], player: pRow, bot: bRow, decisionPostMortem: dec,
+        monthIdx: m, monthLabel: mNames[m], player: pRow, bot: bRow, decisionPostMortem: dec,
         vintageSummary: game?.human?.vintage ? summarizeVintageMetrics(game.human.vintage) : null,
         salesTotal: pRow.consensusTotal, planEbtEur: dec.projectedEbtEur ?? pRow.ebtEur,
         ebtDeltaVsPlanEur: dec.deltaEbtEur ?? 0, ebtDeltaVsBotEur: pRow.ebtEur - bRow.ebtEur,
         stockoutUnits: 0, liquidatedUnits: 0, trustBefore: pRow.trust ?? 72,
         salesWeightPct: dec.salesWeightPct ?? 40, autoDebias: Boolean(pRow.autoDebias),
         cumPlayerEbtSeries: [...pSeries], cumBotEbtSeries: [...bSeries],
-        nextMonthLabel: m >= 11 ? null : MONTH_NAMES[m + 1], isFinalMonth: m >= 11,
+        nextMonthLabel: m >= 11 ? null : mNames[m + 1], isFinalMonth: m >= 11,
       });
     }
   }
@@ -254,20 +256,25 @@ export function buildRiskRadarPillHtml(game) {
 }
 
 export function buildMonthTrackHtml(game) {
-  const pips = MONTH_NAMES.map((label, idx) => {
+  const names = game?.monthNames || MONTH_NAMES;
+  const isFashion = game?.domainId === 'fashion_house';
+  const pips = names.map((label, idx) => {
+    const isGate = isFashion ? (idx === 5 || idx === 11) : (idx === 10 || idx === 11);
+    const gateCls = isGate ? ' is-clearance-gate' : '';
+    const gateNote = isGate ? (isFashion ? ' · Clearance Gate' : ' · Peak Close') : '';
     if (idx < game.monthIndex) {
       const hadShock = Boolean(game.scenario.shocksByMonth?.[idx]);
-      return `<button type="button" class="month-pip is-done${hadShock ? ' is-shock' : ''}" data-open-month="${idx}" title="Click to inspect ${label} closing breakdown" aria-label="Inspect ${label} closing recap">${label}</button>`;
+      return `<button type="button" class="month-pip is-done${hadShock ? ' is-shock' : ''}${gateCls}" data-open-month="${idx}" title="Click to inspect ${label} closing breakdown${gateNote}" aria-label="Inspect ${label} closing recap${gateNote}">${label}</button>`;
     }
     if (idx === game.monthIndex) {
       const hasShockNow = Boolean(game.scenario.shocksByMonth?.[idx]);
-      return `<div class="month-pip is-current${hasShockNow ? ' is-shock' : ''}" title="${label}${hasShockNow ? ' — Shock event' : ''}" aria-label="${label} (current${hasShockNow ? ', shock event' : ''})">${label}</div>`;
+      return `<div class="month-pip is-current${hasShockNow ? ' is-shock' : ''}${gateCls}" title="${label}${hasShockNow ? ' — Shock event' : ''}${gateNote}" aria-label="${label} (current${hasShockNow ? ', shock event' : ''}${gateNote})">${label}</div>`;
     }
     const rp = game.scenario.monthlyRiskProfile?.[idx];
     const hiCls = rp?.riskLevel === 'high' ? ' is-high-risk' : '';
-    const title = rp ? `${label} — ${Math.round(rp.riskPct)}% disruption risk (${rp.primaryThreat})` : label;
-    const aria = rp ? `${label} (upcoming, ${Math.round(rp.riskPct)}% disruption risk)` : `${label} (upcoming)`;
-    return `<div class="month-pip${hiCls}" title="${escapeHtml(title)}" aria-label="${escapeHtml(aria)}">${label}</div>`;
+    const title = rp ? `${label} — ${Math.round(rp.riskPct)}% disruption risk (${rp.primaryThreat})${gateNote}` : `${label}${gateNote}`;
+    const aria = rp ? `${label} (upcoming, ${Math.round(rp.riskPct)}% disruption risk${gateNote})` : `${label} (upcoming${gateNote})`;
+    return `<div class="month-pip${hiCls}${gateCls}" title="${escapeHtml(title)}" aria-label="${escapeHtml(aria)}">${label}</div>`;
   }).join('');
   return `<div class="month-track" aria-label="12 month progress">${pips}</div>`;
 }
@@ -301,7 +308,7 @@ export function bindMetaBarEvents(rootEl, ui, {
     const parsed = e.target.validity?.badInput ? null : parseValidSeed(e.target.value);
     if (parsed === null) { e.target.value = String(ui.seed); setSeedErr(`Enter integer 1–99,999 (kept ${ui.seed}).`); return; }
     if (parsed === ui.seed) return;
-    if (hasMidRunProgress() && !window.confirm(`Start a new run with seed ${parsed}? Your saved progress in ${MONTH_NAMES[ui.game.monthIndex]} will reset.`)) {
+    if (hasMidRunProgress() && !window.confirm(`Start a new run with seed ${parsed}? Your saved progress in ${formatRunMonthLabel(ui.game)} will reset.`)) {
       e.target.value = String(ui.seed);
       return;
     }

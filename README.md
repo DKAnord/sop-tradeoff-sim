@@ -69,6 +69,19 @@ ChainCraft pairs its executive S&OP loop with transparent, simulation-verified f
 
 ---
 
+## Multi-Brand Fashion House IBP Mode & Workshop Label Packs (v11)
+
+Switch between the baseline **Consumer Goods** model and **Multi-Brand Fashion House** right from the Begin Game launchpad (keeping Consumer Goods untouched):
+
+- **Fiscal Calendar & Assortment Scale:** `Aug–Jul` fiscal year with dual **Autumn/Winter (AW)** and **Spring/Summer (SS)** peaks, **`100,000` SKUs** following a **`90/10` Pareto tail**, and **3 autonomous brand houses** (*Core Denim*, *Main Wholesale*, and *Fast-Trend*).
+- **Automated Hub vs. Manual Overflow Physics:** Proactive pre-staging into the Manual Overflow Site runs at **`4.0×`** unit handling cost, whereas reactive overflow triggered inside an Automated Hub wave bind incurs an extra **`1.5×` double-handling penalty (`6.0×` effective auto cost)**.
+- **SS Non-Mover Storage & Weather Cliff:** Unsold AW stock rolls into SS non-mover racking that eats manual overflow capacity, while weather shifts and late-arrival cliffs create sudden markdown pressure unless cleared early (`0% / 15% / 30% / 50%` proactive clearance).
+- **High-Margin Speed Illusion:** Stage 6 contrasts **Brand Face-Value Gross Margin** (~62%) against **True All-In IBP Net Margin** after express air freight, Scope 3 carbon charges, reactive overflow double-handling, and end-of-season clearance leakage.
+- **Decoupled Planning → IBP Role-Play:** Runs **Act I (AW Aug–Jan — Decoupled Planning)** → **Act II (SS Feb–Jul — Integrated IBP Control Tower)** with dedicated fashion controls (`proactiveOffloadPct` and `skuClearancePct`).
+- **Zero-Dependency Client-Side Workshop Label Packs (`#pack=`):** Customize display labels for organization title, hubs, brands, and role-play seats via an in-browser JSON modal saved locally in `localStorage` and optionally embedded into QR / invite URLs as `#pack=<base64url>` — zero server storage, zero build step, and zero private names in the repo.
+
+---
+
 ## Core Physics & Mathematical Invariants
 
 ```mermaid

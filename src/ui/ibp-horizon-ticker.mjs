@@ -299,7 +299,7 @@ function buildTickerItemsInnerHtml(preview, dctx) {
 }
 
 export function buildStickyStageTickerHtml(game, preview, dctx, stageNum, stages, turnLocked) {
-  const mName = MONTH_NAMES[game.monthIndex] || 'Month', nextStage = stages?.find((s) => s.num === stageNum + 1);
+  const mName = game?.monthNames?.[game.monthIndex] || MONTH_NAMES[game.monthIndex] || 'Month', nextStage = stages?.find((s) => s.num === stageNum + 1);
   const nextLbl = nextStage ? `Next: ${nextStage.title} →` : 'Next →';
   const commitLbl = turnLocked ? '✓ Locked In' : `Commit ${mName} →`;
   const commitCls = stageNum === 6 ? 'btn btn-primary' : 'btn btn-sm btn-cobalt';

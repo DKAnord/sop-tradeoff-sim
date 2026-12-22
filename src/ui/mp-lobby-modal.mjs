@@ -3,7 +3,7 @@
  * Pure ESM modal dialog supporting Disconnected Host/Join forms, Arena Rosters, and 5-Seat Role-Play Tables.
  */
 
-import { SCENARIOS, rollFreshRunSeed } from '../engine/shocks.mjs';
+import { ALL_SCENARIOS, SCENARIOS, getScenariosForDomain, rollFreshRunSeed } from '../engine/shocks.mjs';
 import { SEAT_IDS } from '../engine/roleplay-silos.mjs';
 import { parseValidSeed } from './run-sessions.mjs';
 import { iconSvg } from './icons.mjs';
@@ -41,7 +41,7 @@ function safeQrHtml(inviteUrl, roomCode) {
 function ensureDraft(hostEl, ctx) {
   const cleanPrefill = String(ctx.prefillCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
   const dc = ctx.draftConfig || {}, baseScId = dc.scenarioId || ctx.scenarioId || SCENARIOS[0].id;
-  const baseSc = SCENARIOS.find((s) => s.id === baseScId) || SCENARIOS[0];
+  const baseSc = ALL_SCENARIOS.find((s) => s.id === baseScId) || SCENARIOS[0];
   const baseSeed = parseValidSeed(dc.seed ?? ctx.seed) ?? baseSc.defaultSeed;
   const prev = hostEl._mpDraft;
 
@@ -75,7 +75,7 @@ function formatPlayerLobbyStatus(p, room) {
 function buildDisconnectedHtml(draft, ctx) {
   const isHostTab = draft.tab !== 'join', isConnecting = ctx.status === 'connecting', isRoleplay = draft.matchType === 'roleplay';
   const errMsg = ctx.error || draft.localError || '';
-  const activeSc = SCENARIOS.find((s) => s.id === draft.scenarioId) || SCENARIOS[0];
+  const activeSc = ALL_SCENARIOS.find((s) => s.id === draft.scenarioId) || SCENARIOS[0];
   const isRace = !isRoleplay && draft.paceMode === 'race';
   const errorHtml = errMsg ? `<div class="mp-error-banner" id="mp-error-banner" role="alert">${iconSvg('alert', 16)}<span>${escapeHtml(errMsg)}</span></div>` : '';
   const tabsHtml = `<div class="mp-tabs" role="tablist" aria-label="Multiplayer mode"><button type="button" class="mp-tab-btn${isHostTab ? ' is-active' : ''}" id="mp-tab-host" role="tab" aria-selected="${isHostTab}" data-mp-tab="host">${iconSvg('network', 15)} <span>Host Live Game</span></button><button type="button" class="mp-tab-btn${!isHostTab ? ' is-active' : ''}" id="mp-tab-join" role="tab" aria-selected="${!isHostTab}" data-mp-tab="join">${iconSvg('users', 15)} <span>Join with Code</span></button></div>`;
@@ -90,10 +90,8 @@ function buildDisconnectedHtml(draft, ctx) {
       </form>`;
   }
 
-  const scPillsHtml = SCENARIOS.map((sc) => {
-    const act = sc.id === draft.scenarioId;
-    return `<button type="button" class="pill-btn${act ? ' is-active' : ''}" data-mp-scenario="${escapeHtml(sc.id)}" aria-pressed="${act}" title="${escapeHtml(sc.subtitle)}">${escapeHtml(sc.name)}</button>`;
-  }).join('');
+  const renderScOpts = (list) => list.map((sc) => `<option value="${escapeHtml(sc.id)}"${sc.id === draft.scenarioId ? ' selected' : ''}>${escapeHtml(sc.name)} (${escapeHtml(sc.difficulty)})</option>`).join('');
+  const scSelectHtml = `<select id="mp-scenario-select" class="field-select" aria-label="Scenario"><optgroup label="Consumer Goods">${renderScOpts(getScenariosForDomain('consumer_goods'))}</optgroup><optgroup label="Multi-Brand Fashion House">${renderScOpts(getScenariosForDomain('fashion_house'))}</optgroup></select>`;
   const timerBtnsHtml = TIMER_OPTIONS.map((t) => {
     const act = !isRace && draft.timerSec === t.sec;
     return `<button type="button" class="pill-btn mp-timer-btn${act ? ' is-active' : ''}" data-mp-timer="${t.sec}" aria-pressed="${act}"${isRace ? ' disabled' : ''}>${t.label}</button>`;
@@ -120,7 +118,7 @@ function buildDisconnectedHtml(draft, ctx) {
         <div class="mp-field mp-field-grow"><label class="mp-label" for="mp-host-name">Your Display Name</label><input id="mp-host-name" class="field-input mp-text-input" type="text" maxlength="24" autocomplete="nickname" placeholder="e.g. Sofia (Commercial)" value="${escapeHtml(draft.hostName)}" /></div>
         <div class="mp-field"><label class="mp-label" for="mp-seed-input">Shared Seed</label><div class="mp-seed-controls"><input id="mp-seed-input" class="field-input field-input-seed tabular" type="number" min="1" max="99999" step="1" inputmode="numeric" value="${escapeHtml(String(draft.seed))}" /><button type="button" class="btn btn-sm" id="mp-roll-seed">${iconSvg('spark', 14)} Roll Fresh Odds</button></div></div>
       </div>
-      <div class="mp-field"><span class="mp-label">Scenario <span class="mp-label-sub">(${escapeHtml(activeSc.difficulty)} · ${escapeHtml(activeSc.subtitle)})</span></span><div class="mp-pill-row" role="group" aria-label="Scenario">${scPillsHtml}</div></div>
+      <div class="mp-field"><label class="mp-label" for="mp-scenario-select">Scenario <span class="mp-label-sub">(${escapeHtml(activeSc.difficulty)} · ${escapeHtml(activeSc.subtitle)})</span></label>${scSelectHtml}</div>
       ${isRoleplay ? buildRoleplayHostOptionsHtml(draft) : ''}${arenaRulesHtml}
       <div class="mp-field"><span class="mp-label">Turn Timer <span class="mp-label-sub">${isRace ? '(Untimed in Free-Pace Race)' : '(Sync turn deadline)'}</span></span><div class="mp-pill-row" role="group" aria-label="Turn timer">${timerBtnsHtml}</div></div>
       <div class="mp-form-actions">${soloReturnBtn}${soloStartBtn}<button type="submit" class="btn btn-primary btn-lg mp-submit-btn" id="mp-create-submit"${isConnecting ? ' disabled' : ''}>${escapeHtml(getHostSubmitButtonLabel(draft, isConnecting))}</button></div>
@@ -131,7 +129,7 @@ function buildConnectedLobbyHtml(hostEl, room, ctx) {
   const selfId = ctx.playerId || ctx.selfId || '', isHost = Boolean(ctx.isHost ?? (selfId && room.hostPlayerId === selfId));
   const players = Array.isArray(room.players) ? room.players : [], cfg = room.config || {};
   const isRoleplay = cfg.matchType === 'roleplay', isSync = isRoleplay || (cfg.paceMode || 'sync') === 'sync';
-  const scName = SCENARIOS.find((s) => s.id === cfg.scenarioId)?.name || cfg.scenarioId || 'Balanced Year';
+  const scName = ALL_SCENARIOS.find((s) => s.id === cfg.scenarioId)?.name || cfg.scenarioId || 'Balanced Year';
   const timerTxt = isSync && Number(cfg.timerSec) > 0 ? `${Number(cfg.timerSec)}s Timer` : 'Untimed';
   const fogTxt = cfg.fogMode === 'siloed' ? 'Siloed Fog' : cfg.fogMode === 'integrated' ? 'Control Tower' : 'Workshop Arc';
   const depthTxt = cfg.depthRule === 'simple' ? 'Executive Simple Only' : 'Simple or 6-Stage';
@@ -146,6 +144,9 @@ function buildConnectedLobbyHtml(hostEl, room, ctx) {
   const errorHtml = ctx.error ? `<div class="mp-error-banner" id="mp-error-banner" role="alert">${iconSvg('alert', 16)}<span>${escapeHtml(ctx.error)}</span></div>` : '';
   const inviteUrl = ctx.inviteUrl || fallbackInviteUrl(room.roomCode);
   const isCopied = (hostEl._mpCopiedUntil || 0) > Date.now();
+  const packToggleHtml = ctx.activePack
+    ? `<label class="mp-pack-include" for="mp-include-pack"><input id="mp-include-pack" type="checkbox"${ctx.includePackInInvite !== false ? ' checked' : ''} /><span>Include Workshop Pack in QR / Invite Link</span></label>`
+    : '';
 
   let rosterBodyHtml = '';
   if (isRoleplay) {
@@ -180,6 +181,7 @@ function buildConnectedLobbyHtml(hostEl, room, ctx) {
         <div class="mp-big-code mp-mono tabular" id="mp-room-code-display">${escapeHtml(room.roomCode)}</div>
         <button type="button" class="btn ${isCopied ? 'is-adopted' : 'btn-cobalt'} mp-copy-btn" id="mp-copy-link">${isCopied ? '✓ Link Copied' : 'Copy Invite Link'}</button>
         <div class="mp-qr-frame">${safeQrHtml(inviteUrl, room.roomCode)}</div>
+        ${packToggleHtml}
         <p class="mp-qr-caption">Scan with phone camera to join on the same seed</p>
       </section>
       <section class="mp-roster-card" aria-label="${isRoleplay ? '5-seat functional round table' : 'Connected players'}">${rosterBodyHtml}</section>
@@ -222,7 +224,7 @@ export function renderMpLobbyModal(hostEl, ctx = {}) {
   const onKeyDown = (e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); requestClose(); return; }
     if (e.key === 'Tab' && sheet) {
-      const focusables = [...sheet.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+      const focusables = [...sheet.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')];
       if (!focusables.length) return;
       const first = focusables[0], last = focusables[focusables.length - 1];
       if (e.shiftKey && (document.activeElement === first || document.activeElement === sheet)) { e.preventDefault(); last.focus(); }
@@ -273,10 +275,10 @@ export function renderMpLobbyModal(hostEl, ctx = {}) {
     hostEl.querySelector('#mp-roll-seed')?.addEventListener('click', () => {
       draft.seed = rollFreshRunSeed(parseValidSeed(draft.seed) ?? 2026); draft.seedTouched = true; draft.localError = ''; rerender('mp-roll-seed');
     });
-    hostEl.querySelectorAll('[data-mp-scenario]').forEach((btn) => btn.addEventListener('click', () => {
-      const sc = SCENARIOS.find((s) => s.id === btn.dataset.mpScenario) || SCENARIOS[0];
-      draft.scenarioId = sc.id; if (!draft.seedTouched) draft.seed = sc.defaultSeed; rerender();
-    }));
+    hostEl.querySelector('#mp-scenario-select')?.addEventListener('change', (e) => {
+      const sc = ALL_SCENARIOS.find((s) => s.id === e.target.value) || SCENARIOS[0];
+      draft.scenarioId = sc.id; if (!draft.seedTouched) draft.seed = sc.defaultSeed; rerender('mp-scenario-select');
+    });
     hostEl.querySelectorAll('[data-mp-pace]').forEach((btn) => btn.addEventListener('click', () => { draft.paceMode = btn.dataset.mpPace === 'race' ? 'race' : 'sync'; rerender(); }));
     hostEl.querySelectorAll('[data-mp-depth]').forEach((btn) => btn.addEventListener('click', () => { draft.depthRule = btn.dataset.mpDepth === 'simple' ? 'simple' : 'any'; rerender(); }));
     hostEl.querySelectorAll('[data-mp-timer]').forEach((btn) => btn.addEventListener('click', () => { draft.timerSec = Number(btn.dataset.mpTimer) || 0; rerender(); }));
@@ -306,6 +308,9 @@ export function renderMpLobbyModal(hostEl, ctx = {}) {
       btn.textContent = '✓ Link Copied'; btn.classList.add('is-adopted'); btn.classList.remove('btn-cobalt');
       if (copyTimer) clearTimeout(copyTimer);
       copyTimer = setTimeout(() => { if (hostEl.contains(btn)) { btn.textContent = 'Copy Invite Link'; btn.classList.remove('is-adopted'); btn.classList.add('btn-cobalt'); } }, 2000);
+    });
+    hostEl.querySelector('#mp-include-pack')?.addEventListener('change', (e) => {
+      ctx.onToggleIncludePack?.(Boolean(e.target.checked));
     });
     hostEl.querySelectorAll('[data-rp-claim]').forEach((b) => b.addEventListener('click', () => ctx.onClaimSeat?.(b.dataset.rpClaim, 'claim')));
     hostEl.querySelectorAll('[data-rp-release]').forEach((b) => b.addEventListener('click', () => ctx.onClaimSeat?.(b.dataset.rpRelease, 'release')));

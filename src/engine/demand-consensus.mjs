@@ -4,6 +4,8 @@
  * auto-debiasing governance, and Commercial Trust dynamics.
  */
 import { FAMILY_BY_ID, FAMILY_IDS, STAKEHOLDERS } from './catalog.mjs';
+import { getDomainPack } from './domain-packs.mjs';
+import { resolvePackLabel } from './label-pack.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 
 const RATIONALES = Object.freeze({
@@ -24,6 +26,24 @@ const RATIONALES = Object.freeze({
   }),
 });
 
+const FASHION_RATIONALES = Object.freeze({
+  sales_vp: Object.freeze({
+    strong: 'Tier-1 doors locked committed pre-orders on fast-trend hero capsules.',
+    mixed: 'Showroom buzz on AW/SS trend drops; pending confirmed reorder velocity.',
+    weak: 'Brand optimism ahead of seasonal launch window; thin sell-through proof.',
+  }),
+  ecom_lead: Object.freeze({
+    strong: 'Wholesale pre-order book and digital sell-through tracking firmly ahead of plan.',
+    mixed: 'Main-collection reorders trending up modestly; weather timing still uncertain.',
+    weak: 'Assumed reorder surge without comparable prior-season cohort data.',
+  }),
+  ka_dir: Object.freeze({
+    strong: 'Key accounts confirmed temporary NOOS replenishment pause for four weeks.',
+    mixed: 'Buyers holding cautious open-to-buy budgets on core denim replenishment.',
+    weak: 'Conservative cushion against brand sell-through targets; no order cuts.',
+  }),
+});
+
 function hashString(str) {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
@@ -36,8 +56,8 @@ function hashString(str) {
 function getShockBias(shock) {
   if (!shock) return { demandLift: 0, kind: 'none' };
   const id = String(shock.id || '');
-  if (id.includes('viral') || id.includes('spike')) return { demandLift: 0.14, kind: 'spike' };
-  if (id.includes('miss') || id.includes('q4')) return { demandLift: -0.10, kind: 'miss' };
+  if (id.includes('viral') || id.includes('spike') || id.includes('wholesale_wave')) return { demandLift: 0.14, kind: 'spike' };
+  if (id.includes('miss') || id.includes('q4') || id.includes('weather_delay') || id.includes('cold_spring')) return { demandLift: -0.10, kind: 'miss' };
   return { demandLift: 0, kind: 'other' };
 }
 
@@ -50,14 +70,24 @@ export function generateSalesInputs({
   scenarioId = 'balanced_year',
   shock = null,
   seed = 2026,
+  domainId = 'consumer_goods',
+  labelPack = null,
 } = {}) {
+  const isFashion = domainId === 'fashion_house';
+  const pack = isFashion ? getDomainPack('fashion_house') : null;
+  const stakeholders = isFashion ? pack.stakeholders : STAKEHOLDERS;
+  const famMap = isFashion ? Object.fromEntries(pack.families.map((f) => [f.id, f])) : FAMILY_BY_ID;
+  const rationales = isFashion ? FASHION_RATIONALES : RATIONALES;
   const m = ((Math.trunc(monthIdx) % 12) + 12) % 12;
   const comboSeed = (Math.trunc(seed) ^ Math.imul(m + 1, 2654435761) ^ hashString(`${scenarioId}:${shock?.id || ''}`)) >>> 0;
   const rng = createRng(comboSeed);
   const shockInfo = getShockBias(shock);
 
-  const proposals = STAKEHOLDERS.map((person) => {
-    const family = FAMILY_BY_ID[person.familyId];
+  const proposals = stakeholders.map((person) => {
+    const family = famMap[person.familyId];
+    const familyName = isFashion
+      ? resolvePackLabel(labelPack, `brands.${person.familyId}`, family.name)
+      : family.name;
     const statUnits = Math.max(0, Math.round(Number(statByFamily[person.familyId] ?? 0)));
     const roll = rng();
 
@@ -66,25 +96,25 @@ export function generateSalesInputs({
     let trueSignalPct;
 
     if (person.id === 'sales_vp') {
-      // Chronically optimistic (+12.5% historical bias), rarely strong evidence.
+      // Chronically optimistic (CG +12.5% / Fashion +14.0% historical bias), rarely strong evidence.
       evidenceQuality = shockInfo.kind === 'spike' && roll > 0.45 ? 'mixed' : roll > 0.78 ? 'mixed' : 'weak';
-      const baseOpt = 15 + rng() * 9 + shockInfo.demandLift * 45;
+      const baseOpt = (isFashion ? 16.5 : 15) + rng() * 9 + shockInfo.demandLift * 45;
       deltaPct = round(clamp(baseOpt, 4, 34), 1);
       trueSignalPct = evidenceQuality === 'mixed'
         ? round(clamp(deltaPct * 0.45 + shockInfo.demandLift * 25, -8, 18), 1)
         : round(clamp(1.5 + rng() * 3.5 + shockInfo.demandLift * 35, -10, 14), 1);
     } else if (person.id === 'ecom_lead') {
-      // High-FVA D2C operator: predominantly strong, ad-backed real signal.
+      // High-FVA operator (CG +2.8% / Fashion +3.0%): predominantly strong, real signal.
       evidenceQuality = roll > 0.22 ? 'strong' : 'mixed';
-      const lift = 6 + rng() * 9 + shockInfo.demandLift * 55;
+      const lift = (isFashion ? 6.2 : 6) + rng() * 9 + shockInfo.demandLift * 55;
       deltaPct = round(clamp(lift, -6, 28), 1);
       trueSignalPct = evidenceQuality === 'strong'
         ? round(clamp(deltaPct * (0.86 + rng() * 0.14), -8, 26), 1)
         : round(clamp(deltaPct * 0.55 + (rng() - 0.5) * 3, -8, 20), 1);
     } else {
-      // Key Account Lead: cautious sandbagger (-6.5% bias).
+      // Cautious sandbagger (CG -6.5% / Fashion -5.0% bias).
       evidenceQuality = shockInfo.kind === 'miss' && roll > 0.35 ? 'strong' : roll > 0.72 ? 'mixed' : 'weak';
-      const cut = -5.5 - rng() * 4.5 + shockInfo.demandLift * 22;
+      const cut = (isFashion ? -4.0 : -5.5) - rng() * 4.5 + shockInfo.demandLift * 22;
       deltaPct = round(clamp(cut, -16, 6), 1);
       trueSignalPct = evidenceQuality === 'strong'
         ? round(clamp(deltaPct * 0.85, -15, 6), 1)
@@ -98,11 +128,11 @@ export function generateSalesInputs({
       stakeholderId: person.id,
       stakeholderName: person.name,
       familyId: person.familyId,
-      familyName: family.name,
+      familyName,
       statUnits,
       salesUnits,
       deltaPct,
-      rationale: RATIONALES[person.id][evidenceQuality],
+      rationale: rationales[person.id][evidenceQuality],
       evidenceQuality,
       trueSignalPct,
       historicalBiasPct: person.historicalBiasPct,
@@ -168,7 +198,11 @@ export function computeConsensusDemand({
   currentTrust = 70,
   budgetUnits = null,
   blindConsensus = false,
+  domainId = 'consumer_goods',
+  labelPack = null,
 } = {}) {
+  const isFashion = domainId === 'fashion_house';
+  const famMap = isFashion ? Object.fromEntries(getDomainPack('fashion_house').families.map((f) => [f.id, f])) : FAMILY_BY_ID;
   const audited = normalizeAuditedSet(auditedIds);
   const byFamily = Object.fromEntries(proposals.map((p) => [p.familyId, p]));
 
@@ -291,7 +325,8 @@ export function computeConsensusDemand({
   } else if (unDebiasedOptimismUnits > totalStatUnits * 0.025) {
     fvaRiskNote = `Un-debiased optimism inflates Hero/channel plan by +${Math.round(unDebiasedOptimismUnits).toLocaleString('en-US')} units above market signal; markdown risk elevated.`;
   } else if (hasBiasOffsetMasking) {
-    const wf = FAMILY_BY_ID[worstBiasFamilyId]?.name || worstBiasFamilyId;
+    const rawWf = famMap[worstBiasFamilyId]?.name || worstBiasFamilyId;
+    const wf = isFashion ? resolvePackLabel(labelPack, `brands.${worstBiasFamilyId}`, rawWf) : rawWf;
     fvaRiskNote = `Opposing family biases cancel at aggregate level (${biasWarningPct >= 0 ? '+' : ''}${biasWarningPct.toFixed(1)}% net), masking ${wf} (${familyBiasById[worstBiasFamilyId] >= 0 ? '+' : ''}${familyBiasById[worstBiasFamilyId].toFixed(1)}%).`;
   } else if (biasWarningPct < -4) {
     fvaRiskNote = 'Plan sits meaningfully below market signal — verify D2C uplift wasn’t zeroed out.';

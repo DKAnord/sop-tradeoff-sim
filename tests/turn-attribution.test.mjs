@@ -373,3 +373,29 @@ test('Regression (#140): stat_model positive strictly guarantees curWape < naive
   }
 });
 
+test('v11.1: 0/12 counterfactual parity mismatches across non-default CG demandRegime & policyMaturity', () => {
+  const configs = [
+    ['backorder', 'l1_static'],
+    ['backorder', 'l2_error'],
+    ['backorder', 'l3_dynamic'],
+    ['hybrid', 'l2_error'],
+    ['lost_sales', 'l3_dynamic'],
+  ];
+  for (const [demandRegime, policyMaturity] of configs) {
+    let g = createIbpGame({ scenarioId: 'red_sea_crisis', seed: 4041 });
+    for (let m = 0; m < 12; m += 1) {
+      const actorBefore = cloneActor(g.human);
+      const arena = g.currentArena;
+      const shock = getShockForMonth(g.scenario, m);
+      const dec = { ...getDefaultMonthDecision(g), airChasePct: 0, demandRegime, policyMaturity };
+      const cf = simulateCounterfactualMonth(g, m, actorBefore, arena, shock, dec);
+      const { game: ng, monthResult } = commitIbpMonth(g, dec);
+      const p = monthResult.player;
+      assert.ok(Math.abs(cf.ebtEur - p.ebtEur) < 1, `${demandRegime}/${policyMaturity} m=${m} EBT cf=${cf.ebtEur} real=${p.ebtEur}`);
+      assert.ok(Math.abs(cf.co2Tonnes - p.co2Tonnes) < 0.01, `${demandRegime}/${policyMaturity} m=${m} CO2 cf=${cf.co2Tonnes} real=${p.co2Tonnes}`);
+      assert.ok(Math.abs(cf.serviceLevelPct - p.serviceLevelPct) < 0.01, `${demandRegime}/${policyMaturity} m=${m} fill cf=${cf.serviceLevelPct} real=${p.serviceLevelPct}`);
+      g = ng;
+    }
+  }
+});
+

@@ -63,8 +63,13 @@ function interpolateParetoPoint(curve, cutPct) {
 /**
  * Stage 1: 80/20 SKU Assortment Pareto & Complexity Savings Curve SVG (`560×256`).
  */
-export function renderSkuParetoChart(container, portfolio) {
+export function renderSkuParetoChart(container, portfolio, opts = {}) {
   if (!container) return;
+  const isFashion = Boolean(opts?.isFashion || opts?.domainId === 'fashion_house' || portfolio?.paretoLabel === '90/10' || portfolio?.domainId === 'fashion_house');
+  const optLow = isFashion ? 18 : 12;
+  const optHigh = isFashion ? 30 : 20;
+  const optLbl = isFashion ? '18–30%' : '12–20%';
+  const paretoTxt = isFashion ? '90/10' : '80/20';
   const rawCurve = Array.isArray(portfolio?.paretoCurve) ? portfolio.paretoCurve : [];
   if (!rawCurve.length) {
     container.innerHTML = '<div class="chart-empty">Assortment Pareto curve unavailable.</div>';
@@ -104,11 +109,11 @@ export function renderSkuParetoChart(container, portfolio) {
       `<text x="${x.toFixed(1)}" y="${pad.top + plotH + 19}" text-anchor="${anchor}" fill="var(--ink-muted)" font-size="13.5" class="tabular">${xTick}%</text>`;
   }
 
-  const optX1 = sx(12), optX2 = sx(20);
+  const optX1 = sx(optLow), optX2 = sx(optHigh);
   const optBandSvg = `<rect x="${optX1.toFixed(1)}" y="${pad.top}" width="${(optX2 - optX1).toFixed(1)}" height="${plotH}" fill="var(--primary)" fill-opacity="0.12"/>` +
     `<line x1="${optX1.toFixed(1)}" y1="${pad.top}" x2="${optX1.toFixed(1)}" y2="${pad.top + plotH}" stroke="var(--primary)" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="3 3"/>` +
     `<line x1="${optX2.toFixed(1)}" y1="${pad.top}" x2="${optX2.toFixed(1)}" y2="${pad.top + plotH}" stroke="var(--primary)" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="3 3"/>` +
-    `<text x="${((optX1 + optX2) / 2).toFixed(1)}" y="${pad.top + plotH - 8}" text-anchor="middle" fill="var(--primary-ink)" font-size="13.5" font-weight="700">12–20% Optimal</text>`;
+    `<text x="${((optX1 + optX2) / 2).toFixed(1)}" y="${pad.top + plotH - 8}" text-anchor="middle" fill="var(--primary-ink)" font-size="13.5" font-weight="700">${optLbl} Optimal</text>`;
 
   const revPts = curve.map((p) => `${sx(p.cutPct).toFixed(1)},${sy(p.revRetainedPct).toFixed(1)}`).join(' ');
   const compPts = curve.map((p) => `${sx(p.cutPct).toFixed(1)},${sy(p.complexitySavedPct).toFixed(1)}`).join(' ');
@@ -133,8 +138,8 @@ export function renderSkuParetoChart(container, portfolio) {
   const pillX = pinLeftHalf
     ? Math.max(pad.left, Math.min(netX - pillW - 10, pinX - pillW / 2))
     : Math.max(netX + netW + 10, Math.min(W - pad.right - pillW, pinX - pillW / 2));
-  const isOpt = tailCutPct >= 12 && tailCutPct <= 20;
-  const isOver = tailCutPct > 20;
+  const isOpt = tailCutPct >= optLow && tailCutPct <= optHigh;
+  const isOver = tailCutPct > optHigh;
   const pFill = isOpt ? 'var(--primary-soft)' : isOver ? 'var(--crimson-soft)' : 'var(--amber-soft)';
   const pBorder = isOpt ? 'var(--primary-border)' : isOver ? 'var(--crimson-border)' : 'var(--amber-border)';
   const pInk = isOpt ? 'var(--primary-ink)' : isOver ? 'var(--crimson-ink)' : 'var(--amber-ink)';
@@ -144,7 +149,7 @@ export function renderSkuParetoChart(container, portfolio) {
 
   container.innerHTML = `
     <div class="chart-wrap svg-scroll-x">
-      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="80/20 SKU assortment Pareto curve at ${Math.round(tailCutPct)}% tail cut with ${formatUnits(activeSkus)} active SKUs">
+      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${paretoTxt} SKU assortment Pareto curve at ${Math.round(tailCutPct)}% tail cut with ${formatUnits(activeSkus)} active SKUs">
         ${gridSvg}${optBandSvg}
         <polygon points="${compArea}" fill="var(--primary)" fill-opacity="0.06"/>
         <polyline fill="none" stroke="var(--primary)" stroke-width="2.5" stroke-linejoin="round" points="${compPts}"/>
@@ -164,7 +169,7 @@ export function renderSkuParetoChart(container, portfolio) {
     <div class="chart-legend">
       <span class="legend-item"><span class="legend-swatch is-line" style="background:var(--cobalt)"></span>Revenue Retained %</span>
       <span class="legend-item"><span class="legend-swatch is-line" style="background:var(--primary)"></span>Complexity / Setup Saved %</span>
-      <span class="legend-item"><span class="legend-swatch" style="background:var(--primary-soft);border:1px solid var(--primary-border)"></span>Optimal Zone (12–20%)</span>
+      <span class="legend-item"><span class="legend-swatch" style="background:var(--primary-soft);border:1px solid var(--primary-border)"></span>Optimal Zone (${optLbl})</span>
       <span class="legend-item"><span class="legend-swatch is-dashed" style="border-top-color:var(--amber)"></span>Active Cut Pin</span>
     </div>`;
   bindTooltip(container);

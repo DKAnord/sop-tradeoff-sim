@@ -4,8 +4,11 @@
  */
 
 import { MONTH_NAMES } from '../engine/ibp-cycle.mjs';
+import { FASHION_MONTH_NAMES, isFashionScenario } from '../engine/domain-packs.mjs';
 import { iconSvg } from './icons.mjs';
 import { escapeHtml, formatCompactEur, formatPct, formatSignedEur, formatTons } from './format.mjs';
+
+const monthNamesForRoom = (room) => (isFashionScenario(room?.config?.scenarioId) ? FASHION_MONTH_NAMES : MONTH_NAMES);
 
 const PODIUM_TIERS = [
   { title: '#1 Champion', cls: 'is-gold' },
@@ -81,9 +84,10 @@ function formatPlayerProgress(p, room) {
   if (p.finished || mDone >= 12 || room.phase === 'finished') return { text: 'Finished (12/12)', cls: 'badge-good' };
   if (room.config?.paceMode !== 'race') {
     const cur = Math.min(11, Math.max(0, Number(room.currentMonth) || 0));
+    const mName = monthNamesForRoom(room)[cur] || 'Jan';
     return p.readyForCurrentMonth
-      ? { text: `${MONTH_NAMES[cur]} Locked ✓`, cls: 'badge-good' }
-      : { text: `Planning ${MONTH_NAMES[cur]}`, cls: 'badge-cobalt' };
+      ? { text: `${mName} Locked ✓`, cls: 'badge-good' }
+      : { text: `Planning ${mName}`, cls: 'badge-cobalt' };
   }
   return { text: `Month ${Math.min(12, mDone + 1)} / 12`, cls: 'badge-cobalt' };
 }
@@ -196,7 +200,7 @@ export function buildMpArenaBarHtml(
   const myRank = meIdx >= 0 ? meIdx + 1 : 1;
 
   const curMonthIdx = Math.min(11, Math.max(0, Number(room.currentMonth) || 0));
-  const monthLabel = MONTH_NAMES[curMonthIdx] || 'Jan';
+  const monthLabel = monthNamesForRoom(room)[curMonthIdx] || 'Jan';
   const paceLabel = isSync ? (room.phase === 'finished' ? 'Sync · Finished' : `Sync · ${monthLabel}`) : 'Live Race';
 
   const connectedPool = players.filter((p) => p.connected !== false);

@@ -8,6 +8,8 @@ import { FAMILIES, FAMILY_IDS } from './catalog.mjs';
 import { evaluateMultiConstraints } from './constraints-lp.mjs';
 import { ALLOCATION_POLICY_CATALOG, allocateCustomerSupply } from './customer-cts.mjs';
 import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
+import { getDomainPack, resolveDomainId } from './domain-packs.mjs';
+import { evaluateFashionFlow } from './fashion-physics.mjs';
 import { runForecastArena } from './forecast-models.mjs';
 import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow, sumFamilyUnits } from './game-eval.mjs';
 import { applyPortfolioDemand, computeUnifiedTrust, isNeutralPortfolio, normalizeDecision, resolveRealizedDemand, scaleFamilyMap } from './ibp-helpers.mjs';
@@ -16,7 +18,10 @@ import { clamp, round } from './rng.mjs';
 import { getScenario, getShockForMonth } from './shocks.mjs';
 import { evaluateSupplyConstraints } from './supply-network.mjs';
 
-const NEUTRAL_PORTFOLIO = Object.freeze(evaluatePortfolioPolicy());
+const NEUTRAL_PORTFOLIO_BY_DOMAIN = Object.freeze({
+  consumer_goods: Object.freeze(evaluatePortfolioPolicy({ domainId: 'consumer_goods' })),
+  fashion_house: Object.freeze(evaluatePortfolioPolicy({ domainId: 'fashion_house' })),
+});
 const OPS_LABELS = Object.freeze({ overtime_3pl: 'Approve Overtime & 3PL Overflow', air_nearshore: 'Activate Air-Chase & Nearshore Flex', rebalance_smooth: 'Rebalance Hubs & Pull-Forward Peak', ration_defer: 'Ration Wholesale & Defer Promo' });
 const RELIEF_OPS_IDS = Object.freeze(['overtime_3pl', 'rebalance_smooth', 'air_nearshore']);
 const FAIR_NO_SHORTAGE = Object.freeze({
@@ -41,9 +46,9 @@ const allocOrFastFair = (totalDemandUnits, constrainedSupplyUnits, policy, custo
   policy === 'fair_share' && constrainedSupplyUnits >= totalDemandUnits ? FAIR_NO_SHORTAGE : allocateCustomerSupply({ totalDemandUnits, constrainedSupplyUnits, policy, customPriorities, portfolioMeta })
 );
 
-function evalForecastFit(predByFam, actualByFam) {
+function evalForecastFit(predByFam, actualByFam, fams = FAMILIES) {
   let absErr = 0, signedErr = 0, actSum = 0, errorCostEur = 0;
-  for (const fam of FAMILIES) {
+  for (const fam of fams) {
     const p = Math.max(0, Math.round(Number(predByFam?.[fam.id]) || 0)), a = Math.max(0, Math.round(Number(actualByFam?.[fam.id]) || 0));
     absErr += Math.abs(p - a); signedErr += p - a; actSum += a;
     errorCostEur += Math.max(0, p - a) * fam.cogsEur * fam.markdownLoss + Math.max(0, a - p) * (fam.aspEur - fam.cogsEur) * 0.65;
@@ -65,39 +70,49 @@ function computeShockCarryoverEur(s, monthIdx, maxLeadDays, maxOptionCarbon) {
 export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, shock, candidateDecision, cache = null, preNormalized = false) {
   const m = clamp(Math.trunc(Number(monthIdx ?? game?.monthIndex ?? 0)), 0, 11);
   const scenario = game?.scenario || getScenario('balanced_year');
+  const domainId = game?.domainId || resolveDomainId({ scenarioId: scenario.id });
+  const isFashion = domainId === 'fashion_house';
+  const pack = getDomainPack(domainId);
+  const unitCogsEur = isFashion ? 16.93 : 17.8;
   const seed = Number.isFinite(Number(game?.seed)) ? Math.round(Number(game.seed)) : scenario.defaultSeed;
   const rawActualByFam = game?.rawActualByFam || game?.actualByFamily?.[m];
   const decision = preNormalized ? candidateDecision : normalizeDecision(candidateDecision, arena, shock);
   const fw = decision.familyWeights;
-  const demandKey = `${decision.modelId}|${decision.salesWeightPct}|${decision.autoDebias ? 1 : 0}|${decision.auditedIds.join(',')}|${decision.tailCutPct}|${decision.npiGate}|${decision.prepackRatio}|${fw.core ?? ''}:${fw.seasonal ?? ''}:${fw.hero ?? ''}`;
+  const budgetUnits = game?.budgetBaseline?.[m]?.unitsSold ?? null;
+  const salesKey = `${domainId}|${decision.modelId}`;
+  const demandKey = `${domainId}|${decision.modelId}|${decision.salesWeightPct}|${decision.autoDebias ? 1 : 0}|${decision.blindConsensus ? 1 : 0}|${decision.auditedIds.join(',')}|${decision.tailCutPct}|${decision.npiGate}|${decision.prepackRatio}|${fw.core ?? ''}:${fw.seasonal ?? ''}:${fw.hero ?? ''}`;
 
   let dem = cache?.demand.get(demandKey);
   if (!dem) {
     const rawModel = arena.models.find((mod) => mod.id === decision.modelId) || arena.models[0];
-    let rawSales = cache?.sales.get(rawModel.id);
+    let rawSales = cache?.sales.get(salesKey);
     if (!rawSales) {
-      rawSales = generateSalesInputs({ statByFamily: rawModel.forecastByFamily, monthIdx: m, scenarioId: scenario.id, shock, seed });
-      cache?.sales.set(rawModel.id, rawSales);
+      rawSales = generateSalesInputs({
+        statByFamily: rawModel.forecastByFamily, monthIdx: m, scenarioId: scenario.id,
+        shock, seed, domainId, labelPack: game?.labelPack || null,
+      });
+      cache?.sales.set(salesKey, rawSales);
     }
     const rawConsensus = computeConsensusDemand({
       statByFamily: rawModel.forecastByFamily, proposals: rawSales.proposals, salesWeightPct: decision.salesWeightPct,
       familyWeights: fw, autoDebias: decision.autoDebias, auditedIds: decision.auditedIds, currentTrust: actorBefore.trust,
+      budgetUnits, blindConsensus: decision.blindConsensus,
     });
     const priorCut = actorBefore.committedTailCutPct || 0;
     const isNeutPf = priorCut === 0 && decision.tailCutPct === 0 && decision.npiGate === 'full_launch' && decision.prepackRatio === 'balanced_packs';
-    const portfolio = isNeutPf ? NEUTRAL_PORTFOLIO : evaluatePortfolioPolicy({
+    const portfolio = isNeutPf ? NEUTRAL_PORTFOLIO_BY_DOMAIN[domainId] : evaluatePortfolioPolicy({
       tailCutPct: decision.tailCutPct, npiGate: decision.npiGate, prepackRatio: decision.prepackRatio,
       baseDemandByFamily: rawConsensus.consensusByFamily, priorCommittedCutPct: priorCut,
-      seed, monthIdx: m, scenarioId: scenario.id,
+      seed, monthIdx: m, scenarioId: scenario.id, domainId,
     });
     const { selectedModel, consensus: baseConsensus, statByFamily, salesByFamily } = applyPortfolioDemand({
-      rawConsensus, arena: null, selectedModel: rawModel, salesInputs: rawSales, portfolio, decision, currentTrust: actorBefore.trust,
+      rawConsensus, arena: null, selectedModel: rawModel, salesInputs: rawSales, portfolio, decision, currentTrust: actorBefore.trust, budgetUnits,
     });
     const actualByFam = resolveRealizedDemand({ rawActualByFam, rawStatByFam: selectedModel.rawForecastByFamily ?? selectedModel.forecastByFamily, portfolio });
     dem = {
       portfolio, selectedModel, baseConsensus, statByFamily, salesByFamily, actualByFam,
       statTotal: sumFamilyUnits(statByFamily), salesTotal: sumFamilyUnits(salesByFamily), actualTotal: sumFamilyUnits(actualByFam),
-      statFit: evalForecastFit(statByFamily, actualByFam), consFit: evalForecastFit(baseConsensus.consensusByFamily, actualByFam),
+      statFit: evalForecastFit(statByFamily, actualByFam, pack.families), consFit: evalForecastFit(baseConsensus.consensusByFamily, actualByFam, pack.families),
     };
     cache?.demand.set(demandKey, dem);
   }
@@ -107,10 +122,19 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
   const effLead = clamp(actorBefore.leadTimeDays + (shockFx.leadTimeDelta || 0), 25, 75);
   const effCarbon = Number(shockFx.carbonPriceSet ?? shockFx.carbonPriceEur ?? actorBefore.carbonPriceEur);
   const effAirScale = clamp(Number(shockFx.airDistanceScale ?? actorBefore.airEmissionScale ?? 1.0), 0.5, 1.5);
-  const supplyKey = `${demandKey}|${decision.shockOptionId ?? ''}|${decision.airChasePct}|${decision.hubShiftPct}|${decision.pullForwardPct}|${decision.opsResponseId ?? ''}`;
+  const policyMaturity = decision.policyMaturity || game?.policyMaturity || 'default';
+  const demandRegime = decision.demandRegime || 'lost_sales';
+  const proactiveOffloadPct = decision.proactiveOffloadPct || 0;
+  const skuClearancePct = decision.skuClearancePct || 0;
+  const supplyKey = `${demandKey}|${decision.shockOptionId ?? ''}|${decision.airChasePct}|${decision.hubShiftPct}|${decision.pullForwardPct}|${decision.opsResponseId ?? ''}|${demandRegime}|${policyMaturity}|${proactiveOffloadPct}|${skuClearancePct}`;
 
   let constraints = cache?.supply.get(supplyKey);
   if (!constraints) {
+    const sel = dem.selectedModel;
+    const horizonRmseUnits = Math.round(
+      sel.rmseTotal ?? sel.rmse
+      ?? (((sel.effectiveWapePct ?? sel.wapePct ?? 12) / 100) * (sel.totalUnits || 50_000) * 1.25),
+    );
     const supDem = scaleFamilyMap(dem.baseConsensus.consensusByFamily, Number(shockFx.demandMult ?? 1.0));
     constraints = evaluateSupplyConstraints({
       consensusByFamily: supDem, totalConsensusUnits: sumFamilyUnits(supDem), onHandByFamily: actorBefore.onHandByFamily,
@@ -120,13 +144,15 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
       frozenCommitmentUnits: actorBefore.frozenCommitmentUnits, prevLag1Total: actorBefore.prevLag1Total,
       prevLag2Total: actorBefore.prevLag2Total, useVintageChurn: true, vintageConsensusUnits: dem.baseConsensus.totalConsensusUnits,
       opsResponseId: decision.opsResponseId, skipPushbackOptions: true, portfolioMeta: dem.portfolio,
+      backlogUnits: demandRegime === 'lost_sales' ? 0 : (actorBefore.backlogUnits || 0),
+      policyMaturity, monthIdx: m, horizonRmseUnits, domainId, proactiveOffloadPct, labelPack: game?.labelPack || null,
     });
     cache?.supply.set(supplyKey, constraints);
   }
 
   const winPlan = computeSupplyWindow({ actor: actorBefore, monthIdx: m, demandByFamily: dem.baseConsensus.consensusByFamily, shockFx, decision, constraints });
   const prelimDeliv = Math.min(winPlan.physicalAvailable, winPlan.baseThroughputCap);
-  const prelimWc = Math.round((Math.max(0, winPlan.physicalAvailable - Math.min(prelimDeliv, winPlan.demandTotal)) + Math.max(0, winPlan.pipeNow) * 0.82) * 17.8);
+  const prelimWc = Math.round((Math.max(0, winPlan.physicalAvailable - Math.min(prelimDeliv, winPlan.demandTotal)) + Math.max(0, winPlan.pipeNow) * 0.82) * unitCogsEur);
   const prelimAlloc = allocOrFastFair(winPlan.demandTotal, prelimDeliv, decision.customerPolicy, decision.customerPriorities, dem.portfolio);
   const prelimDso = (prelimAlloc.totals?.dsoWorkingCapDeltaEur || 0) || (prelimAlloc.waveDsoWcDeltaEur || 0);
   const multiConstraints = evaluateMultiConstraints({
@@ -138,9 +164,15 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
   const winReal = computeSupplyWindow({ actor: actorBefore, monthIdx: m, demandByFamily: dem.actualByFam, shockFx, decision, constraints });
   const effCapReal = Math.max(4_000, winReal.baseThroughputCap - (multiConstraints.extraCapShortfallUnits || 0));
   const customerAllocation = allocOrFastFair(winReal.demandTotal, Math.min(winReal.physicalAvailable, effCapReal), decision.customerPolicy, decision.customerPriorities, dem.portfolio);
+  const fashionFlow = isFashion ? evaluateFashionFlow({
+    monthIdx: m, totalDemandUnits: winReal.demandTotal, onHandUnits: winReal.onHandStart,
+    wholesaleShare: 0.35, proactiveOffloadPct, skuClearancePct,
+    tailCutPct: dem.portfolio.tailCutPct, nonMoverStartUnits: actorBefore.nonMoverUnits || 0, effLeadDays: effLead,
+    shock: shock ? { ...shock, ...shockFx } : null, weatherProfile: game?.weatherProfile || null,
+  }) : null;
   const realized = computeMonthPnl({
     actor: actorBefore, monthIdx: m, demandByFamily: dem.actualByFam, shockFx, decision, constraints,
-    isDec: m === 11, portfolio: dem.portfolio, multiConstraints, customerAllocation,
+    isDec: m === 11, portfolio: dem.portfolio, multiConstraints, customerAllocation, domainId, fashionFlow,
   });
   const commitTrust = computeUnifiedTrust({ currentTrust: actorBefore.trust, rawConsensus: dem.baseConsensus, constraints, portfolio: dem.portfolio, customerAllocation });
 
@@ -184,15 +216,23 @@ export function attributeTurnDecisions(ctx = {}) {
   const game = ctx.game || null;
   const m = clamp(Math.trunc(Number(ctx.monthIdx ?? game?.monthIndex ?? 0)), 0, 11);
   const scenario = ctx.scenario || game?.scenario || getScenario('balanced_year');
+  const domainId = ctx.domainId || game?.domainId || resolveDomainId({ scenarioId: scenario.id });
+  const isFashion = domainId === 'fashion_house';
+  const pruneCfg = isFashion ? { min: 18, max: 30, target: 24, baseSkus: '100,000' } : { min: 12, max: 20, target: 16, baseSkus: '1,200' };
   const seed = Number.isFinite(Number(ctx.seed ?? game?.seed)) ? Math.round(Number(ctx.seed ?? game?.seed)) : scenario.defaultSeed;
   const actorBefore = ctx.actorBefore || game?.human;
   const shock = ctx.shock !== undefined ? ctx.shock : getShockForMonth(scenario, m);
   const arena = ctx.arena || ((game?.monthIndex === m && game?.currentArena) ? game.currentArena : runForecastArena({
     historyByFamily: game?.historyByFamily, promoSignals: game?.promoSignals, macroSignals: game?.macroSignals,
-    monthIdx: m, volatilityPct: scenario.effectiveVolatility ?? scenario.baseVolatility, seed,
+    monthIdx: m, volatilityPct: scenario.effectiveVolatility ?? scenario.baseVolatility, seed, domainId,
   }));
   const rawActualByFam = ctx.rawActualByFam || game?.actualByFamily?.[m] || Object.fromEntries(FAMILY_IDS.map((f) => [f, arena.models[0].forecastByFamily[f]]));
-  const evalGame = { scenario, seed, rawActualByFam };
+  const evalGame = {
+    scenario, seed, rawActualByFam, domainId,
+    weatherProfile: ctx.weatherProfile ?? game?.weatherProfile ?? null,
+    labelPack: ctx.labelPack ?? game?.labelPack ?? null,
+    budgetBaseline: game?.budgetBaseline ?? null,
+  };
   const cache = { sales: new Map(), demand: new Map(), supply: new Map() };
   const cur = simulateCounterfactualMonth(evalGame, m, actorBefore, arena, shock, ctx.decision || {}, cache, false);
   const dec = cur.decision;
@@ -335,7 +375,7 @@ export function attributeTurnDecisions(ctx = {}) {
 
   const sleeper = evaluateSleeperBreakout({
     seed, monthIdx: m, scenarioId: scenario.id,
-    tailCutPct: cur.portfolio.tailCutPct, priorCommittedCutPct: actorBefore.committedTailCutPct || 0,
+    tailCutPct: cur.portfolio.tailCutPct, priorCommittedCutPct: actorBefore.committedTailCutPct || 0, domainId,
   });
   const sleeperMissNote = (sleeper.occurred && !sleeper.captured)
     ? ` Missed sleeper "${sleeper.title}" (cut threshold ${sleeper.cutThresholdPct}%): -${fmtUnits(sleeper.lostUnits)} u / ${fmtEurK(sleeper.missedMarginEur)} est. margin${sleeper.lockedOutByPriorCut ? ' (locked out by prior SKU cut)' : ''}.`
@@ -347,11 +387,11 @@ export function attributeTurnDecisions(ctx = {}) {
   let pfEmitted = false;
   if (!isNeutralPortfolio(cur.portfolio)) {
     const gainVsNeut = cur.ebtEur - sim({ tailCutPct: 0, npiGate: 'full_launch', prepackRatio: 'balanced_packs' }).ebtEur;
-    const gapVsSweet = effCut > 20 ? (cur.ebtEur - sim({ tailCutPct: 16 }).ebtEur) : 0;
+    const gapVsSweet = effCut > pruneCfg.max ? (cur.ebtEur - sim({ tailCutPct: pruneCfg.target }).ebtEur) : 0;
     const gainDefer = dec.npiGate === 'defer_hold' ? (cur.ebtEur - sim({ npiGate: 'full_launch' }).ebtEur) : 0;
-    if (effCut > 20 && (gainVsNeut <= -3_000 || gapVsSweet <= -3_000 || cur.portfolioTrustDelta <= -1.5)) {
+    if (effCut > pruneCfg.max && (gainVsNeut <= -3_000 || gapVsSweet <= -3_000 || cur.portfolioTrustDelta <= -1.5)) {
       pfEmitted = true;
-      rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, Math.min(-3_000, gainVsNeut, gapVsSweet), `Over-pruning (${effCut}% SKU cut) eroded halo demand & trust`, `${fmtUnits(cur.portfolio.activeSkuCount)} SKUs · ${cur.portfolioTrustDelta} trust`, `Cutting past the 12–20% Pareto sweet spot forfeited revenue and retailer confidence.${reintroNote}${sleeperMissNote}`));
+      rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, Math.min(-3_000, gainVsNeut, gapVsSweet), `Over-pruning (${effCut}% SKU cut) eroded halo demand & trust`, `${fmtUnits(cur.portfolio.activeSkuCount)} SKUs · ${cur.portfolioTrustDelta} trust`, `Cutting past the ${pruneCfg.min}–${pruneCfg.max}% Pareto sweet spot forfeited revenue and retailer confidence.${reintroNote}${sleeperMissNote}`));
     } else if (dec.npiGate === 'defer_hold' && gainDefer < 3_000 && (gainVsNeut <= -3_000 || gainDefer <= -3_000 || cur.portfolioTrustDelta <= -1.5)) {
       pfEmitted = true;
       rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, Math.min(-3_000, gainVsNeut, gainDefer), 'Deferring Hero NPI depressed ASP mix & commercial trust', `${cur.portfolioTrustDelta} trust`, `Reserve Defer NPI for severe Tier-2 specialty material bottlenecks.${reintroNote}${sleeperMissNote}`));
@@ -360,7 +400,7 @@ export function attributeTurnDecisions(ctx = {}) {
       rawPos.push(mkPos('portfolio_sku', 'Portfolio & SKU', 1, gainVsNeut, `${effCut > 0 ? `${effCut}% SKU pruning` : 'Stage 1 assortment'} cut complexity & relieved capacity`, `${fmtUnits(cur.portfolio.activeSkuCount)} SKUs · ${cur.portfolio.wapeDeltaPp.toFixed(2)} pp WAPE`, `Saved ${fmtEurK(cur.portfolio.complexityCostSavedEur)} complexity OpEx while easing factory and DC load.${reintroNote}${sleeperMissNote}`));
     } else if (gainVsNeut <= -3_000) {
       pfEmitted = true;
-      rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, gainVsNeut, `Assortment settings trailed baseline by ${fmtEurK(Math.abs(gainVsNeut))}`, `${fmtUnits(cur.portfolio.activeSkuCount)} SKUs`, `Re-align Stage 1 SKU cut (12–20%), NPI gate, and pre-pack mode.${reintroNote}${sleeperMissNote}`));
+      rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, gainVsNeut, `Assortment settings trailed baseline by ${fmtEurK(Math.abs(gainVsNeut))}`, `${fmtUnits(cur.portfolio.activeSkuCount)} SKUs`, `Re-align Stage 1 SKU cut (${pruneCfg.min}–${pruneCfg.max}%), NPI gate, and pre-pack mode.${reintroNote}${sleeperMissNote}`));
     }
   }
   if (!pfEmitted && sleeper.occurred && !sleeper.captured) {
@@ -368,8 +408,28 @@ export function attributeTurnDecisions(ctx = {}) {
     rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, -Math.max(3_000, sleeper.missedMarginEur), `SKU cut missed breakout sleeper "${sleeper.title}"`, `-${fmtUnits(sleeper.lostUnits)} u · ${fmtEurK(sleeper.missedMarginEur)}`, `Breakout demand threshold was ${sleeper.cutThresholdPct}% cut (active cut ${effCut}%).${reintroNote}${sleeperMissNote}`, true, 'Stage 1'));
   }
   if (!pfEmitted && effCut === 0 && (cur.multiConstraints.bindingCount > 0 || cur.constraints.hasPushback || cur.stockoutUnits > 0 || cur.peakHubUtilPct >= 90)) {
-    const upside16 = sim({ tailCutPct: 16 }).ebtEur - cur.ebtEur;
-    if (upside16 >= 18_000) rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, -upside16, `1,200 unpruned SKUs left +${fmtEurK(upside16)} Stage 1 upside on the table`, `Missed +${fmtEurK(upside16)} · Stage 1`, 'Open Go Deeper → Stage 1 and prune 12–20% long-tail SKUs to cut changeovers, WAPE noise, and complexity OpEx.', true, 'Stage 1'));
+    const upsideSweet = sim({ tailCutPct: pruneCfg.target }).ebtEur - cur.ebtEur;
+    if (upsideSweet >= 18_000) rawNeg.push(mkNeg('portfolio_sku', 'Portfolio & SKU', 1, -upsideSweet, `${pruneCfg.baseSkus} unpruned SKUs left +${fmtEurK(upsideSweet)} Stage 1 upside on the table`, `Missed +${fmtEurK(upsideSweet)} · Stage 1`, `Open Go Deeper → Stage 1 and prune ${pruneCfg.min}–${pruneCfg.max}% long-tail SKUs to cut changeovers, WAPE noise, and complexity OpEx.`, true, 'Stage 1'));
+  }
+
+  if (isFashion) {
+    const offPct = dec.proactiveOffloadPct || 0;
+    const offRef = offPct > 0 ? sim({ proactiveOffloadPct: 0 }) : (m <= 5 ? sim({ proactiveOffloadPct: 25 }) : null);
+    if (offRef) {
+      const offDelta = offPct > 0 ? cur.ebtEur - offRef.ebtEur : offRef.ebtEur - cur.ebtEur;
+      if (offPct > 0 && offDelta >= 2_500) rawPos.push(mkPos('proactive_offload', 'Proactive AW Offload', 4, offDelta, `${offPct}% proactive offload avoided 6× reactive overflow`, `+${fmtEurK(offDelta)} flow`, 'Pre-staging wholesale waves at 4× manual rate beat reactive double-handling.'));
+      else if (offPct > 0 && offDelta <= -2_500) rawNeg.push(mkNeg('proactive_offload', 'Proactive AW Offload', 4, offDelta, `${offPct}% proactive offload spent staging fees without wave relief`, `${offPct}% offload`, 'Automated Hub wave speed had headroom; hold 0% manual offload in slack months.'));
+      else if (offPct === 0 && offDelta >= 4_000) rawNeg.push(mkNeg('proactive_offload', 'Proactive AW Offload', 4, -offDelta, `0% proactive offload triggered reactive overflow (+${fmtEurK(offDelta)} missed)`, `Missed +${fmtEurK(offDelta)} · Stage 4`, 'Pre-stage ~25% of AW wholesale volume at Manual Overflow Site (4× vs 6× reactive double-handling).', true, 'Stage 4'));
+    }
+    const clrPct = dec.skuClearancePct || 0;
+    const clrRef = clrPct > 0 ? sim({ skuClearancePct: 0 }) : ((actorBefore.nonMoverUnits || 0) > 8_000 ? sim({ skuClearancePct: 30 }) : null);
+    if (clrRef) {
+      const clrDelta = clrPct > 0 ? cur.ebtEur - clrRef.ebtEur : clrRef.ebtEur - cur.ebtEur;
+      const freed = Math.abs((cur.realized.proactiveClearedUnits || 0) - (clrRef.realized.proactiveClearedUnits || 0));
+      if (clrPct > 0 && (clrDelta >= 2_500 || freed >= 1_500)) rawPos.push(mkPos('sku_clearance', 'SKU Clearance', 1, Math.max(2_500, clrDelta), `${clrPct}% SKU clearance freed ${fmtUnits(freed)} non-mover units`, `${fmtUnits(freed)} u cleared`, 'Proactive outlet clearance eased Manual Overflow Site racking ahead of Jan/Jul seasonal gates.'));
+      else if (clrPct > 0 && clrDelta <= -3_500) rawNeg.push(mkNeg('sku_clearance', 'SKU Clearance', 1, clrDelta, `${clrPct}% SKU clearance discounted stock prematurely`, `${fmtUnits(freed)} u cleared`, 'Reserve aggressive clearance for heavy non-mover overhang or pre-Jan/Jul gates.'));
+      else if (clrPct === 0 && clrDelta >= 4_000) rawNeg.push(mkNeg('sku_clearance', 'SKU Clearance', 1, -clrDelta, `Holding ${fmtUnits(actorBefore.nonMoverUnits)} non-movers missed +${fmtEurK(clrDelta)}`, `Missed +${fmtEurK(clrDelta)} · Stage 1`, 'Clear ~30% slow stock ahead of Jan/Jul gates to avoid 72% COGS forced liquidation.', true, 'Stage 1'));
+    }
   }
 
   const rFair = dec.customerPolicy === 'fair_share' ? cur : sim({ customerPolicy: 'fair_share' });

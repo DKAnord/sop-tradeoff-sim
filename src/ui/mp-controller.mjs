@@ -8,6 +8,7 @@ import { commitIbpMonth } from '../engine/ibp-cycle.mjs';
 import { summarizeIbpActor } from '../engine/game-eval.mjs';
 import { rollFreshRunSeed } from '../engine/shocks.mjs';
 import { buildInviteUrl, createMultiplayerClient, parseMultiplayerUrl } from '../engine/mp-client.mjs';
+import { encodeLabelPackHash, loadSavedLabelPack } from '../engine/label-pack.mjs';
 import { closeMpLobbyModal, renderMpLobbyModal } from './mp-lobby-modal.mjs';
 import { buildMpArenaBarHtml, syncTopbarMpButton } from './mp-hud.mjs';
 import { buildMpStandingsSection } from './month-close-cards.mjs';
@@ -73,7 +74,7 @@ function buildInitialRaceStandings(room, selfId, monthIdx, summary) {
   return rows;
 }
 
-export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode, onMpRuleChange } = {}) {
+export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode, onMpRuleChange, getActivePack } = {}) {
   const bootHref = typeof window !== 'undefined' ? window.location.href : '';
   const initialUrl = parseMultiplayerUrl(bootHref), relayOverride = initialUrl.relayUrl || null;
 
@@ -81,12 +82,22 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
   let modalOpen = false, modalTab = prefillCode ? 'join' : 'host', modalMatchType = null;
   let modalScenarioId = null, modalSeed = null;
   let inMpMatch = false, standingsExpanded = false, pendingSyncTurn = null;
-  let timerIntervalId = 0, autoCommittedMonth = -1, rpController = null;
+  let timerIntervalId = 0, autoCommittedMonth = -1, rpController = null, includePackInInvite = true;
+
+  const getPackForInvite = () => {
+    const activePack = (typeof getActivePack === 'function' ? getActivePack() : null)
+      ?? cockpit?.getLabelPack?.()
+      ?? loadSavedLabelPack();
+    const raw = includePackInInvite && activePack ? encodeLabelPackHash(activePack) : '';
+    const packHash = raw ? raw.replace(/^#?pack=/, '') : null;
+    return { activePack, packHash };
+  };
 
   function syncUrlRoom(roomCode) {
     if (typeof window === 'undefined' || !window.history?.replaceState) return;
     try {
-      const u = roomCode ? new URL(buildInviteUrl(window.location.href, roomCode, relayOverride)) : new URL(window.location.href);
+      const { packHash } = getPackForInvite();
+      const u = roomCode ? new URL(buildInviteUrl(window.location.href, roomCode, relayOverride, packHash)) : new URL(window.location.href);
       if (!roomCode) u.searchParams.delete('room');
       window.history.replaceState(null, '', `${u.pathname}${u.search}${u.hash}`);
     } catch { /* ignore history restrictions */ }
@@ -150,7 +161,8 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
     if (!modalOpen || !modalHostEl) return;
     const st = mpClient.getState(), runInfo = cockpit.getRunInfo(), soloDraft = rpController?.getLobbyDraftConfig();
     const baseHref = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
-    const inviteUrl = st.room ? buildInviteUrl(baseHref, st.room.roomCode, relayOverride) : null;
+    const { activePack, packHash } = getPackForInvite();
+    const inviteUrl = st.room ? buildInviteUrl(baseHref, st.room.roomCode, relayOverride, packHash) : null;
     const effectiveDraft = (modalScenarioId || modalSeed !== null || modalMatchType)
       ? {
         ...(soloDraft || {}),
@@ -164,7 +176,9 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
       playerName: mpClient.getIdentity().playerName, prefillCode, tab: modalTab,
       matchType: modalMatchType || soloDraft?.matchType || 'arena', draftConfig: effectiveDraft,
       soloRoleplay: Boolean(rpController?.isSoloActive()),
-      scenarioId: modalScenarioId || runInfo.scenarioId, seed: modalSeed ?? runInfo.seed, inviteUrl, error: st.error, onClose: closeModal,
+      scenarioId: modalScenarioId || runInfo.scenarioId, seed: modalSeed ?? runInfo.seed, inviteUrl,
+      activePack, includePackInInvite, onToggleIncludePack: (v) => { includePackInInvite = Boolean(v); renderModal(); },
+      error: st.error, onClose: closeModal,
       onCreateRoom: async ({ name, config }) => {
         prefillCode = '';
         if (rpController?.isSoloActive()) rpController.exitSoloMatch({ restoreBackup: true });

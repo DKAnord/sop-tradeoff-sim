@@ -4,6 +4,8 @@
  * Pure inline SVG with utilization arcs, pulse bottlenecks & causal inspector.
  */
 
+import { getDomainPack } from '../engine/domain-packs.mjs';
+import { resolvePackLabel } from '../engine/label-pack.mjs';
 import { iconSvg } from './icons.mjs';
 import { escapeHtml, formatCompactUnits, formatPct } from './format.mjs';
 
@@ -65,7 +67,36 @@ const SHORT_MOBILE_LABELS = {
 
 const MOBILE_TIER_TITLES = ['Suppliers', 'Freight', 'Regional Hubs', 'Channels'];
 
-function buildMobileTierGridHtml(nodes, activeId, oneBased) {
+function shortHubLabel(fullLabel, maxLen = 14) {
+  const s = String(fullLabel || '').replace(/\s+DC$/i, '').replace(/\s+Site$/i, '').trim();
+  return s.length > maxLen ? `${s.slice(0, maxLen - 1).trim()}…` : s;
+}
+
+function applyHubLabelsToNodes(nodes, { domainId = null, labelPack = null, hubLabels = null } = {}) {
+  const isFashion = domainId === 'fashion_house';
+  const hasCustom = isFashion || Boolean(labelPack?.hubs) || Boolean(hubLabels?.north_hub || hubLabels?.central_hub);
+  if (!hasCustom) return { nodes, compactMap: SHORT_COMPACT_LABELS, mobileMap: SHORT_MOBILE_LABELS };
+  const pack = getDomainPack(domainId);
+  const hub0 = hubLabels?.north_hub || resolvePackLabel(labelPack, 'hubs.auto', pack.hubs[0]?.name || 'Automated Hub');
+  const hub1 = hubLabels?.central_hub || resolvePackLabel(labelPack, 'hubs.manual', pack.hubs[1]?.name || 'Manual Overflow Site');
+  const hub0Short = hub0.replace(/\s+DC$/i, '');
+  const hub1Short = hub1.replace(/\s+DC$/i, '');
+  const rewrite = (txt) => String(txt || '')
+    .replaceAll('North Hub DC', hub0).replaceAll('North Hub', hub0Short)
+    .replaceAll('Central Hub DC', hub1).replaceAll('Central Hub', hub1Short);
+  const mapped = nodes.map((n) => {
+    if (n.id === 'north_hub') return { ...n, label: hub0, causalNote: rewrite(n.causalNote) };
+    if (n.id === 'central_hub') return { ...n, label: hub1, causalNote: rewrite(n.causalNote) };
+    return n.causalNote ? { ...n, causalNote: rewrite(n.causalNote) } : n;
+  });
+  return {
+    nodes: mapped,
+    compactMap: { ...SHORT_COMPACT_LABELS, north_hub: shortHubLabel(hub0, 15), central_hub: shortHubLabel(hub1, 15) },
+    mobileMap: { ...SHORT_MOBILE_LABELS, north_hub: shortHubLabel(hub0, 12), central_hub: shortHubLabel(hub1, 12) },
+  };
+}
+
+function buildMobileTierGridHtml(nodes, activeId, oneBased, mobileMap = SHORT_MOBILE_LABELS, compactMap = SHORT_COMPACT_LABELS) {
   const tiers = [[], [], [], []];
   nodes.forEach((n) => tiers[getTierIndex(n, oneBased)].push(n));
   return `<div class="sg-mobile-grid" role="group" aria-label="4-tier supply network status">${tiers.map((list, tIdx) => {
@@ -75,7 +106,7 @@ function buildMobileTierGridHtml(nodes, activeId, oneBased) {
       const info = nodeMetricDisplay(n, true, oneBased);
       const isSel = n.id === activeId;
       const isChan = isChannelNode(n, oneBased);
-      const name = SHORT_MOBILE_LABELS[n.id] || SHORT_COMPACT_LABELS[n.id] || n.label;
+      const name = mobileMap[n.id] || compactMap[n.id] || n.label;
       const pctTxt = `${Math.round(info.pct)}%`;
       const aria = `${n.label}, ${isChan ? 'fill' : 'utilization'} ${pctTxt}, ${st.label}`;
       return `<button type="button" class="sg-mob-node is-${tone}${isSel ? ' is-selected' : ''}" data-node-id="${escapeHtml(n.id)}" aria-pressed="${isSel ? 'true' : 'false'}" aria-label="${escapeHtml(aria)}"><span class="sg-mob-node-top"><span class="sg-mob-node-name">${escapeHtml(name)}</span><span class="sg-mob-node-pct tabular">${escapeHtml(pctTxt)}</span></span><span class="sg-mob-bar" aria-hidden="true"><span class="sg-mob-bar-fill" style="width:${Math.max(2, Math.min(100, info.barPct)).toFixed(0)}%"></span></span></button>`;
@@ -242,13 +273,14 @@ function renderInspector(container, nodes, edges, selectedId, oneBased) {
  * Render interactive 4-tier Supply Chain Control Tower SVG into `container`.
  */
 export function renderSupplyGraph(container, graph, options = {}) {
-  const { compact = false, selectedNodeId = null, onNodeSelect = null } = options;
-  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const { compact = false, selectedNodeId = null, onNodeSelect = null, domainId = null, labelPack = null, hubLabels = null } = options;
+  const rawNodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
-  if (!nodes.length) {
+  if (!rawNodes.length) {
     container.innerHTML = '<div class="chart-empty">Supply network data unavailable for this cycle.</div>';
     return;
   }
+  const { nodes, compactMap, mobileMap } = applyHubLabelsToNodes(rawNodes, { domainId, labelPack, hubLabels });
 
   let activeId = selectedNodeId;
   if (!compact && !activeId) {
@@ -304,7 +336,7 @@ export function renderSupplyGraph(container, graph, options = {}) {
     const pulseRect = isRed
       ? `<rect class="sg-pulse-ring" x="${(p.x - 2).toFixed(1)}" y="${(p.y - 2).toFixed(1)}" width="${(p.w + 4).toFixed(1)}" height="${(p.h + 4).toFixed(1)}" rx="13" fill="none" stroke="var(--crimson)" stroke-width="1.8" pointer-events="none"/>`
       : '';
-    const labelStr = compact ? (SHORT_COMPACT_LABELS[n.id] || n.label) : n.label;
+    const labelStr = compact ? (compactMap[n.id] || n.label) : n.label;
     const arcSvg = compact
       ? ''
       : `<g style="color:${st.fill}">${buildMiniArc(p.x + p.w - 17, p.y + 18, 8, info.barPct)}</g>`;
@@ -322,7 +354,7 @@ export function renderSupplyGraph(container, graph, options = {}) {
       </g>`;
   }).join('');
 
-  const mobileGridHtml = compact ? buildMobileTierGridHtml(nodes, activeId, oneBased) : '';
+  const mobileGridHtml = compact ? buildMobileTierGridHtml(nodes, activeId, oneBased, mobileMap, compactMap) : '';
 
   container.innerHTML = `
     <div class="sg-shell">

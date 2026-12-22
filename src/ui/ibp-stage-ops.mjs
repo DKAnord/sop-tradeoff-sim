@@ -4,6 +4,8 @@
  * Capacity & Frozen-Window levers, and 4 Operations Pushback cards.
  */
 
+import { getDomainPack } from '../engine/domain-packs.mjs';
+import { resolvePackLabel } from '../engine/label-pack.mjs';
 import { iconSvg } from './icons.mjs';
 import {
   escapeHtml,
@@ -18,6 +20,7 @@ import {
 import { renderConstraintShadowChart } from './portfolio-charts.mjs';
 import { renderSupplyGraph } from './supply-graph.mjs';
 import { buildOpsBaselineBarHtml, buildStageContextBannerHtml, getResearchNote, resolveDecisionContext } from './ibp-horizon-ticker.mjs';
+import { buildFashionOverflowCardHtml } from './fashion-panels.mjs';
 import {
   DEMAND_REGIME_CATALOG,
   DEMAND_REGIME_IDS,
@@ -81,6 +84,17 @@ export function renderOpsStage(host, ctx) {
     preview, decision, selectedNodeId,
     onNodeSelect, onDecisionChange,
   } = ctx;
+  const isFashion = ctx.game?.domainId === 'fashion_house';
+  const pack = getDomainPack(ctx.game?.domainId);
+  const lp = ctx.labelPack || null;
+  const orgName = resolvePackLabel(lp, 'orgName', '');
+  const hub0 = resolvePackLabel(lp, 'hubs.auto', pack.hubs[0]?.name || (isFashion ? 'Automated Hub' : 'North Hub DC'));
+  const hub1 = resolvePackLabel(lp, 'hubs.manual', pack.hubs[1]?.name || (isFashion ? 'Manual Overflow Site' : 'Central Hub DC'));
+  const hub0Short = hub0.replace(/\s+DC$/i, '');
+  const hub1Short = hub1.replace(/\s+DC$/i, '');
+  const rewriteHubs = (txt) => (isFashion || lp?.hubs
+    ? String(txt).replaceAll('North Hub DC', hub0).replaceAll('North Hub', hub0Short).replaceAll('Central Hub DC', hub1).replaceAll('Central Hub', hub1Short)
+    : txt);
   const dctx = ctx.dctx || resolveDecisionContext(ctx.game, preview, decision);
   const c = preview.constraints;
   const mc = preview.multiConstraints || { constraints: [], bindingCount: 0, topBottleneck: null };
@@ -141,10 +155,15 @@ export function renderOpsStage(host, ctx) {
             <h2 class="card-title">${iconSvg('network', 17)} Stage 4 · Supply Network, Multi-Constraints &amp; Ops Pushback</h2>
             <p class="card-subtitle">Click any supplier, freight lane, regional DC, or channel node to inspect utilization, inbound/outbound flows, and causal bottleneck impact.</p>
           </div>
-          ${sevBadge}
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            ${orgName ? `<span class="badge badge-cobalt">${escapeHtml(orgName)}</span>` : ''}
+            ${sevBadge}
+          </div>
         </div>
         <div id="s4-supply-graph"></div>
       </div>
+
+      ${isFashion ? buildFashionOverflowCardHtml(preview, decision, ctx.labelPack) : ''}
 
       <div class="card">
         <div class="card-head">
@@ -209,11 +228,11 @@ export function renderOpsStage(host, ctx) {
               <div class="meter-track"><div class="meter-fill ${meterFillClass(millUtil)}" style="width:${Math.min(100, Math.max(3, millUtil))}%"></div></div>
             </div>
             <div class="meter-row">
-              <div class="meter-head"><span>North Hub DC</span><span class="tabular">${formatPct(c.northHubUtilPct, 0)}</span></div>
+              <div class="meter-head"><span>${escapeHtml(hub0)}</span><span class="tabular">${formatPct(c.northHubUtilPct, 0)}</span></div>
               <div class="meter-track"><div class="meter-fill ${meterFillClass(c.northHubUtilPct)}" style="width:${Math.min(100, Math.max(3, c.northHubUtilPct))}%"></div></div>
             </div>
             <div class="meter-row">
-              <div class="meter-head"><span>Central Hub DC</span><span class="tabular">${formatPct(c.centralHubUtilPct, 0)}</span></div>
+              <div class="meter-head"><span>${escapeHtml(hub1)}</span><span class="tabular">${formatPct(c.centralHubUtilPct, 0)}</span></div>
               <div class="meter-track"><div class="meter-fill ${meterFillClass(c.centralHubUtilPct)}" style="width:${Math.min(100, Math.max(3, c.centralHubUtilPct))}%"></div></div>
             </div>
           </div>
@@ -226,11 +245,11 @@ export function renderOpsStage(host, ctx) {
           <div class="lever-list">
             <div class="lever-item">
               <div class="lever-top">
-                <label class="lever-label" for="s4-hub-shift">Hub Rebalance Shift (North → Central)</label>
+                <label class="lever-label" for="s4-hub-shift">Hub Rebalance Shift (${escapeHtml(hub0Short)} → ${escapeHtml(hub1Short)})</label>
                 <span class="lever-val tabular" id="s4-hub-shift-val">${dispHubShift > 0 ? '+' : ''}${dispHubShift}%${hubSyncedNote}</span>
               </div>
               <input id="s4-hub-shift" type="range" min="-30" max="40" step="2" value="${dispHubShift}" />
-              <p class="lever-help">Shift seasonal inflow away from North Hub to relieve pallet bottlenecks.</p>
+              <p class="lever-help">Shift seasonal inflow away from ${escapeHtml(hub0Short)} to relieve pallet bottlenecks.</p>
             </div>
 
             <div class="lever-item">
@@ -263,7 +282,7 @@ export function renderOpsStage(host, ctx) {
           </div>
 
           ${c.pushbackReasons?.length
-            ? `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-bottom:9px"><span style="font-size:0.8rem;font-weight:650;color:var(--ink-secondary)">Unmitigated risks:</span>${c.pushbackReasons.map((r) => `<span class="badge badge-warn" style="white-space:normal">${escapeHtml(r)}</span>`).join('')}</div>`
+            ? `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-bottom:9px"><span style="font-size:0.8rem;font-weight:650;color:var(--ink-secondary)">Unmitigated risks:</span>${c.pushbackReasons.map((r) => `<span class="badge badge-warn" style="white-space:normal">${escapeHtml(rewriteHubs(r))}</span>`).join('')}</div>`
             : ''}
 
           ${buildOpsBaselineBarHtml(dctx, decision.opsResponseId, 'data-ops-opt')}
@@ -339,6 +358,9 @@ export function renderOpsStage(host, ctx) {
     compact: false,
     selectedNodeId,
     onNodeSelect,
+    domainId: ctx.game?.domainId,
+    labelPack: lp,
+    hubLabels: { north_hub: hub0, central_hub: hub1 },
   });
   renderConstraintShadowChart(host.querySelector('#s4-shadow-chart'), mc);
 
@@ -356,6 +378,19 @@ export function renderOpsStage(host, ctx) {
   bindRange('#s4-hub-shift', '#s4-hub-shift-val', 'hubShiftPct', (v) => `${v > 0 ? '+' : ''}${Math.round(v)}%`);
   bindRange('#s4-pull-fwd', '#s4-pull-fwd-val', 'pullForwardPct', (v) => `${Math.round(v)}%`);
   bindRange('#s4-air', '#s4-air-val', 'airChasePct', (v) => `${Math.round(v)}%`);
+
+  const offloadInput = host.querySelector('#s4-proactive-offload');
+  if (offloadInput) {
+    const offloadLbl = host.querySelector('#s4-proactive-offload-val');
+    offloadInput.addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      if (offloadLbl) offloadLbl.textContent = `${Math.round(v)}%`;
+      ctx.onDraftDecision?.({ proactiveOffloadPct: v });
+    });
+    offloadInput.addEventListener('change', (e) => {
+      onDecisionChange({ proactiveOffloadPct: Number(e.target.value) });
+    });
+  }
 
   host.querySelectorAll('[data-ops-opt]').forEach((btn) => {
     btn.addEventListener('click', () => {

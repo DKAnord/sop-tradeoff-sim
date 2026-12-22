@@ -44,6 +44,14 @@ function boot() {
   const depthDeep = document.getElementById('depth-deep');
   const mpOpenBtn = document.getElementById('mp-open-btn');
   const mpModalHost = document.getElementById('mp-modal-host');
+  const brandSubEl = document.querySelector('.brand-sub');
+  const DEFAULT_BRAND_SUB = 'Enterprise IBP Control Tower';
+
+  function syncBrandSub(pack) {
+    if (!brandSubEl) return;
+    brandSubEl.textContent = pack?.subtitle
+      || (pack?.orgName ? `${pack.orgName} · IBP Control Tower` : DEFAULT_BRAND_SUB);
+  }
 
   const hasRoomCodeParam = Boolean(parseMultiplayerUrl(window.location.href).roomCode);
   let currentMode = 'game';
@@ -136,6 +144,7 @@ function boot() {
   cockpit = createIbpCockpit(gamePanel, {
     skipLaunchMenu: hasRoomCodeParam,
     onDepthChange: syncDepthButtons,
+    onPackChange: syncBrandSub,
     onLaunchMenuChange: (open) => {
       isLaunchMenuOpen = Boolean(open);
       syncDepthVisibility();

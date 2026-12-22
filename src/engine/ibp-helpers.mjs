@@ -8,6 +8,7 @@ import { ANNUAL_BASE_UNITS, FAMILIES, FAMILY_IDS, MONTH_NAMES, SEASONALITY_WEIGH
 import { evaluateMultiConstraints } from './constraints-lp.mjs';
 import { ALLOCATION_POLICIES, DEFAULT_CUSTOMER_PRIORITIES, allocateCustomerSupply } from './customer-cts.mjs';
 import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
+import { FASHION_ANNUAL_BASE_UNITS, FASHION_FAMILIES, FASHION_SEASONALITY_WEIGHTS } from './domain-packs.mjs';
 import { FAMILY_DRIVERS, MODEL_IDS } from './forecast-models.mjs';
 import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow, sumFamilyUnits } from './game-eval.mjs';
 import { DEMAND_REGIME_IDS, POLICY_MATURITY_IDS } from './inventory-science.mjs';
@@ -17,21 +18,25 @@ import { getShockForMonth } from './shocks.mjs';
 import { PUSHBACK_IDS, evaluateSupplyConstraints } from './supply-network.mjs';
 import { createVintageTracker } from './vintage-fva.mjs';
 
-export function createActor(scenario, onHandTotal) {
+export function createActor(scenario, onHandTotal, domainId = 'consumer_goods') {
+  const isFashion = domainId === 'fashion_house';
+  const fams = isFashion ? FASHION_FAMILIES : FAMILIES;
+  const weights = isFashion ? FASHION_SEASONALITY_WEIGHTS : SEASONALITY_WEIGHTS;
+  const annualBase = isFashion ? FASHION_ANNUAL_BASE_UNITS : ANNUAL_BASE_UNITS;
   const onHandByFamily = {};
   const pipelineByFamily = {};
   const lag = Math.max(0.5, scenario.baseLeadTimeDays / 30);
   const full = Math.ceil(lag);
   let assignedOnHand = 0;
   let initialPipeline = 0;
-  FAMILIES.forEach((fam, idx) => {
-    const oh = idx === FAMILIES.length - 1 ? onHandTotal - assignedOnHand : Math.round(onHandTotal * fam.share);
+  fams.forEach((fam, idx) => {
+    const oh = idx === fams.length - 1 ? onHandTotal - assignedOnHand : Math.round(onHandTotal * fam.share);
     onHandByFamily[fam.id] = oh;
     assignedOnHand += oh;
     const pipe = new Array(24).fill(0);
     for (let i = 0; i < full; i += 1) {
       const w = i < full - 1 ? 1 : (lag - Math.floor(lag) || 1);
-      const q = (ANNUAL_BASE_UNITS / 12) * fam.share * SEASONALITY_WEIGHTS[i % 12] * 0.92 * w;
+      const q = (annualBase / 12) * fam.share * weights[i % 12] * 0.92 * w;
       pipe[i] = q;
       initialPipeline += q;
     }
@@ -40,13 +45,14 @@ export function createActor(scenario, onHandTotal) {
   return {
     cashEur: 2_800_000, onHandByFamily, pipelineByFamily, leadTimeDays: scenario.baseLeadTimeDays,
     carbonPriceEur: scenario.baseCarbonPriceEur, airEmissionScale: 1.0, warehouseFactor: 1.0,
-    frozenCommitmentUnits: Math.round((ANNUAL_BASE_UNITS / 12) * SEASONALITY_WEIGHTS[0] * 0.92),
+    frozenCommitmentUnits: Math.round((annualBase / 12) * weights[0] * 0.92),
     prevLag1Total: null, prevLag2Total: null, trust: 72,
     initialInflow: onHandTotal + initialPipeline, cumOrdered: 0, cumTrimmed: 0,
     cumRevenueEur: 0, cumEbtEur: 0, cumDemand: 0, cumStockouts: 0, cumSold: 0, cumLiquidated: 0,
     cumMoved: 0, cumCo2Kg: 0, cumChurnTaxEur: 0, cumSlaChargebacksEur: 0, cumCustomerAdvantageEur: 0,
     committedTailCutPct: 0, cumReintroFeeEur: 0, cumMissedBreakoutUnits: 0, cumMissedBreakoutEur: 0, sleeperHits: [],
     backlogUnits: 0, censoredMonthsCount: 0, cumulativeLostSignalUnits: 0,
+    nonMoverUnits: isFashion ? 11_500 : 0,
     peakWorkingCapitalEur: 0, peakHubUtilPct: 0,
     monthlyLog: [], decisionLog: [], vintage: createVintageTracker(),
   };
@@ -91,10 +97,13 @@ export function normalizeDecision(decision, arena, shock) {
     blindConsensus: Boolean(decision?.blindConsensus),
     demandRegime: DEMAND_REGIME_IDS.includes(decision?.demandRegime) ? decision.demandRegime : 'lost_sales',
     policyMaturity: POLICY_MATURITY_IDS.includes(decision?.policyMaturity) ? decision.policyMaturity : 'default',
+    proactiveOffloadPct: clamp(Number(decision?.proactiveOffloadPct ?? 0), 0, 40),
+    skuClearancePct: [0, 15, 30, 50].includes(Number(decision?.skuClearancePct)) ? Number(decision.skuClearancePct) : 0,
   };
 }
 
-export function pickBotDecision(game, actor, shock) {
+export function pickBotDecision(game, actor, shock, domainId = null) {
+  const isFashion = (domainId || game?.domainId) === 'fashion_house';
   const shockOpt = shock
     ? [...shock.options].sort((a, b) =>
       ((b.effects.cashDeltaEur || 0) - (b.effects.leadTimeDelta || 0) * 18_000)
@@ -104,12 +113,20 @@ export function pickBotDecision(game, actor, shock) {
     modelId: 'ensemble', salesWeightPct: 38, familyWeights: {}, autoDebias: true,
     auditedIds: ['sales_vp', 'ecom_lead', 'ka_dir'], opsResponseId: 'rebalance_smooth',
     airChasePct: actor.carbonPriceEur >= 115 ? 2 : actor.leadTimeDays >= 46 ? 8 : 4,
-    hubShiftPct: 18, pullForwardPct: 14,
+    hubShiftPct: 5, pullForwardPct: 14,
     markdownAction: game.monthIndex === 11 && sumFamilyUnits(actor.onHandByFamily) > 42_000 ? 'targeted' : 'hold',
     shockOptionId: shockOpt?.id || null,
-    tailCutPct: Math.max(14, Math.max(0, (actor.committedTailCutPct || 0) - SKU_REINTRO_MAX_PCT_PER_MO)),
+    tailCutPct: isFashion
+      ? Math.max(24, Math.max(0, (actor.committedTailCutPct || 0) - SKU_REINTRO_MAX_PCT_PER_MO))
+      : Math.max(14, Math.max(0, (actor.committedTailCutPct || 0) - SKU_REINTRO_MAX_PCT_PER_MO)),
     npiGate: shock ? 'phased_focus' : 'full_launch',
     prepackRatio: 'balanced_packs', customerPolicy: 'pocket_margin_lp',
+    ...(isFashion ? {
+      proactiveOffloadPct: game.monthIndex <= 3 ? 25 : 0,
+      skuClearancePct: (actor.nonMoverUnits || 0) > 10_000
+        || ((game.monthIndex === 4 || game.monthIndex === 5 || game.monthIndex === 10 || game.monthIndex === 11) && (actor.nonMoverUnits || 0) > 4_000)
+        ? 30 : (actor.nonMoverUnits || 0) > 6_000 ? 15 : 0,
+    } : {}),
   };
 }
 
@@ -122,14 +139,18 @@ export function buildSignals(seed) {
   return { promoSignals, macroSignals };
 }
 
-export function buildActualDemand({ scenario, promoSignals, macroSignals, seed, volPct }) {
+export function buildActualDemand({ scenario, promoSignals, macroSignals, seed, volPct, domainId = 'consumer_goods', weatherProfile = null }) {
+  const isFashion = domainId === 'fashion_house';
+  const fams = isFashion ? FASHION_FAMILIES : FAMILIES;
+  const weights = isFashion ? FASHION_SEASONALITY_WEIGHTS : SEASONALITY_WEIGHTS;
+  const annualBase = isFashion ? FASHION_ANNUAL_BASE_UNITS : ANNUAL_BASE_UNITS;
   const rng = createRng(seed ^ 0x9e37);
   const vol = clamp(volPct, 6, 55) / 100;
   const unitStat = { core: 1000, seasonal: 1000, hero: 1000 };
 
   return Array.from({ length: 12 }, (_, m) => {
     const shock = getShockForMonth(scenario, m);
-    const sigInputs = generateSalesInputs({ statByFamily: unitStat, monthIdx: m, scenarioId: scenario.id, shock, seed });
+    const sigInputs = generateSalesInputs({ statByFamily: unitStat, monthIdx: m, scenarioId: scenario.id, shock, seed, domainId });
     const sigByFam = Object.fromEntries(sigInputs.proposals.map((p) => [p.familyId, p.trueSignalPct ?? 0]));
     const shockId = String(shock?.id || '');
     const shockLiftAdj = shockId.includes('viral') || shockId.includes('spike') ? 0.06
@@ -137,17 +158,18 @@ export function buildActualDemand({ scenario, promoSignals, macroSignals, seed, 
     const promo = promoSignals[m] ?? 0;
     const macro = macroSignals[m] ?? 0;
     const priceIdx = 1.0 - promo * 0.06;
+    const weatherMult = isFashion ? (weatherProfile?.monthlyDemandMults?.[m] ?? 1) : 1;
     const out = {};
 
-    for (const fam of FAMILIES) {
+    for (const fam of fams) {
       const drv = FAMILY_DRIVERS[fam.id];
-      const baseMonthly = (ANNUAL_BASE_UNITS / 12) * fam.share;
+      const baseMonthly = (annualBase / 12) * fam.share;
       const trendMult = 1 + drv.trendMonthly * (24 + m - 12);
       const driverMult = 1 + drv.promoLift * promo + drv.macroLift * macro + drv.priceElast * (priceIdx - 1);
       const trueSigMult = 1 + clamp((sigByFam[fam.id] ?? 0) / 100 - shockLiftAdj, -0.14, 0.22) * 0.85;
       const z = Math.sqrt(-2 * Math.log(Math.max(1e-7, rng()))) * Math.cos(2 * Math.PI * rng());
       const noiseMult = clamp(1 + z * vol * (fam.vol / 0.24) * 0.28, 0.76, 1.28);
-      out[fam.id] = Math.max(2_000, Math.round(baseMonthly * SEASONALITY_WEIGHTS[m] * trendMult * driverMult * trueSigMult * noiseMult));
+      out[fam.id] = Math.max(2_000, Math.round(baseMonthly * weights[m] * trendMult * driverMult * trueSigMult * noiseMult * weatherMult));
     }
     return out;
   });
@@ -248,8 +270,10 @@ export function resolveRealizedDemand({ rawActualByFam, rawStatByFam, portfolio 
 export function evaluatePlanPhysics({
   actor, monthIdx, decision, consensusByFamily, vintageConsensusUnits,
   shock, shockFx, effLead, effCarbon, effAirScale, portfolio, opsResponseId, skipPushbackOptions,
-  horizonRmseUnits = 0,
+  horizonRmseUnits = 0, domainId = 'consumer_goods', fashionFlow = null, fashionFlowFn = null,
+  labelPack = null,
 }) {
+  const unitCogsEur = domainId === 'fashion_house' ? 16.93 : 17.8;
   const supplyDemandByFamily = scaleFamilyMap(consensusByFamily, Number(shockFx.demandMult ?? 1.0));
   const constraints = evaluateSupplyConstraints({
     consensusByFamily: supplyDemandByFamily, totalConsensusUnits: sumFamilyUnits(supplyDemandByFamily),
@@ -262,13 +286,13 @@ export function evaluatePlanPhysics({
     vintageConsensusUnits, opsResponseId, skipPushbackOptions, portfolioMeta: portfolio,
     backlogUnits: decision.demandRegime === 'lost_sales' ? 0 : (actor.backlogUnits || 0),
     policyMaturity: decision.policyMaturity || 'default',
-    monthIdx, horizonRmseUnits,
+    monthIdx, horizonRmseUnits, domainId, proactiveOffloadPct: decision.proactiveOffloadPct || 0, labelPack,
   });
 
   const win = computeSupplyWindow({ actor, monthIdx, demandByFamily: consensusByFamily, shockFx, decision, constraints });
   const prelimDeliverable = Math.min(win.physicalAvailable, win.baseThroughputCap);
   const prelimSales = Math.min(prelimDeliverable, win.demandTotal);
-  const prelimWc = Math.round((Math.max(0, win.physicalAvailable - prelimSales) + Math.max(0, win.pipeNow) * 0.82) * 17.8);
+  const prelimWc = Math.round((Math.max(0, win.physicalAvailable - prelimSales) + Math.max(0, win.pipeNow) * 0.82) * unitCogsEur);
   const prelimAlloc = allocateCustomerSupply({
     totalDemandUnits: win.demandTotal, constrainedSupplyUnits: prelimDeliverable,
     policy: decision.customerPolicy, customPriorities: decision.customerPriorities, portfolioMeta: portfolio,
@@ -290,11 +314,15 @@ export function evaluatePlanPhysics({
       policy: decision.customerPolicy, customPriorities: decision.customerPriorities, portfolioMeta: portfolio,
     })
     : prelimAlloc;
+  const effFashionFlow = domainId === 'fashion_house'
+    ? (fashionFlow || (fashionFlowFn ? fashionFlowFn({ win, customerAllocation, effLead, shockFx }) : null))
+    : null;
   const projectedMetrics = computeMonthPnl({
     actor, monthIdx, demandByFamily: consensusByFamily, shockFx, decision, constraints,
     isDec: monthIdx === 11, portfolio, multiConstraints, customerAllocation,
+    domainId, fashionFlow: effFashionFlow,
   });
-  return { constraints, multiConstraints, customerAllocation, projectedMetrics };
+  return { constraints, multiConstraints, customerAllocation, projectedMetrics, fashionFlow: effFashionFlow };
 }
 
 const PRACTITIONER_OPS_LABELS = Object.freeze({
@@ -309,7 +337,8 @@ export function reconcilePushbackOptions(baseArgs, evaluated) {
   const base0 = evaluatePlanPhysics({ ...baseArgs, opsResponseId: null, skipPushbackOptions: true });
   const m = clamp(Math.trunc(Number(baseArgs.monthIdx ?? 0)), 0, 11);
   const rem = Math.max(0, 11 - m);
-  const nextRatio = rem > 0 ? SEASONALITY_WEIGHTS[m + 1] / SEASONALITY_WEIGHTS[m] : 1;
+  const weights = baseArgs.domainId === 'fashion_house' ? FASHION_SEASONALITY_WEIGHTS : SEASONALITY_WEIGHTS;
+  const nextRatio = rem > 0 ? weights[m + 1] / weights[m] : 1;
   const futOcean = (x) => Math.max(0, x.constraints.oceanUnits - x.projectedMetrics.exactSameMonthOcean);
   const pullBuilt = (x) => {
     const pPct = clamp(Number(x.constraints.selectedOpsEffects?.effectivePullForwardPct ?? baseArgs.decision?.pullForwardPct ?? 0), 0, 30);
@@ -396,8 +425,9 @@ export function buildDecisionPostMortem({
     note = `Realized EBT trailed plan by €${Math.round(Math.abs(deltaEbtEur) / 1000).toLocaleString('en-US')}k (${realized.serviceLevelPct}% fill, ${Math.round(constraints.peakHubUtilPct)}% hub).`;
   }
 
+  const mNames = decision?.monthNames || MONTH_NAMES;
   return {
-    id: `DEC-${String(monthIdx + 1).padStart(2, '0')}`, monthIdx, month: MONTH_NAMES[monthIdx],
+    id: `DEC-${String(monthIdx + 1).padStart(2, '0')}`, monthIdx, month: mNames[monthIdx],
     modelId: decision.modelId, salesWeightPct: decision.salesWeightPct, autoDebias: decision.autoDebias,
     opsResponseId: decision.opsResponseId || 'none', projectedEbtEur: projectedMetrics.ebtEur,
     realizedEbtEur: realized.ebtEur, deltaEbtEur, projectedFillPct: projectedMetrics.serviceLevelPct,

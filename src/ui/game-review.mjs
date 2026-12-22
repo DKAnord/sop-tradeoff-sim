@@ -2,6 +2,8 @@
  * ChainCraft — Boardroom End-of-Year Review & 1200×675 Score Card Studio
  */
 
+import { getDomainPack } from '../engine/domain-packs.mjs';
+import { resolvePackLabel } from '../engine/label-pack.mjs';
 import { IBP_RESEARCH_NOTES } from '../engine/decision-context.mjs';
 import { MODEL_CATALOG } from '../engine/forecast-models.mjs';
 import { summarizeRoleplayYear } from '../engine/roleplay-silos.mjs';
@@ -19,7 +21,7 @@ export function syncReviewMpPodium(
   container,
   {
     mpRoom = null, mpSelfId = '', botSummary = null, mpIsHost = false, onMpRematch = null, onMpOpenRoom = null,
-    rpSummary = null, rpSelfSeatIds = [], onRpRematch = null,
+    rpSummary = null, rpSelfSeatIds = [], onRpRematch = null, domainId = null, labelPack = null,
   } = {},
 ) {
   const isRoleplayRoom = Boolean(mpRoom && mpRoom.config?.matchType === 'roleplay');
@@ -30,6 +32,8 @@ export function syncReviewMpPodium(
         isHost: mpRoom ? mpIsHost : true,
         isMultiplayer: Boolean(mpRoom),
         selfSeatIds: rpSelfSeatIds,
+        domainId,
+        labelPack,
       })
       : '';
     rpHost.innerHTML = rpHtml;
@@ -96,10 +100,16 @@ export function renderBoardroomReview(
   {
     cardTheme, onThemeChange, onNewRun, onReplay, onSwitchScenario, onInspectMonth,
     mpRoom = null, mpSelfId = '', mpIsHost = false, onMpRematch = null, onMpOpenRoom = null,
-    rpSelfSeatIds = [], onRpRematch = null, onRpExit = null,
+    rpSelfSeatIds = [], onRpRematch = null, onRpExit = null, labelPack = null,
   } = {},
 ) {
   const r = gameState.review;
+  const effPack = labelPack || gameState.labelPack || null;
+  const orgName = resolvePackLabel(effPack, 'orgName', '');
+  const pack = getDomainPack(gameState.domainId || r.domainId);
+  const baseSkuCount = pack.baseSkuCount || 1200;
+  const baseSkuTxt = baseSkuCount.toLocaleString('en-US');
+  const famLabel = (fid, fallback) => resolvePackLabel(effPack, `brands.${fid}`, pack.families.find((fm) => fm.id === fid)?.name || fallback || fid);
   const hasRoleplay = Array.isArray(gameState.roleplayLog) && gameState.roleplayLog.length > 0;
   const rpSummary = hasRoleplay ? (gameState.roleplaySummary || summarizeRoleplayYear(gameState)) : null;
   const canInspect = typeof onInspectMonth === 'function';
@@ -119,8 +129,8 @@ export function renderBoardroomReview(
   const pCtsAdv = Math.round(Number(p.totalCustomerAdvantageEur ?? p.customerAdvantageEur ?? 0));
   const bCtsAdv = Math.round(Number(b.totalCustomerAdvantageEur ?? b.customerAdvantageEur ?? 0));
   const dCtsAdv = Math.round(Number(d.totalCustomerAdvantageEur ?? (pCtsAdv - bCtsAdv)));
-  const pSkus = Math.round(Number(p.avgActiveSkus ?? p.activeSkuCount ?? 1200));
-  const bSkus = Math.round(Number(b.avgActiveSkus ?? b.activeSkuCount ?? 1200));
+  const pSkus = Math.round(Number(p.avgActiveSkus ?? p.activeSkuCount ?? baseSkuCount));
+  const bSkus = Math.round(Number(b.avgActiveSkus ?? b.activeSkuCount ?? baseSkuCount));
   const dSkus = pSkus - bSkus;
   const sleeperHits = Array.isArray(gameState.human?.sleeperHits) ? gameState.human.sleeperHits : [];
   const missedBreakoutEur = Math.round(Number(gameState.human?.cumMissedBreakoutEur) || 0);
@@ -141,7 +151,10 @@ export function renderBoardroomReview(
   container.innerHTML = `
     <div class="section-header">
       <div class="section-title-group">
-        <h1 class="page-title">Boardroom End-of-Year Review</h1>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h1 class="page-title">Boardroom End-of-Year Review</h1>
+          ${orgName ? `<span class="badge badge-cobalt">${escapeHtml(orgName)}</span>` : ''}
+        </div>
         <p class="page-lead">${escapeHtml(r.scenarioName)} · Seed ${r.seed}${regimeLbl ? ` (${escapeHtml(regimeLbl)})` : ''} · Closed-loop 12-month IBP review benchmarked directly against the Shadow OR Optimizer Bot.</p>
       </div>
       <div class="preset-row">
@@ -187,7 +200,7 @@ export function renderBoardroomReview(
                 <tr><td>Service Level (Fill)</td><td>${formatPct(p.serviceLevelPct, 1)}</td><td>${formatPct(b.serviceLevelPct, 1)}</td><td>${formatSignedPp(d.serviceLevelPct, 1)}</td></tr>
                 <tr><td>Customer OTIF Chargebacks</td><td>${fmtSlaVal(pSla)}</td><td>${fmtSlaVal(bSla)}</td><td>${formatSignedEur(dSla)}</td></tr>
                 <tr><td>Net CTS Advantage (vs. Fair Share)</td><td>${formatSignedEur(pCtsAdv)}</td><td>${formatSignedEur(bCtsAdv)}</td><td>${formatSignedEur(dCtsAdv)}</td></tr>
-                <tr><td>Active Portfolio SKUs (Avg)</td><td>${pSkus.toLocaleString('en-US')} / 1,200</td><td>${bSkus.toLocaleString('en-US')} / 1,200</td><td>${fmtSkuDelta(dSkus)}</td></tr>
+                <tr><td>Active Portfolio SKUs (Avg)</td><td>${pSkus.toLocaleString('en-US')} / ${baseSkuTxt}</td><td>${bSkus.toLocaleString('en-US')} / ${baseSkuTxt}</td><td>${fmtSkuDelta(dSkus)}</td></tr>
                 <tr><td>Freight CO₂e</td><td>${formatTons(p.co2Tonnes, 0)}</td><td>${formatTons(b.co2Tonnes, 0)}</td><td>${formatSignedTons(d.co2Tonnes)}</td></tr>
                 <tr><td>Net Vintage FVA</td><td>${formatSignedEur(p.netFvaEur)} (${formatSignedPp(p.netFvaPp)})</td><td>${formatSignedEur(b.netFvaEur)} (${formatSignedPp(b.netFvaPp)})</td><td>${formatSignedEur(d.netFvaEur)}</td></tr>
                 <tr><td>Org Alignment (Trust)</td><td>${Math.round(p.orgAlignment)} / 100</td><td>${Math.round(b.orgAlignment)} / 100</td><td>${d.orgAlignment >= 0 ? '+' : ''}${Math.round(d.orgAlignment)}</td></tr>
@@ -247,7 +260,7 @@ export function renderBoardroomReview(
               const fs = FAM_STATUS[f.status] || FAM_STATUS.neutral;
               return `
                 <tr>
-                  <td><strong>${escapeHtml(f.familyName)}</strong></td>
+                  <td><strong>${escapeHtml(famLabel(f.familyId, f.familyName))}</strong></td>
                   <td>${formatPct(f.statWapePct, 1)}</td>
                   <td>${formatPct(f.salesWapePct, 1)}</td>
                   <td>${formatPct(f.consensusWapePct, 1)}</td>
@@ -303,12 +316,12 @@ export function renderBoardroomReview(
   renderVintageFvaChart(container.querySelector('#rev-vintage-chart'), vs);
   syncReviewMpPodium(container, {
     mpRoom, mpSelfId, botSummary: r.bot, mpIsHost, onMpRematch, onMpOpenRoom,
-    rpSummary, rpSelfSeatIds, onRpRematch,
+    rpSummary, rpSelfSeatIds, onRpRematch, domainId: gameState.domainId, labelPack: effPack,
   });
 
   const canvas = container.querySelector('#scorecard-canvas');
   const zoomBtn = container.querySelector('#rev-zoom-card');
-  renderScoreCardCanvas(canvas, r, { theme: cardTheme });
+  renderScoreCardCanvas(canvas, r, { theme: cardTheme, domainId: gameState.domainId, labelPack: effPack });
 
   let isZoomed = false;
   const toggleZoom = () => {

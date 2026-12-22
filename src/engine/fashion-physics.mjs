@@ -1,0 +1,277 @@
+/**
+ * ChainCraft — Multi-Brand Fashion House Warehouse, Weather & Margin Physics
+ * Clean-room model of Automated Hub wave-speed bottlenecks (AW), Manual Overflow Site
+ * non-mover racking bottlenecks (SS), 4.0× proactive vs 6.0× reactive handling costs,
+ * weather-delayed demand shifts, late-arrival cliffs, and face-vs-all-in margin leakage.
+ */
+
+import { clamp, createRng, round } from './rng.mjs';
+
+export const AUTO_UNIT_COST_EUR = 0.55;
+export const MANUAL_PROACTIVE_MULT = 4.0;
+export const MANUAL_REACTIVE_MULT = 1.5;
+export const MANUAL_PROACTIVE_UNIT_EUR = 2.20;
+export const MANUAL_REACTIVE_UNIT_EUR = 3.30;
+export const PROACTIVE_INCR_EUR = 1.65;
+export const REACTIVE_INCR_EUR = 2.75;
+export const MANUAL_RENT_PER_UNIT_MO = 0.42;
+export const MANUAL_OVERFLOW_SURCHARGE_EUR = 0.35;
+export const AUTO_RENT_PER_UNIT_MO = 0.18;
+export const PROACTIVE_CLEARANCE_COGS_MULT = 0.38;
+export const FORCED_LIQ_COGS_MULT = 0.72;
+
+const NONMOVER_AVG_COGS_EUR = 17.4;
+
+const WEATHER_REGIMES = Object.freeze({
+  mild_normal: Object.freeze({
+    regimeId: 'mild_normal',
+    regimeLabel: 'Balanced European Weather',
+    delayedMonths: Object.freeze([]),
+    baseMults: Object.freeze([0.99, 1.00, 1.01, 1.02, 1.00, 0.99, 0.99, 1.00, 1.01, 1.01, 0.99, 0.99]),
+    summary: 'Seasonal transitions track historical averages with minimal AW/SS weather displacement.',
+  }),
+  warm_autumn_delay: Object.freeze({
+    regimeId: 'warm_autumn_delay',
+    regimeLabel: 'Warm Autumn Delay',
+    delayedMonths: Object.freeze([0, 1]),
+    baseMults: Object.freeze([0.88, 0.86, 1.12, 1.16, 1.04, 0.98, 0.97, 1.00, 1.02, 1.01, 0.99, 0.97]),
+    summary: 'Warm Aug–Sep weather defers early outerwear demand into Oct–Nov peak waves.',
+  }),
+  cold_spring_shift: Object.freeze({
+    regimeId: 'cold_spring_shift',
+    regimeLabel: 'Late Cold Spring Shift',
+    delayedMonths: Object.freeze([7, 8]),
+    baseMults: Object.freeze([1.00, 1.01, 1.02, 1.01, 1.02, 1.04, 0.99, 0.87, 0.89, 1.11, 1.10, 0.96]),
+    summary: 'Prolonged spring chill pushes Mar–Apr lightwear sell-through into May–Jun.',
+  }),
+  early_winter_snap: Object.freeze({
+    regimeId: 'early_winter_snap',
+    regimeLabel: 'Early Winter Snap',
+    delayedMonths: Object.freeze([4, 5]),
+    baseMults: Object.freeze([0.98, 1.10, 1.14, 1.12, 0.92, 0.88, 0.96, 1.01, 1.02, 1.00, 0.95, 0.92]),
+    summary: 'Early cold front pulls AW outerwear forward into Sep–Nov, leaving thinner Dec–Jan traffic.',
+  }),
+});
+
+function hashKey(str, seed) {
+  let h = 2166136261;
+  const key = `${str}:${seed}`;
+  for (let i = 0; i < key.length; i += 1) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+  return (h ^ Math.trunc(Number(seed) || 0)) >>> 0;
+}
+
+/**
+ * Deterministic 12-month weather demand multiplier profile (Aug–Jul).
+ * `fashion_weather_delay` always selects `warm_autumn_delay`.
+ */
+export function computeWeatherProfile(seed = 2027, scenarioId = 'fashion_balanced') {
+  const rng = createRng(hashKey(String(scenarioId || 'fashion_balanced'), seed));
+  let regimeId;
+  if (scenarioId === 'fashion_weather_delay') {
+    regimeId = 'warm_autumn_delay';
+  } else {
+    const roll = rng();
+    if (roll < 0.34) regimeId = 'warm_autumn_delay';
+    else if (roll < 0.62) regimeId = 'cold_spring_shift';
+    else if (roll < 0.80) regimeId = 'early_winter_snap';
+    else regimeId = 'mild_normal';
+  }
+
+  const regime = WEATHER_REGIMES[regimeId];
+  const monthlyDemandMults = Object.freeze(
+    regime.baseMults.map((base) => round(clamp(base + (rng() - 0.5) * 0.04, 0.84, 1.18), 3)),
+  );
+
+  return Object.freeze({
+    regimeId: regime.regimeId,
+    regimeLabel: regime.regimeLabel,
+    monthlyDemandMults,
+    delayedMonths: regime.delayedMonths,
+    summary: regime.summary,
+  });
+}
+
+/**
+ * Evaluates monthly Automated Hub wave speed vs Manual Overflow Site non-mover storage physics.
+ */
+export function evaluateFashionFlow({
+  monthIdx = 0,
+  totalDemandUnits = 50_000,
+  onHandUnits = 30_000,
+  wholesaleShare = 0.35,
+  proactiveOffloadPct = 0,
+  skuClearancePct = 0,
+  tailCutPct = 0,
+  nonMoverStartUnits = 11_500,
+  effLeadDays = 36,
+  shock = null,
+  weatherProfile = null,
+} = {}) {
+  const m = clamp(Math.trunc(Number(monthIdx) || 0), 0, 11);
+  const seasonTag = m <= 5 ? 'AW' : 'SS';
+  const isClearanceMonth = m === 5 || m === 11;
+
+  const cleanDemand = Math.max(0, Number(totalDemandUnits) || 0);
+  const cleanOnHand = Math.max(0, Number(onHandUnits) || 0);
+  const cleanWholesaleShare = clamp(Number(wholesaleShare) || 0, 0, 1);
+  const cleanProactivePct = clamp(Number(proactiveOffloadPct) || 0, 0, 40);
+  const cleanClearancePct = clamp(Number(skuClearancePct) || 0, 0, 50);
+  const cleanTailCutPct = clamp(Number(tailCutPct) || 0, 0, 40);
+  const cleanNonMoverStart = Math.max(0, Number(nonMoverStartUnits) || 0);
+  const cleanLead = Math.max(0, Number(effLeadDays) || 0);
+  const hubMult = clamp(Number(shock?.hubCapMult ?? 1), 0.5, 1.3);
+
+  const autoWaveCap = seasonTag === 'AW'
+    ? Math.round(46_000 * hubMult)
+    : Math.round(68_000 * hubMult);
+  const autoBinStockCap = seasonTag === 'AW' ? 36_000 : 34_000;
+  const manualStorageCap = 28_000;
+
+  const wholesaleWaveUnits = Math.round(
+    cleanDemand * cleanWholesaleShare * (m <= 3 ? 1.48 : m <= 5 ? 1.15 : 1.05),
+  );
+  const proactiveOffloadUnits = Math.round((wholesaleWaveUnits * cleanProactivePct) / 100);
+  const autoWaveLoadUnits = Math.max(
+    0,
+    Math.round(cleanDemand + wholesaleWaveUnits * 0.35 - proactiveOffloadUnits),
+  );
+  const autoWaveUtilPct = round((autoWaveLoadUnits / Math.max(1, autoWaveCap)) * 100, 1);
+  const reactiveOverflowUnits = Math.max(0, autoWaveLoadUnits - autoWaveCap);
+
+  const proactiveOffloadCostEur = Math.round(proactiveOffloadUnits * PROACTIVE_INCR_EUR);
+  const reactiveDoubleHandleCostEur = Math.round(reactiveOverflowUnits * REACTIVE_INCR_EUR);
+  const manualOverflowCostEur = proactiveOffloadCostEur + reactiveDoubleHandleCostEur;
+
+  const proactiveClearedUnits = Math.round(cleanNonMoverStart * (cleanClearancePct / 100));
+  const proactiveClearanceLossEur = Math.round(
+    proactiveClearedUnits * NONMOVER_AVG_COGS_EUR * PROACTIVE_CLEARANCE_COGS_MULT,
+  );
+
+  const peakArrivalMonth = m === 2 || m === 3 || m === 4 || m === 8 || m === 9 || m === 10;
+  const lateArrivalMissedUnits = cleanLead >= 44 && peakArrivalMonth
+    ? Math.round(cleanDemand * clamp((cleanLead - 42) / 120, 0.03, 0.14))
+    : 0;
+  const tailBloatInflow = Math.round(
+    Math.max(0, 32 - cleanTailCutPct) * 85
+    + (isClearanceMonth ? Math.max(0, cleanOnHand - 22_000) * 0.18 : 0),
+  );
+  const newNonMoverInflowUnits = tailBloatInflow + lateArrivalMissedUnits;
+  const nonMoverEndUnits = Math.max(
+    0,
+    Math.round(cleanNonMoverStart - proactiveClearedUnits + newNonMoverInflowUnits),
+  );
+
+  const stagedManualUnits = Math.round(proactiveOffloadUnits * 0.35 + reactiveOverflowUnits * 0.45);
+  const manualSpaceUtilPct = round(((nonMoverEndUnits + stagedManualUnits) / manualStorageCap) * 100, 1);
+  const manualBaseRentEur = Math.round(nonMoverEndUnits * (MANUAL_RENT_PER_UNIT_MO - AUTO_RENT_PER_UNIT_MO));
+  const manualOverflowSurchargeEur = Math.round(
+    Math.max(0, nonMoverEndUnits - manualStorageCap) * MANUAL_OVERFLOW_SURCHARGE_EUR,
+  );
+  const nonMoverStorageFeeEur = manualBaseRentEur + manualOverflowSurchargeEur;
+  const totalFashionLogisticsDeltaEur = manualOverflowCostEur + nonMoverStorageFeeEur;
+  const autoBinUtilPct = round((cleanOnHand / Math.max(1, autoBinStockCap)) * 100, 1);
+
+  let bindingMode = 'balanced';
+  if (seasonTag === 'AW' && autoWaveUtilPct >= 95) bindingMode = 'aw_wave_speed';
+  else if (seasonTag === 'SS' && manualSpaceUtilPct >= 85) bindingMode = 'ss_nonmover_space';
+  else if (manualSpaceUtilPct >= 95) bindingMode = 'ss_nonmover_space';
+
+  const proactiveSavingsVsReactiveEur = Math.round(
+    proactiveOffloadUnits * (REACTIVE_INCR_EUR - PROACTIVE_INCR_EUR),
+  );
+  const weatherDemandMult = Number(weatherProfile?.monthlyDemandMults?.[m] ?? 1.0);
+
+  return {
+    monthIdx: m,
+    seasonTag,
+    isClearanceMonth,
+    autoWaveCap,
+    autoBinStockCap,
+    autoBinUtilPct,
+    manualStorageCap,
+    wholesaleWaveUnits,
+    proactiveOffloadUnits,
+    autoWaveLoadUnits,
+    autoWaveUtilPct,
+    reactiveOverflowUnits,
+    proactiveOffloadCostEur,
+    reactiveDoubleHandleCostEur,
+    manualOverflowCostEur,
+    proactiveClearedUnits,
+    proactiveClearanceLossEur,
+    lateArrivalMissedUnits,
+    tailBloatInflow,
+    newNonMoverInflowUnits,
+    nonMoverEndUnits,
+    manualSpaceUtilPct,
+    manualBaseRentEur,
+    manualOverflowSurchargeEur,
+    nonMoverStorageFeeEur,
+    totalFashionLogisticsDeltaEur,
+    bindingMode,
+    proactiveSavingsVsReactiveEur,
+    weatherDemandMult: Number.isFinite(weatherDemandMult) ? weatherDemandMult : 1.0,
+    autoUnitCostEur: AUTO_UNIT_COST_EUR,
+    manualProactiveUnitEur: MANUAL_PROACTIVE_UNIT_EUR,
+    manualReactiveUnitEur: MANUAL_REACTIVE_UNIT_EUR,
+  };
+}
+
+/**
+ * Compares headline face gross margin against all-in net EBT after logistics & liquidation leakage.
+ */
+export function computeFaceVsAllInMargin({
+  revenueEur = 0,
+  cogsEur = 0,
+  freightEur = 0,
+  carbonCostEur = 0,
+  manualOverflowCostEur = 0,
+  nonMoverStorageFeeEur = 0,
+  liquidationLossEur = 0,
+  holdingEur = 0,
+  fixedOpexEur = 0,
+  ebtEur = 0,
+} = {}) {
+  const rev = Number.isFinite(Number(revenueEur)) ? Number(revenueEur) : 0;
+  const cogs = Number.isFinite(Number(cogsEur)) ? Number(cogsEur) : 0;
+  const freight = Number.isFinite(Number(freightEur)) ? Number(freightEur) : 0;
+  const carbon = Number.isFinite(Number(carbonCostEur)) ? Number(carbonCostEur) : 0;
+  const manualOverflow = Number.isFinite(Number(manualOverflowCostEur)) ? Number(manualOverflowCostEur) : 0;
+  const nonMoverStorage = Number.isFinite(Number(nonMoverStorageFeeEur)) ? Number(nonMoverStorageFeeEur) : 0;
+  const liq = Number.isFinite(Number(liquidationLossEur)) ? Number(liquidationLossEur) : 0;
+  const holding = Number.isFinite(Number(holdingEur)) ? Number(holdingEur) : 0;
+  const fixedOpex = Number.isFinite(Number(fixedOpexEur)) ? Number(fixedOpexEur) : 0;
+  const ebt = Number.isFinite(Number(ebtEur)) ? Number(ebtEur) : 0;
+
+  const faceGrossMarginEur = Math.round(rev - cogs);
+  const faceGrossMarginPct = rev > 0 ? round((faceGrossMarginEur / rev) * 100, 1) : 0;
+  const allInNetEur = Math.round(ebt);
+  const allInNetPct = rev > 0 ? round((allInNetEur / rev) * 100, 1) : 0;
+  const hiddenLeakageEur = Math.round(freight + carbon + manualOverflow + nonMoverStorage + liq + holding);
+
+  const illusionAlert = faceGrossMarginPct >= 52
+    && (hiddenLeakageEur >= faceGrossMarginEur * 0.30 || allInNetPct <= 14);
+  const gapPp = round(faceGrossMarginPct - allInNetPct, 1);
+  const illusionHeadline = illusionAlert
+    ? `High-margin illusion: ${faceGrossMarginPct}% face GM shrinks ${gapPp} pp to ${allInNetPct}% all-in net after hidden flow & clearance leakage.`
+    : `${faceGrossMarginPct}% face GM converts cleanly to ${allInNetPct}% all-in net (${gapPp} pp total cost-to-serve gap).`;
+
+  return {
+    faceGrossMarginEur,
+    faceGrossMarginPct,
+    allInNetEur,
+    allInNetPct,
+    hiddenLeakageEur,
+    leakageBreakdown: {
+      freightEur: Math.round(freight),
+      carbonCostEur: Math.round(carbon),
+      manualOverflowCostEur: Math.round(manualOverflow),
+      nonMoverStorageFeeEur: Math.round(nonMoverStorage),
+      liquidationLossEur: Math.round(liq),
+      holdingEur: Math.round(holding),
+      fixedOpexEur: Math.round(fixedOpex),
+    },
+    illusionAlert,
+    illusionHeadline,
+  };
+}

@@ -29,19 +29,30 @@ export function normalizeRoomCode(raw) {
   return ROOM_CODE_RE.test(cleaned) ? cleaned : null;
 }
 
+const PACK_HASH_RE = /^[A-Za-z0-9_-]+$/;
+const sanitizePackHash = (raw, strict = false) => {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  return strict ? (PACK_HASH_RE.test(s) ? s.slice(0, 2400) : null) : (s.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 2400) || null);
+};
+const withNullPack = (obj) => (Object.defineProperty(obj, 'packHash', { value: null, enumerable: false }), obj);
+
 export function parseMultiplayerUrl(locationHrefOrSearch) {
   const raw = String(locationHrefOrSearch ?? '').trim();
-  if (!raw) return { roomCode: null, relayUrl: null };
+  if (!raw) return withNullPack({ roomCode: null, relayUrl: null });
   try {
     const params = raw.includes('://') || raw.startsWith('/')
       ? new URL(raw, 'http://localhost').searchParams
       : new URLSearchParams((raw.includes('?') ? raw.slice(raw.indexOf('?') + 1) : raw).split('#')[0]);
     const rel = String(params.get('relay') ?? '').trim();
-    return { roomCode: normalizeRoomCode(params.get('room')), relayUrl: /^wss?:\/\/\S+$/i.test(rel) ? rel : null };
-  } catch { return { roomCode: null, relayUrl: null }; }
+    const hashStr = raw.includes('#') ? raw.slice(raw.indexOf('#') + 1) : '';
+    const packHash = sanitizePackHash(hashStr.match(/(?:^|&)pack=([^&]*)/)?.[1] ?? '', true);
+    const base = { roomCode: normalizeRoomCode(params.get('room')), relayUrl: /^wss?:\/\/\S+$/i.test(rel) ? rel : null };
+    return packHash ? { ...base, packHash } : withNullPack(base);
+  } catch { return withNullPack({ roomCode: null, relayUrl: null }); }
 }
 
-export function buildInviteUrl(baseHref, roomCode, relayOverride = null) {
+export function buildInviteUrl(baseHref, roomCode, relayOverride = null, packHash = null) {
   const code = normalizeRoomCode(roomCode);
   if (!code) throw new RangeError('Valid 6-character room code required.');
   const url = new URL(String(baseHref || 'http://localhost/'), 'http://localhost/');
@@ -49,6 +60,8 @@ export function buildInviteUrl(baseHref, roomCode, relayOverride = null) {
   url.searchParams.set('room', code);
   const rel = typeof relayOverride === 'string' ? relayOverride.trim() : '';
   if (rel && rel !== DEFAULT_RELAY_URL && /^wss?:\/\/\S+$/i.test(rel)) url.searchParams.set('relay', rel);
+  const cleanPack = typeof packHash === 'string' ? sanitizePackHash(packHash) : null;
+  if (cleanPack) url.hash = `pack=${cleanPack}`;
   return url.toString();
 }
 

@@ -3,6 +3,8 @@
  * Pure Canvas2D renderer with zero external fonts or images.
  */
 
+import { getDomainPack } from '../engine/domain-packs.mjs';
+import { resolvePackLabel } from '../engine/label-pack.mjs';
 import { fmtEurM, fmtPct, formatSignedEur, formatTons } from './format.mjs';
 
 const PALETTES = {
@@ -64,7 +66,7 @@ function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines = 2) {
   }
 }
 
-function extractScoreMetrics(review) {
+function extractScoreMetrics(review, baseSkuCount = 1200) {
   const player = review?.player || review?.human || {};
   const bot = review?.bot || {};
   const vs = review?.vintageSummary || {};
@@ -86,7 +88,7 @@ function extractScoreMetrics(review) {
   const bFva = Number(bot.netFvaEur ?? Math.max(0, pFva * 1.15));
   const pAlign = Number(player.orgAlignment ?? player.trustPct ?? player.trust ?? 82);
   const bAlign = Number(bot.orgAlignment ?? bot.trustPct ?? bot.trust ?? 86);
-  const pSkus = Math.round(Number(player.avgActiveSkus ?? player.activeSkuCount ?? 1200));
+  const pSkus = Math.round(Number(player.avgActiveSkus ?? player.activeSkuCount ?? baseSkuCount));
   const pSla = Math.round(Number(player.totalSlaChargebacksEur ?? player.slaChargebacksEur ?? 0));
   const pCtsAdv = Math.round(Number(player.totalCustomerAdvantageEur ?? player.customerAdvantageEur ?? 0));
 
@@ -129,6 +131,12 @@ function drawZeroBar(ctx, x, y, w, h, val, minV, maxV, posColor, negColor, p) {
  */
 export function renderScoreCardCanvas(canvas, review, options = {}) {
   const theme = typeof options === 'string' ? options : (options?.theme || 'light');
+  const domainId = (typeof options === 'object' && options?.domainId) || review?.domainId || 'consumer_goods';
+  const labelPack = (typeof options === 'object' && options?.labelPack) || review?.labelPack || null;
+  const pack = getDomainPack(domainId);
+  const isFashion = pack.id === 'fashion_house';
+  const baseSkuCount = pack.baseSkuCount || 1200;
+  const orgName = resolvePackLabel(labelPack, 'orgName', '');
   const p = PALETTES[theme === 'dark' ? 'dark' : 'light'];
   canvas.width = 1200;
   canvas.height = 675;
@@ -136,7 +144,7 @@ export function renderScoreCardCanvas(canvas, review, options = {}) {
   if (!ctx) return;
 
   const font = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif';
-  const m = extractScoreMetrics(review);
+  const m = extractScoreMetrics(review, baseSkuCount);
   const tone = gradeTone(m.rank, p);
 
   // Outer canvas background & crisp card frame
@@ -173,7 +181,7 @@ export function renderScoreCardCanvas(canvas, review, options = {}) {
   ctx.fillText('ChainCraft', 138, 87);
   ctx.fillStyle = p.muted;
   ctx.font = `500 15px ${font}`;
-  ctx.fillText('Enterprise IBP Control Tower · 12-Month Boardroom Review', 138, 108);
+  ctx.fillText(orgName ? `${orgName} · Enterprise IBP Control Tower · 12-Month Review` : 'Enterprise IBP Control Tower · 12-Month Boardroom Review', 138, 108);
 
   // Scenario + seed pill top-right
   const scenarioText = fitText(ctx, `${review?.scenarioName || 'Scenario'}  ·  Seed ${review?.seed ?? 2026}`, 360);
@@ -319,7 +327,7 @@ export function renderScoreCardCanvas(canvas, review, options = {}) {
   const slaTxt = m.pSla > 0 ? formatSignedEur(-m.pSla) : '€0';
   const ctsTxt = Math.abs(m.pCtsAdv) >= 500 ? ` · CTS ${formatSignedEur(m.pCtsAdv)}` : '';
   ctx.font = `600 12.5px ${font}`;
-  const metaTxt = fitText(ctx, `SKUs: ${m.pSkus.toLocaleString('en-US')}/1,200  ·  OTIF SLA: ${slaTxt}${ctsTxt}`, 390);
+  const metaTxt = fitText(ctx, `SKUs: ${m.pSkus.toLocaleString('en-US')}/${baseSkuCount.toLocaleString('en-US')}  ·  OTIF SLA: ${slaTxt}${ctsTxt}`, 390);
   const metaW = ctx.measureText(metaTxt).width + 26;
   ctx.fillStyle = p.subtle;
   drawRoundRect(ctx, 600 - metaW / 2, 592, metaW, 27, 13.5);
@@ -334,7 +342,7 @@ export function renderScoreCardCanvas(canvas, review, options = {}) {
   ctx.textAlign = 'right';
   ctx.fillStyle = p.primary;
   ctx.font = `700 13.5px ${font}`;
-  ctx.fillText('€24M EU Baseline · You vs. OR Bot', 1120, 611);
+  ctx.fillText(isFashion ? `${pack.fiscalLabel} · You vs. OR Bot` : '€24M EU Baseline · You vs. OR Bot', 1120, 611);
   ctx.textAlign = 'left';
 }
 

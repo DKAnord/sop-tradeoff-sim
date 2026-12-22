@@ -4,6 +4,8 @@
  * Stage 3: Sales Input vs. Stat Baseline Consensus, Evidence Audit & Auto-Debias
  */
 
+import { getDomainPack } from '../engine/domain-packs.mjs';
+import { resolvePackLabel } from '../engine/label-pack.mjs';
 import { iconSvg } from './icons.mjs';
 import {
   escapeHtml,
@@ -29,20 +31,29 @@ const EVIDENCE_META = {
   weak: { cls: 'is-weak', badge: 'badge-risk', label: 'Weak Evidence', desc: 'Speculative judgment or historical bias with limited sell-through proof.' },
 };
 
-const FAMILY_LABELS = {
-  core: 'Core Essentials',
-  seasonal: 'Seasonal Line',
-  hero: 'Hero Launches',
-};
+function resolveFamilyLabel(famId, fallback, pack, labelPack) {
+  const baseName = pack?.families?.find((f) => f.id === famId)?.name || fallback || famId;
+  return resolvePackLabel(labelPack, `brands.${famId}`, baseName);
+}
 
-function humanizeFamilies(ids, proposals) {
+function resolveStakeholderLabel(stakeholderId, fallback, pack) {
+  return pack?.stakeholders?.find((s) => s.id === stakeholderId)?.name || fallback || stakeholderId;
+}
+
+function humanizeFamilies(ids, proposals, pack, labelPack) {
   if (!ids || !ids.length) return 'none';
   const lookup = Object.fromEntries((proposals || []).map((p) => [p.familyId, p.familyName]));
-  return ids.map((id) => lookup[id] || FAMILY_LABELS[id] || id).join(', ');
+  return ids.map((id) => resolveFamilyLabel(id, lookup[id] || id, pack, labelPack)).join(', ');
 }
 
 function renderStage2Arena(container, ctx) {
   const { preview, onSelectModel, onStage2ViewChange, onDecisionChange } = ctx;
+  const pack = getDomainPack(ctx.game?.domainId);
+  const lp = ctx.labelPack || null;
+  const orgName = resolvePackLabel(lp, 'orgName', '');
+  const coreLbl = resolveFamilyLabel('core', 'Core Essentials', pack, lp);
+  const seasonalLbl = resolveFamilyLabel('seasonal', 'Seasonal Line', pack, lp);
+  const heroLbl = resolveFamilyLabel('hero', 'Hero Launches', pack, lp);
   const dctx = ctx.dctx || resolveDecisionContext(ctx.game, preview, ctx.decision);
   const arena = preview.arena;
   const sel = preview.selectedModel;
@@ -66,6 +77,7 @@ function renderStage2Arena(container, ctx) {
             <p class="card-subtitle">Expanding holdout backtest across 3 product families. Compare Lag-1 vs. cumulative risk-horizon accuracy and margin-weighted Score%.</p>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
+            ${orgName ? `<span class="badge badge-cobalt">${escapeHtml(orgName)}</span>` : ''}
             ${wapeBonusPp < -0.005 ? `<span class="badge badge-good">SKU Pruning Bonus: ${formatSignedPp(wapeBonusPp, 2)} WAPE</span>` : ''}
             <span class="badge badge-cobalt">Recommended: ${escapeHtml(recName)}</span>
           </div>
@@ -127,7 +139,7 @@ function renderStage2Arena(container, ctx) {
             <h2 class="card-title">${iconSvg('trending', 17)} P10–P50–P90 Confidence Fan</h2>
             <p class="card-subtitle">Active baseline: <strong>${escapeHtml(sel.name)}</strong> (${formatUnits(sel.totalUnits)} u this month) vs. raw Sales input (${formatUnits(preview.salesInputs.totalSalesUnits)} u).</p>
           </div>
-          <span class="badge badge-neutral" title="Core Essentials / Seasonal Line / Hero Launches">Split: ${formatUnits(sel.forecastByFamily.core)} / ${formatUnits(sel.forecastByFamily.seasonal)} / ${formatUnits(sel.forecastByFamily.hero)}</span>
+          <span class="badge badge-neutral" title="${escapeHtml(`${coreLbl} / ${seasonalLbl} / ${heroLbl}`)}">Split: ${formatUnits(sel.forecastByFamily.core)} / ${formatUnits(sel.forecastByFamily.seasonal)} / ${formatUnits(sel.forecastByFamily.hero)}</span>
         </div>
         <div id="s2-fan-chart"></div>
         ${buildStage2ProbStripHtml(sel)}
@@ -136,9 +148,14 @@ function renderStage2Arena(container, ctx) {
     </div>
   `;
 
+  const mNames = ctx.game?.monthNames || pack.monthNames;
+  const mappedBands = (sel.bandByMonth || []).map((b, i) => ({
+    ...b,
+    label: mNames?.[Number.isInteger(b.monthIdx) ? b.monthIdx : i] || b.label,
+  }));
   renderForecastFanChart(container.querySelector('#s2-fan-chart'), {
-    bandByMonth: sel.bandByMonth,
-    actuals: sel.bandByMonth.map((b) => b.priorYrActual),
+    bandByMonth: mappedBands,
+    actuals: mappedBands.map((b) => b.priorYrActual),
     selectedModelName: sel.shortName || sel.name,
     salesTotal: preview.salesInputs.totalSalesUnits,
   });
@@ -168,9 +185,17 @@ function renderStage3Consensus(container, ctx) {
     preview, decision, onSalesWeightChange, onFamilyWeightChange, onResetFamilyWeights,
     onToggleAutoDebias, onAuditProposal,
   } = ctx;
+  const pack = getDomainPack(ctx.game?.domainId);
+  const lp = ctx.labelPack || null;
+  const orgName = resolvePackLabel(lp, 'orgName', '');
   const dctx = ctx.dctx || resolveDecisionContext(ctx.game, preview, decision);
   const cons = preview.consensus;
-  const proposals = cons.prunedProposals || preview.salesInputs.proposals;
+  const rawProposals = cons.prunedProposals || preview.salesInputs.proposals;
+  const proposals = (rawProposals || []).map((p) => ({
+    ...p,
+    stakeholderName: resolveStakeholderLabel(p.stakeholderId, p.stakeholderName, pack),
+    familyName: resolveFamilyLabel(p.familyId, p.familyName, pack, lp),
+  }));
   const auditedSet = new Set(decision.auditedIds || []);
   const trustPct = Math.round(cons.projectedTrust ?? cons.nextTrust ?? 72);
   const trustDelta = Number(cons.projectedTrustDelta ?? cons.trustDelta ?? 0);
@@ -192,6 +217,7 @@ function renderStage3Consensus(container, ctx) {
             <p class="card-subtitle">Audit commercial proposals to reveal evidence quality, enable Auto-Debias governance, or tune weights per product family.</p>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
+            ${orgName ? `<span class="badge badge-cobalt">${escapeHtml(orgName)}</span>` : ''}
             <span class="badge ${biasBadge}" id="s3-bias-pill"${biasTip ? ` title="${escapeHtml(biasTip)}"` : ''}>Bias: ${formatSignedPct(cons.biasWarningPct, 1)}${showMaxBias ? ` (max ${formatPct(Math.abs(cons.maxAbsFamilyBiasPct), 1)})` : ''}</span>
             <span class="badge badge-cobalt" id="s3-trust-pill">Trust: ${trustPct}/100 (${trustDeltaTxt})</span>
           </div>
@@ -237,8 +263,8 @@ function renderStage3Consensus(container, ctx) {
               <div class="meter-track"><div class="meter-fill ${trustPct < 55 ? 'is-red' : trustPct < 70 ? 'is-amber' : ''}" style="width:${Math.max(4, Math.min(100, trustPct))}%"></div></div>
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:0.8rem">
-              <span class="badge badge-good" style="white-space:normal;max-width:100%">Touchless: ${escapeHtml(humanizeFamilies(cons.touchlessFamilies, proposals))}</span>
-              <span class="badge badge-warn" style="white-space:normal;max-width:100%">Exception: ${escapeHtml(humanizeFamilies(cons.exceptionFamilies, proposals))}</span>
+              <span class="badge badge-good" style="white-space:normal;max-width:100%">Touchless: ${escapeHtml(humanizeFamilies(cons.touchlessFamilies, proposals, pack, lp))}</span>
+              <span class="badge badge-warn" style="white-space:normal;max-width:100%">Exception: ${escapeHtml(humanizeFamilies(cons.exceptionFamilies, proposals, pack, lp))}</span>
               <span class="badge badge-neutral">Eff. Sales share: ${formatPct(cons.effectiveSalesSharePct, 0)}</span>
             </div>
             <p class="lever-help" id="s3-fva-risk-note">${escapeHtml(cons.fvaRiskNote || 'Review stakeholder evidence before locking commercial overrides.')}</p>
@@ -257,7 +283,7 @@ function renderStage3Consensus(container, ctx) {
             const consUnits = cons.consensusByFamily?.[p.familyId] ?? statU;
             const debiasDelta = Math.round(debiasedUnits - salesU);
             const deltaPct = statU > 0 ? ((salesU - statU) / statU) * 100 : (p.deltaPct ?? 0);
-            const famLabel = p.familyName || FAMILY_LABELS[p.familyId] || 'Product Family';
+            const famLabel = p.familyName || resolveFamilyLabel(p.familyId, 'Product Family', pack, lp);
             return `
               <div class="proposal-card ${isAudited ? 'is-audited' : ''}">
                 <div class="proposal-head">

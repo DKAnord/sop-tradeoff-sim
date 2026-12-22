@@ -5,6 +5,7 @@
  * and correlation-adjusted portfolio quantile aggregation.
  */
 import { FAMILIES, FAMILY_IDS } from './catalog.mjs';
+import { getDomainPack } from './domain-packs.mjs';
 import { clamp, round } from './rng.mjs';
 
 const Z_90 = 1.28155;
@@ -19,6 +20,30 @@ export const FAMILY_VALUE_WEIGHTS = Object.freeze(
 export const FAMILY_ASP_WEIGHTS = Object.freeze(
   Object.fromEntries(FAMILIES.map((f) => [f.id, round(f.aspEur, 2)])),
 );
+
+const VALUE_WEIGHTS_BY_DOMAIN = Object.freeze({
+  consumer_goods: FAMILY_VALUE_WEIGHTS,
+  fashion_house: Object.freeze(
+    Object.fromEntries(getDomainPack('fashion_house').families.map((f) => [f.id, round(f.aspEur - f.cogsEur, 2)])),
+  ),
+});
+
+const ASP_WEIGHTS_BY_DOMAIN = Object.freeze({
+  consumer_goods: FAMILY_ASP_WEIGHTS,
+  fashion_house: Object.freeze(
+    Object.fromEntries(getDomainPack('fashion_house').families.map((f) => [f.id, round(f.aspEur, 2)])),
+  ),
+});
+
+/** Domain-aware gross-margin EUR/unit weights (defaults to CG for backward compatibility). */
+export function getFamilyValueWeights(domainId = 'consumer_goods') {
+  return VALUE_WEIGHTS_BY_DOMAIN[domainId === 'fashion_house' ? 'fashion_house' : 'consumer_goods'];
+}
+
+/** Domain-aware ASP EUR/unit weights (defaults to CG for backward compatibility). */
+export function getFamilyAspWeights(domainId = 'consumer_goods') {
+  return ASP_WEIGHTS_BY_DOMAIN[domainId === 'fashion_house' ? 'fashion_house' : 'consumer_goods'];
+}
 
 /**
  * Computes unit-based accuracy and bias metrics using signed error (pred - actual).
@@ -65,6 +90,7 @@ export function computePortfolioValueMetrics(
   predByFamilyRows = [],
   actualByFamilyRows = [],
   weightMode = 'margin',
+  domainId = 'consumer_goods',
 ) {
   const n = Math.min(predByFamilyRows?.length ?? 0, actualByFamilyRows?.length ?? 0);
   if (n === 0) {
@@ -80,7 +106,9 @@ export function computePortfolioValueMetrics(
       signFlipNote: '',
     };
   }
-  const weights = weightMode === 'asp' ? FAMILY_ASP_WEIGHTS : FAMILY_VALUE_WEIGHTS;
+  const valWeights = getFamilyValueWeights(domainId);
+  const aspWeights = getFamilyAspWeights(domainId);
+  const weights = weightMode === 'asp' ? aspWeights : valWeights;
   let unitAbs = 0;
   let unitSigned = 0;
   let unitAct = 0;
@@ -125,10 +153,10 @@ export function computePortfolioValueMetrics(
     && Math.abs(valueBiasPct) >= 0.3
     && Math.sign(unitBiasPct) !== Math.sign(valueBiasPct)
   );
-  const coreW = FAMILY_VALUE_WEIGHTS.core ?? 17.5;
-  const heroW = FAMILY_VALUE_WEIGHTS.hero ?? 35.0;
-  const coreAsp = FAMILY_ASP_WEIGHTS.core ?? 32;
-  const heroAsp = FAMILY_ASP_WEIGHTS.hero ?? 58;
+  const coreW = valWeights.core ?? 17.5;
+  const heroW = valWeights.hero ?? 35.0;
+  const coreAsp = aspWeights.core ?? 32;
+  const heroAsp = aspWeights.hero ?? 58;
   const uFmt = `${unitBiasPct >= 0 ? '+' : ''}${unitBiasPct.toFixed(1)}%`;
   const vFmt = `${valueBiasPct >= 0 ? '+' : ''}${valueBiasPct.toFixed(1)}%`;
   const signFlipNote = signFlipDetected

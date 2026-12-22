@@ -3,7 +3,9 @@
  * Pure ESM HTML builders & event helpers for Disconnected Host Setup and Connected Room Lobby.
  */
 
-import { ROLEPLAY_SEATS, SEAT_IDS } from '../engine/roleplay-silos.mjs';
+import { resolveDomainId } from '../engine/domain-packs.mjs';
+import { resolvePackLabel } from '../engine/label-pack.mjs';
+import { SEAT_IDS, getRoleplaySeatsForDomain } from '../engine/roleplay-silos.mjs';
 import { escapeHtml } from './format.mjs';
 import { iconSvg } from './icons.mjs';
 import { avatarColorClass, initialsOf } from './mp-hud.mjs';
@@ -48,6 +50,44 @@ const SEAT_LOBBY_META = Object.freeze({
   },
 });
 
+const SEAT_LOBBY_META_FASHION = Object.freeze({
+  portfolio: {
+    num: 1,
+    tableTitle: 'Brand Tail',
+    fullTitle: 'Assortment & Brand Tail',
+    levers: '100k SKU Tail Cut (0–35%) · Capsule Gate · Pre-Pack Mode',
+    mandate: 'Trim the 90/10 style tail across houses without starving core replenishment or hero drops',
+  },
+  sales: {
+    num: 2,
+    tableTitle: 'Brand Demand',
+    fullTitle: 'Brand Margin & Demand VP',
+    levers: 'Forecast Model · Brand Weight % · Auto-Debias · Clearance',
+    mandate: 'Balance high face gross margin (~62%) against realistic weather-adjusted sell-through',
+  },
+  operations: {
+    num: 3,
+    tableTitle: 'Flow Planning',
+    fullTitle: 'Supply & Flow Planning Lead',
+    levers: 'Capacity Response · Wave Pull-Forward %',
+    mandate: 'Smooth NOOS, Main & Express inbound waves so Automated Hub throughput stays inside budget',
+  },
+  logistics: {
+    num: 4,
+    tableTitle: 'Flow & Hubs',
+    fullTitle: 'Network & Hub Logistics Lead',
+    levers: 'Express Air % · Manual Pre-Offload % · Shock Response',
+    mandate: 'Proactively pre-stage wholesale waves at 4.0× instead of triggering 6.0× reactive overflow',
+  },
+  customer: {
+    num: 5,
+    tableTitle: 'IBP Finance',
+    fullTitle: 'IBP Finance & Clearance Controller',
+    levers: 'Channel Allocation · All-In Margin & Clearance Guard',
+    mandate: 'Convert high face gross margin into real all-in EBT by protecting key accounts & clearing tail stock',
+  },
+});
+
 const FOG_MODE_CARDS = Object.freeze([
   {
     id: 'workshop_arc',
@@ -72,25 +112,37 @@ const FOG_MODE_CARDS = Object.freeze([
   },
 ]);
 
-function lookupEngineSeat(seatId) {
-  if (!ROLEPLAY_SEATS) return null;
-  if (Array.isArray(ROLEPLAY_SEATS)) return ROLEPLAY_SEATS.find((s) => s?.id === seatId) || null;
-  return ROLEPLAY_SEATS[seatId] || null;
+function lookupEngineSeat(seatId, domainId = 'consumer_goods') {
+  const seatMap = getRoleplaySeatsForDomain(domainId);
+  if (!seatMap) return null;
+  if (Array.isArray(seatMap)) return seatMap.find((s) => s?.id === seatId) || null;
+  return seatMap[seatId] || null;
 }
 
-function getOrderedSeatList() {
+function getOrderedSeatList(domainId = 'consumer_goods', labelPack = null) {
+  const isFashion = domainId === 'fashion_house';
+  const metaMap = isFashion ? SEAT_LOBBY_META_FASHION : SEAT_LOBBY_META;
+  const autoHub = resolvePackLabel(labelPack, 'hubs.auto', 'Automated Hub');
+  const manHub = resolvePackLabel(labelPack, 'hubs.manual', 'Manual Overflow Site');
   const ids = Array.isArray(SEAT_IDS) && SEAT_IDS.length === 5 ? SEAT_IDS : CANONICAL_SEAT_ORDER;
   return ids.map((id, idx) => {
-    const base = SEAT_LOBBY_META[id] || { num: idx + 1, tableTitle: id, fullTitle: id, levers: '', mandate: '' };
-    const eng = lookupEngineSeat(id);
+    const base = metaMap[id] || SEAT_LOBBY_META[id] || { num: idx + 1, tableTitle: id, fullTitle: id, levers: '', mandate: '' };
+    const eng = lookupEngineSeat(id, domainId);
+    const shortBase = eng?.shortTitle || base.tableTitle;
+    const fullBase = eng?.title || base.fullTitle;
+    const rawMandate = eng?.mandate || base.mandate;
+    const rawLevers = isFashion && eng?.leversSummary ? eng.leversSummary : base.levers;
+    const applyHubs = (txt) => (isFashion && labelPack?.hubs
+      ? String(txt).replaceAll('Automated Hub', autoHub).replaceAll('Manual Overflow Site', manHub)
+      : txt);
     return {
       id,
       num: idx + 1,
-      tableTitle: base.tableTitle,
-      shortTitle: eng?.shortTitle || base.tableTitle,
-      fullTitle: eng?.title || base.fullTitle,
-      levers: base.levers,
-      mandate: eng?.mandate || base.mandate,
+      tableTitle: resolvePackLabel(labelPack, `seats.${id}`, base.tableTitle),
+      shortTitle: resolvePackLabel(labelPack, `seats.${id}`, shortBase),
+      fullTitle: resolvePackLabel(labelPack, `seats.${id}`, fullBase),
+      levers: applyHubs(rawLevers),
+      mandate: applyHubs(rawMandate),
     };
   });
 }
@@ -119,9 +171,11 @@ export function buildMatchTypeSwitchHtml(draft = {}) {
   </div>`;
 }
 
-export function buildRoleplayHostOptionsHtml(draft = {}) {
+export function buildRoleplayHostOptionsHtml(draft = {}, opts = {}) {
   if (draft?.matchType && draft.matchType !== 'roleplay') return '';
-  const seats = getOrderedSeatList();
+  const domainId = resolveDomainId({ domainId: draft?.domainId || opts?.domainId, scenarioId: draft?.scenarioId });
+  const labelPack = draft?.labelPack || opts?.labelPack || null;
+  const seats = getOrderedSeatList(domainId, labelPack);
   const activeFog = FOG_MODE_CARDS.some((f) => f.id === draft?.fogMode) ? draft.fogMode : 'workshop_arc';
   const rawSeat = draft?.initialSeatId || draft?.seatId || 'sales';
   const activeSeat = seats.find((s) => s.id === rawSeat) || seats[1] || seats[0];
@@ -161,9 +215,12 @@ export function buildRoleplayHostOptionsHtml(draft = {}) {
   </div>`;
 }
 
-export function buildRoleplaySeatTableHtml(room, selfId = '', isHost = false) {
+export function buildRoleplaySeatTableHtml(room, selfId = '', isHost = false, opts = {}) {
   if (!room) return '';
-  const seats = getOrderedSeatList();
+  const cfg = room.config || {};
+  const domainId = resolveDomainId({ domainId: cfg.domainId || opts?.domainId, scenarioId: cfg.scenarioId });
+  const labelPack = opts?.labelPack || cfg.labelPack || null;
+  const seats = getOrderedSeatList(domainId, labelPack);
   const players = Array.isArray(room.players) ? room.players : [];
   const playerById = new Map(players.map((p, idx) => [p.playerId, { ...p, idx }]));
   const seatMap = room.seats && typeof room.seats === 'object' ? room.seats : {};
@@ -171,7 +228,6 @@ export function buildRoleplaySeatTableHtml(room, selfId = '', isHost = false) {
   const hostFlag = Boolean(isHost || (selfId && room.hostPlayerId === selfId));
   const inFinished = room.phase === 'finished';
 
-  const cfg = room.config || {};
   const fogMeta = FOG_MODE_CARDS.find((f) => f.id === cfg.fogMode) || FOG_MODE_CARDS[0];
   const overrideTxt = cfg.fogOverride === 'clear'
     ? ' · Live Override: Control Tower'

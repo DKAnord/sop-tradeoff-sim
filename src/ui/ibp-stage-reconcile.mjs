@@ -21,6 +21,7 @@ import {
 import { renderPvmBridgeChart } from './pvm-bridge-chart.mjs';
 import { renderVintageFvaChart } from './charts.mjs';
 import { buildStageContextBannerHtml, resolveDecisionContext } from './ibp-horizon-ticker.mjs';
+import { buildFashionMarginIllusionHtml } from './fashion-panels.mjs';
 
 const STANCE_BADGE = {
   approve: { cls: 'badge-good', cardCls: 'is-approve', label: 'Approve' },
@@ -70,10 +71,11 @@ export function renderReconcileStage(host, ctx) {
   const mc = preview.multiConstraints || {};
   const ca = preview.customerAllocation || {};
   const caTotals = ca.totals || {};
-  const mName = MONTH_NAMES[game.monthIndex] || preview.monthLabel || 'Month';
+  const isFashion = game.domainId === 'fashion_house';
+  const mName = (game.monthNames || MONTH_NAMES)[game.monthIndex] || preview.monthLabel || 'Month';
   const decCode = `DEC-${String(game.monthIndex + 1).padStart(2, '0')}`;
 
-  const activeSkus = pf.activeSkuCount ?? 1200;
+  const activeSkus = pf.activeSkuCount ?? (isFashion ? 100_000 : 1200);
   const tailCut = Math.round(pf.tailCutPct ?? ctx.decision?.tailCutPct ?? 0);
   const topBtl = resolveTopBottleneckInfo(mc);
   const slaPenEur = Math.round(
@@ -110,6 +112,7 @@ export function renderReconcileStage(host, ctx) {
   host.innerHTML = `
     <div class="game-stack">
       ${buildStageContextBannerHtml(6, dctx)}
+      ${isFashion ? buildFashionMarginIllusionHtml(preview, ctx.labelPack) : ''}
       <div class="card">
         <div class="card-head">
           <div>

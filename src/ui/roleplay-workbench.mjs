@@ -8,7 +8,8 @@ import { buildDecisionContext, getResearchNote } from '../engine/decision-contex
 import { MODEL_CATALOG } from '../engine/forecast-models.mjs';
 import { MARKDOWN_ACTIONS, MONTH_NAMES, getDefaultMonthDecision, previewMonthPlan } from '../engine/ibp-cycle.mjs';
 import { NPI_CATALOG, NPI_GATES, PREPACK_CATALOG, PREPACK_MODES } from '../engine/portfolio-engine.mjs';
-import { ROLEPLAY_SEATS, SEAT_IDS, buildSiloVisibleSignals, isFogActiveForMonth, pickAiSiloDecision } from '../engine/roleplay-silos.mjs';
+import { SEAT_IDS, buildSiloVisibleSignals, getRoleplaySeatsForDomain, isFogActiveForMonth, pickAiSiloDecision } from '../engine/roleplay-silos.mjs';
+import { resolvePackLabel } from '../engine/label-pack.mjs';
 import { escapeHtml, formatCompactEur, formatCompactUnits, formatEur, formatPct, formatSignedEur, formatSignedPp, formatTons, formatUnits } from './format.mjs';
 import { iconSvg } from './icons.mjs';
 import { buildLastMonthChip } from './month-close.mjs';
@@ -51,22 +52,31 @@ function resolveDeptContext(activeSeatId, game, baseDec, patch, signals) {
   return { activePreview, dctx, seatCtx, resNote };
 }
 
-function formatRangeVal(key, v) {
-  if (key === 'tailCutPct') return `${v}% cut · ${formatUnits(1200 - Math.round((1200 * v) / 100))} SKUs`;
+const getSeatMeta = (seatMap, sid, labelPack) => {
+  const s = seatMap[sid] || seatMap.sales;
+  return { ...s, title: resolvePackLabel(labelPack, `seats.${sid}`, s.title), shortTitle: resolvePackLabel(labelPack, `seats.${sid}`, s.shortTitle) };
+};
+
+function formatRangeVal(key, v, domainId = 'consumer_goods') {
+  if (key === 'tailCutPct') {
+    const base = domainId === 'fashion_house' ? 100_000 : 1200;
+    return `${v}% cut · ${formatUnits(base - Math.round((base * v) / 100))} SKUs`;
+  }
   if (key === 'salesWeightPct') return `${v}% Sales / ${100 - v}% Stat`;
   if (key === 'pullForwardPct') return `${v}% pre-built`;
   if (key === 'airChasePct') return v === 0 ? '0% · Ocean Base' : `${v}% air surge`;
   return `${v > 0 ? '+' : ''}${v}% shift`;
 }
 
-const renderSlider = (key, label, val, min, max, step, help, dis) => `<div class="rp-ctrl-group"><div class="lever-item">
-  <div class="lever-top"><label class="lever-label" for="rp-range-${key}">${label}</label><span class="lever-val tabular" id="rp-val-${key}">${formatRangeVal(key, val)}</span></div>
+const renderSlider = (key, label, val, min, max, step, help, dis, domainId = 'consumer_goods') => `<div class="rp-ctrl-group"><div class="lever-item">
+  <div class="lever-top"><label class="lever-label" for="rp-range-${key}">${label}</label><span class="lever-val tabular" id="rp-val-${key}">${formatRangeVal(key, val, domainId)}</span></div>
   <input id="rp-range-${key}" data-rp-range="${key}" type="range" min="${min}" max="${max}" step="${step}" value="${val}"${dis} />
   ${help ? `<p class="lever-help">${help}</p>` : ''}
 </div></div>`;
 
-function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVeil = false) {
+function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVeil = false, isFashion = false) {
   const { activePreview, dctx } = dept;
+  const domainId = isFashion ? 'fashion_house' : 'consumer_goods';
   if (seatId === 'portfolio') {
     const pf = activePreview?.portfolio || {};
     const minCut = Math.round(pf.minAllowedTailCutPct ?? 0);
@@ -88,8 +98,12 @@ function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVei
       const m = PREPACK_CATALOG[pid], sel = (patch.prepackRatio || 'balanced_packs') === pid;
       return `<button type="button" class="seg-btn${sel ? ' is-active' : ''}" data-rp-choice="prepackRatio" data-rp-val="${escapeHtml(pid)}" aria-pressed="${sel}"${dis}>${escapeHtml(m.shortLabel)} (${m.pickLaborMult.toFixed(2)}×)</button>`;
     }).join('');
-    return `${renderSlider('tailCutPct', 'Long-Tail SKU Rationalization (0–35%)', cut, minCut, 35, 1, 'Pruning cuts complexity every month, but delisted SKUs take months to re-onboard (max +4%/mo) and risk cutting a seasonal breakout hit.', dis)}
-      ${skuBadges}
+    const fashionClrHtml = isFashion ? `<div class="rp-ctrl-group"><span class="lever-label">Non-Mover Clearance %</span><div class="seg-group" role="group" aria-label="Non-mover clearance">${[0, 15, 30, 50].map((pct) => {
+      const sel = Number(patch.skuClearancePct ?? 0) === pct;
+      return `<button type="button" class="seg-btn${sel ? ' is-active' : ''}" data-rp-choice="skuClearancePct" data-rp-val="${pct}" aria-pressed="${sel}"${dis}>${pct}%</button>`;
+    }).join('')}</div></div>` : '';
+    return `${renderSlider('tailCutPct', 'Long-Tail SKU Rationalization (0–35%)', cut, minCut, 35, 1, 'Pruning cuts complexity every month, but delisted SKUs take months to re-onboard (max +4%/mo) and risk cutting a seasonal breakout hit.', dis, domainId)}
+      ${skuBadges}${fashionClrHtml}
       <div class="rp-ctrl-group"><span class="lever-label">NPI / Hero Capsule Launch Gate</span><div class="rp-option-grid is-3" role="group" aria-label="NPI Launch Gate">${npiCards}</div></div>
       <div class="rp-ctrl-group"><span class="lever-label">Master-Carton Pre-Pack Mode</span><div class="seg-group" role="group" aria-label="Pre-pack standardization">${packBtns}</div></div>`;
   }
@@ -134,8 +148,12 @@ function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVei
         : live ? `Net ${formatSignedEur(live.netEnterpriseDeltaEur ?? live.ebtDeltaEur)} · Fill ${formatSignedPp(live.fillRateDeltaPp)} · Trust ${live.trustDelta >= 0 ? `+${live.trustDelta}` : live.trustDelta}` : o.sub;
       return `<button type="button" class="rp-opt-btn${sel ? ' is-selected' : ''}${isStarve ? ' is-warn-opt' : ''}" data-rp-choice="opsResponseId" data-rp-val="${escapeHtml(o.id)}" aria-pressed="${sel}"${dis}><strong>${escapeHtml(live?.practitionerLabel || o.label)}</strong><span>${escapeHtml(subTxt)}</span></button>`;
     }).join('');
+    const fashionOffHtml = isFashion ? `<div class="rp-ctrl-group"><span class="lever-label">Proactive Manual Overflow Offload (4.0× vs 6.0×)</span><div class="seg-group" role="group" aria-label="Proactive manual overflow offload">${[0, 15, 30].map((pct) => {
+      const sel = Number(patch.proactiveOffloadPct ?? 0) === pct;
+      return `<button type="button" class="seg-btn${sel ? ' is-active' : ''}" data-rp-choice="proactiveOffloadPct" data-rp-val="${pct}" aria-pressed="${sel}"${dis}>${pct}%</button>`;
+    }).join('')}</div></div>` : '';
     return `<div class="rp-ctrl-group"><span class="lever-label">Manufacturing &amp; Capacity Posture</span>${baseBar}<div class="rp-option-grid" role="group" aria-label="Operations capacity response">${opsCards}</div></div>
-      ${renderSlider('pullForwardPct', 'Peak Pull-Forward Production (0–30%)', pf, 0, 30, 2, 'Pre-builds upcoming seasonal ramp in M+1 slushy slots to avoid overtime & churn.', dis)}`;
+      ${fashionOffHtml}${renderSlider('pullForwardPct', 'Peak Pull-Forward Production (0–30%)', pf, 0, 30, 2, 'Pre-builds upcoming seasonal ramp in M+1 slushy slots to avoid overtime & churn.', dis, domainId)}`;
   }
   if (seatId === 'logistics') {
     const air = Math.round(Number(patch.airChasePct) || 0), hub = Math.round(Number(patch.hubShiftPct) || 0);
@@ -158,7 +176,8 @@ function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVei
     <div class="rp-ctrl-group"><span class="lever-label">Manual Account Priority Weights (0–100)</span><div class="rp-tier-sliders">${tierSliders}</div></div>`;
 }
 
-function buildRightTelemetryHtml(signals, game, activeSeatId, peerDrafts) {
+function buildRightTelemetryHtml(signals, game, activeSeatId, peerDrafts, labelPack = null) {
+  const seatMap = getRoleplaySeatsForDomain(game.domainId);
   const kpi = signals.localRoleKpi || { score: 85, label: 'Functional KPI', valueText: '', incentiveHint: '' };
   const meterCls = kpi.score < 60 ? 'is-red' : kpi.score < 75 ? 'is-amber' : '';
   const visCards = (signals.visibleMetrics || []).map((m) => {
@@ -176,9 +195,9 @@ function buildRightTelemetryHtml(signals, game, activeSeatId, peerDrafts) {
     const kaBreach = fp.customerAllocation?.totals?.keyAccountSlaBreached, slaEur = Math.round(fp.customerAllocation?.totals?.slaChargebackEur || 0);
     const ebtVsBot = pm.ebtEur - (fp.botPreview?.ebtEur || 0);
     const peerRows = SEAT_IDS.filter((id) => id !== activeSeatId).map((id) => {
-      const s = ROLEPLAY_SEATS[id], raw = peerDrafts?.[id];
+      const s = getSeatMeta(seatMap, id, labelPack), raw = peerDrafts?.[id];
       const pPatch = raw ? (raw.patch || raw) : pickAiSiloDecision(id, game, { fogActive: false }).patch;
-      return `<div class="rp-peer-row"><strong>${s.seatNum}. ${escapeHtml(s.shortTitle)} <span class="mp-label-sub">(${raw ? 'Live Peer' : 'AI Tower'})</span></strong><span>${escapeHtml(formatSeatPatchSummary(id, pPatch))}</span></div>`;
+      return `<div class="rp-peer-row"><strong>${s.seatNum}. ${escapeHtml(s.shortTitle)} <span class="mp-label-sub">(${raw ? 'Live Peer' : 'AI Tower'})</span></strong><span>${escapeHtml(formatSeatPatchSummary(id, pPatch, game.domainId))}</span></div>`;
     }).join('');
     lowerHtml = `<div class="rp-tower-panel">
       <div class="lever-top"><h3 class="card-title">🔓 End-to-End Control Tower</h3><span class="badge ${ebtVsBot >= 0 ? 'badge-good' : 'badge-cobalt'}">${formatSignedEur(ebtVsBot)} vs OR Bot</span></div>
@@ -200,24 +219,27 @@ function buildRightTelemetryHtml(signals, game, activeSeatId, peerDrafts) {
     <div class="rp-metrics-grid">${visCards}</div>${lowerHtml}`;
 }
 
-export function patchRoleplayTelemetry(rootEl, { game, activeSeatId, localPatch = {}, fogActive = false, peerDrafts = {} } = {}) {
+export function patchRoleplayTelemetry(rootEl, { game, activeSeatId, localPatch = {}, fogActive = false, peerDrafts = {}, labelPack = null } = {}) {
   const telEl = rootEl?.querySelector?.('#rp-telemetry-host');
   if (!telEl || !game || !activeSeatId) return;
   rootEl._rpPeerDrafts = peerDrafts;
   const signals = buildSiloVisibleSignals(activeSeatId, game, localPatch, { fogActive, peerDrafts });
-  telEl.innerHTML = buildRightTelemetryHtml(signals, game, activeSeatId, peerDrafts);
+  telEl.innerHTML = buildRightTelemetryHtml(signals, game, activeSeatId, peerDrafts, labelPack);
 }
 
 export function renderRoleplayWorkbench(rootEl, ctx = {}) {
   if (!rootEl || !ctx.game) return;
   const { game, room = null } = ctx;
-  const monthIdx = Math.min(11, Math.max(0, Number(game.monthIndex) || 0)), monthName = MONTH_NAMES[monthIdx] || 'Jan';
+  const isFashion = game.domainId === 'fashion_house';
+  const labelPack = ctx.labelPack || null;
+  const seatMap = getRoleplaySeatsForDomain(game.domainId);
+  const monthIdx = Math.min(11, Math.max(0, Number(game.monthIndex) || 0)), monthName = (game.monthNames || MONTH_NAMES)[monthIdx] || 'Jan';
   const isSolo = Boolean(ctx.isSolo ?? !room), selfId = ctx.selfId || ctx.playerId || '';
   const isHost = Boolean(ctx.isHost ?? (isSolo || (selfId && room?.hostPlayerId === selfId)));
   const derivedOwned = !isSolo && room?.seats && selfId ? SEAT_IDS.filter((id) => room.seats[id] === selfId) : [];
   const selfSeatIds = Array.isArray(ctx.selfSeatIds) && ctx.selfSeatIds.length ? ctx.selfSeatIds : (derivedOwned.length ? derivedOwned : [ctx.activeSeatId || 'sales']);
   const activeSeatId = SEAT_IDS.includes(ctx.activeSeatId) ? ctx.activeSeatId : (selfSeatIds[0] || 'sales');
-  const seat = ROLEPLAY_SEATS[activeSeatId] || ROLEPLAY_SEATS.sales;
+  const seat = getSeatMeta(seatMap, activeSeatId, labelPack);
 
   const fogMode = ctx.fogMode ?? room?.config?.fogMode ?? 'workshop_arc';
   const fogOverride = ctx.fogOverride ?? room?.config?.fogOverride ?? null;
@@ -240,6 +262,8 @@ export function renderRoleplayWorkbench(rootEl, ctx = {}) {
   const baseDec = getDefaultMonthDecision(game), rawDraft = ctx.seatDraft || ctx.seatDrafts?.[activeSeatId] || {};
   const peerDrafts = ctx.peerDrafts || room?.publicRoleDrafts || room?.roleDrafts || {};
   const patch = { ...Object.fromEntries(seat.ownedKeys.map((k) => [k, baseDec[k]])), ...(ctx.localPatch || {}), ...(rawDraft.patch || {}) };
+  if (isFashion && activeSeatId === 'portfolio') patch.skuClearancePct = Number(patch.skuClearancePct ?? baseDec.skuClearancePct ?? 0);
+  if (isFashion && activeSeatId === 'operations') patch.proactiveOffloadPct = Number(patch.proactiveOffloadPct ?? baseDec.proactiveOffloadPct ?? 0);
   if (savedFocus?.rangeKey && seat.ownedKeys.includes(savedFocus.rangeKey) && Number.isFinite(savedFocus.rangeVal)) patch[savedFocus.rangeKey] = savedFocus.rangeVal;
   let rationaleId = rawDraft.rationaleId ?? ctx.rationaleId ?? seat.rationales[0]?.id ?? '';
   let rationaleText = (prevActive?.id === 'rp-rationale-note' && prevActive.dataset?.rpSeat === activeSeatId && typeof prevActive.value === 'string')
@@ -252,13 +276,17 @@ export function renderRoleplayWorkbench(rootEl, ctx = {}) {
   const modePill = isSolo ? '<span class="badge badge-cobalt">Solo RP</span>' : `<span class="mp-live-pill"><span class="mp-live-dot" aria-hidden="true"></span><span class="mp-mono">LIVE ${escapeHtml(room.roomCode)}</span></span>`;
   const tSec = ctx.countdownSec;
   const timerHtml = tSec !== null && tSec !== undefined && Number.isFinite(Number(tSec)) ? `<span class="mp-timer-pill tabular${tSec <= 10 ? ' is-risk' : tSec <= 20 ? ' is-warn' : ''}" id="mp-timer-pill">⏱ ${fmtTimer(tSec)}</span>` : '';
-  const visPill = fogActive ? '<span class="rp-vis-pill is-fog" title="Siloed Information Fog: upstream &amp; downstream peer calls are hidden">🔒 Silo Fog</span>' : '<span class="rp-vis-pill is-clear" title="Integrated Control Tower: full end-to-end shadow prices, SLAs &amp; peer telemetry visible">🔓 Control Tower</span>';
-  const act2Badge = (monthIdx >= 6 && !fogActive && fogMode === 'workshop_arc' && fogOverride !== 'fog') ? '<span class="badge badge-good rp-act2-badge" role="status" title="Act II unlocked for Months 7–12: silo blind spots lifted with shared shadow prices, SLA exposure &amp; peer telemetry.">🔓 Act II Unlocked</span>' : '';
+  const visPill = fogActive
+    ? `<span class="rp-vis-pill is-fog" title="${isFashion ? 'Act I (AW Aug–Jan — Decoupled Planning): upstream &amp; downstream peer calls hidden' : 'Siloed Information Fog: upstream &amp; downstream peer calls are hidden'}">${isFashion ? '🔒 AW Decoupled Planning' : '🔒 Silo Fog'}</span>`
+    : `<span class="rp-vis-pill is-clear" title="${isFashion ? 'Act II (SS Feb–Jul — Integrated IBP Control Tower): full end-to-end telemetry visible' : 'Integrated Control Tower: full end-to-end shadow prices, SLAs &amp; peer telemetry visible'}">${isFashion ? '🔓 Integrated IBP Control Tower' : '🔓 Control Tower'}</span>`;
+  const act2Badge = (monthIdx >= 6 && !fogActive && fogMode === 'workshop_arc' && fogOverride !== 'fog')
+    ? `<span class="badge badge-good rp-act2-badge" role="status" title="${isFashion ? 'Act II (SS Feb–Jul — Integrated IBP Control Tower) unlocked: silo blind spots lifted.' : 'Act II unlocked for Months 7–12: silo blind spots lifted with shared shadow prices, SLA exposure &amp; peer telemetry.'}">${isFashion ? '🔓 Act II (SS Feb–Jul)' : '🔓 Act II Unlocked'}</span>`
+    : '';
   const fogBtn = (isSolo || isHost) ? `<button type="button" class="btn btn-sm" id="rp-toggle-fog">${fogActive ? '🔓 Lift Fog' : '🔒 Silo Fog'}</button>` : '';
   const forceBtn = (!isSolo && isHost && room?.phase === 'playing') ? '<button type="button" class="btn btn-sm btn-cobalt" id="rp-force-reveal">Reveal Now →</button>' : '';
 
   const stripHtml = SEAT_IDS.map((sid) => {
-    const s = ROLEPLAY_SEATS[sid], h = holders[sid] || { isSelf: false, isAi: true, name: 'AI Silo', locked: true };
+    const s = getSeatMeta(seatMap, sid, labelPack), h = holders[sid] || { isSelf: false, isAi: true, name: 'AI Silo', locked: true };
     const isAct = sid === activeSeatId, canSwitch = h.isSelf || (isSolo && Boolean(ctx.allowDirectSeatSwitch));
     const who = h.isSelf ? ' (You)' : (!h.isAi && h.name ? ` (${h.name})` : '');
     const stTxt = h.isAi ? 'AI' : (h.locked || lockedSet.has(sid)) ? 'Locked ✓' : 'Planning';
@@ -295,7 +323,7 @@ export function renderRoleplayWorkbench(rootEl, ctx = {}) {
         <div class="card-head" style="margin-bottom:0"><h2 class="card-title" style="font-size:1rem">Seat ${seat.seatNum} · ${escapeHtml(seat.title)}</h2><span class="badge badge-cobalt">IBP Stage ${seat.stageNum}</span></div>
         <div class="rp-mandate-strip"><span class="rp-mandate-eyebrow">Mandate</span><span class="rp-mandate-text">${escapeHtml(seat.mandate)}</span></div>
         ${ctxStripHtml}
-        <div class="rp-controls-stack">${buildSeatControlsHtml(activeSeatId, patch, signals, dept, dis, blindBudgetVeil)}</div>
+        <div class="rp-controls-stack">${buildSeatControlsHtml(activeSeatId, patch, signals, dept, dis, blindBudgetVeil, isFashion)}</div>
         <div class="rp-action-dock">
           <div class="rp-rationale-inline" role="group" aria-label="Role intent presets"><span class="rp-why-tag">Why:</span>${chipBtns}</div>
           <div class="rp-dock-submit-row">
@@ -305,7 +333,7 @@ export function renderRoleplayWorkbench(rootEl, ctx = {}) {
           </div>
         </div>
       </section>
-      <aside class="card rp-intel-card" id="rp-telemetry-host" aria-label="Functional scorecard and visibility telemetry">${buildRightTelemetryHtml(signals, game, activeSeatId, peerDrafts)}</aside>
+      <aside class="card rp-intel-card" id="rp-telemetry-host" aria-label="Functional scorecard and visibility telemetry">${buildRightTelemetryHtml(signals, game, activeSeatId, peerDrafts, labelPack)}</aside>
     </div>
   </div>`;
 
@@ -317,7 +345,7 @@ export function renderRoleplayWorkbench(rootEl, ctx = {}) {
     ctx.onPatchChange?.(payload.patch, activeSeatId);
     ctx.onDraftChange?.(payload);
     if (rerenderFull) renderRoleplayWorkbench(rootEl, { ...ctx, peerDrafts: livePeers, seatDraft: payload, signals });
-    else { const telEl = rootEl.querySelector('#rp-telemetry-host'); if (telEl) telEl.innerHTML = buildRightTelemetryHtml(signals, game, activeSeatId, livePeers); }
+    else { const telEl = rootEl.querySelector('#rp-telemetry-host'); if (telEl) telEl.innerHTML = buildRightTelemetryHtml(signals, game, activeSeatId, livePeers, labelPack); }
   };
 
   rootEl.querySelector('#rp-toggle-fog')?.addEventListener('click', () => ctx.onToggleFog?.(fogActive ? 'clear' : 'fog', !fogActive));
@@ -341,13 +369,14 @@ export function renderRoleplayWorkbench(rootEl, ctx = {}) {
       if (v !== rawV) e.target.value = String(v);
       patch[key] = v;
       const lbl = rootEl.querySelector(`#rp-val-${key}`);
-      if (lbl) lbl.textContent = formatRangeVal(key, v);
+      if (lbl) lbl.textContent = formatRangeVal(key, v, game.domainId);
       emitDraft(false);
     }));
     rootEl.querySelector('#rp-toggle-autoDebias')?.addEventListener('change', (e) => { patch.autoDebias = Boolean(e.target.checked); emitDraft(true); });
     rootEl.querySelectorAll('[data-rp-choice]').forEach((btn) => btn.addEventListener('click', () => {
       const k = btn.dataset.rpChoice, val = btn.dataset.rpVal;
-      patch[k] = k === 'opsResponseId' ? (!val || patch.opsResponseId === val ? null : val) : val;
+      patch[k] = k === 'opsResponseId' ? (!val || patch.opsResponseId === val ? null : val)
+        : (k === 'skuClearancePct' || k === 'proactiveOffloadPct' ? Number(val) : val);
       emitDraft(true);
     }));
     rootEl.querySelectorAll('[data-rp-shock-opt]').forEach((btn) => btn.addEventListener('click', () => { patch.shockOptionId = btn.dataset.rpShockOpt; emitDraft(true); }));

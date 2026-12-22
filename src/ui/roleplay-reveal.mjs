@@ -3,7 +3,8 @@
  * Pure ESM HTML builders teaching how locally rational silo incentives collide vs. align under Control Tower visibility.
  */
 
-import { ROLEPLAY_SEATS, SEAT_IDS } from '../engine/roleplay-silos.mjs';
+import { SEAT_IDS, getRoleplaySeatsForDomain } from '../engine/roleplay-silos.mjs';
+import { resolvePackLabel } from '../engine/label-pack.mjs';
 import {
   escapeHtml, formatCompactEur, formatPct, formatSignedEur, formatSignedPp,
 } from './format.mjs';
@@ -28,23 +29,38 @@ const NPI_SHORT = { full_launch: 'Full NPI Drop', phased_focus: 'Phased Top-Door
 const PREPACK_SHORT = { flexible_eaches: 'Flex Eaches', balanced_packs: 'Balanced Packs', strict_prepack: 'Strict Pre-Pack' };
 const CTS_SHORT = { fair_share: 'Pro-Rata Fair Share', pocket_margin_lp: 'Pocket-Margin LP', sla_shield: 'Wholesale SLA Shield', d2c_cash_first: 'D2C Cash First', custom: 'Custom Tier Priorities' };
 
-function resolveSeatInfo(seatId, idxHint = 0) {
+function resolveSeatInfo(seatId, idxHint = 0, domainId = 'consumer_goods', labelPack = null) {
   const order = Array.isArray(SEAT_IDS) && SEAT_IDS.length === 5 ? SEAT_IDS : CANONICAL_SEATS;
   const pos = order.indexOf(seatId);
   const base = FALLBACK_SEATS[seatId] || { num: (pos >= 0 ? pos : idxHint) + 1, shortTitle: seatId, title: seatId };
-  const eng = Array.isArray(ROLEPLAY_SEATS) ? ROLEPLAY_SEATS.find((s) => s?.id === seatId) : ROLEPLAY_SEATS?.[seatId];
-  return { id: seatId, num: pos >= 0 ? pos + 1 : base.num, shortTitle: eng?.shortTitle || base.shortTitle, title: eng?.title || base.title };
+  const seatMap = getRoleplaySeatsForDomain(domainId);
+  const eng = Array.isArray(seatMap) ? seatMap.find((s) => s?.id === seatId) : seatMap?.[seatId];
+  const baseShort = eng?.shortTitle || base.shortTitle;
+  const baseTitle = eng?.title || base.title;
+  return {
+    id: seatId,
+    num: pos >= 0 ? pos + 1 : base.num,
+    shortTitle: resolvePackLabel(labelPack, `seats.${seatId}`, baseShort),
+    title: resolvePackLabel(labelPack, `seats.${seatId}`, baseTitle),
+  };
 }
 
-export function formatSeatPatchSummary(seatId, patch = {}) {
+export function formatSeatPatchSummary(seatId, patch = {}, domainId = 'consumer_goods') {
   if (!patch || typeof patch !== 'object') return 'Standard baseline plan';
-  if (seatId === 'portfolio') return `${Math.round(Number(patch.tailCutPct) || 0)}% SKU cut · ${NPI_SHORT[patch.npiGate] || 'Full NPI'} · ${PREPACK_SHORT[patch.prepackRatio] || 'Balanced Packs'}`;
+  const isFashion = domainId === 'fashion_house';
+  if (seatId === 'portfolio') {
+    const clr = isFashion || Number(patch.skuClearancePct) > 0 ? ` · ${Math.round(Number(patch.skuClearancePct) || 0)}% Clear` : '';
+    return `${Math.round(Number(patch.tailCutPct) || 0)}% SKU cut · ${NPI_SHORT[patch.npiGate] || 'Full NPI'} · ${PREPACK_SHORT[patch.prepackRatio] || 'Balanced Packs'}${clr}`;
+  }
   if (seatId === 'sales') {
     const mdl = String(patch.modelId || 'ensemble').replace('_', ' ').toUpperCase();
     const md = patch.markdownAction === 'clearance' ? 'End-of-Season -30%' : patch.markdownAction === 'targeted' ? 'Tactical Promo -15%' : 'Hold List Price';
     return `${mdl} · ${Math.round(Number(patch.salesWeightPct ?? 40))}% Sales · ${patch.autoDebias ? 'Debias On' : 'Debias Off'} · ${md}`;
   }
-  if (seatId === 'operations') return `${patch.opsResponseId ? (OPS_SHORT[patch.opsResponseId] || patch.opsResponseId) : 'Hold Baseline (€0 flex)'} · ${Math.round(Number(patch.pullForwardPct) || 0)}% Pull-Fwd`;
+  if (seatId === 'operations') {
+    const off = isFashion || Number(patch.proactiveOffloadPct) > 0 ? ` · ${Math.round(Number(patch.proactiveOffloadPct) || 0)}% Offload` : '';
+    return `${patch.opsResponseId ? (OPS_SHORT[patch.opsResponseId] || patch.opsResponseId) : 'Hold Baseline (€0 flex)'} · ${Math.round(Number(patch.pullForwardPct) || 0)}% Pull-Fwd${off}`;
+  }
   if (seatId === 'logistics') {
     const air = Math.round(Number(patch.airChasePct) || 0);
     const hub = Math.round(Number(patch.hubShiftPct) || 0);
@@ -82,24 +98,27 @@ function normalizePhaseStats(rawGroup, altStats = null) {
   };
 }
 
-export function buildRoleplayMonthRevealHtml(roleplayReport, selfSeatIds = []) {
+export function buildRoleplayMonthRevealHtml(roleplayReport, selfSeatIds = [], { domainId = null, labelPack = null } = {}) {
   if (!roleplayReport || typeof roleplayReport !== 'object') return '';
+  const effDomain = domainId || roleplayReport.domainId || 'consumer_goods';
+  const effPack = labelPack || roleplayReport.labelPack || null;
+  const isFashion = effDomain === 'fashion_house';
   const selfSet = new Set(Array.isArray(selfSeatIds) ? selfSeatIds : [selfSeatIds].filter(Boolean));
   const col = roleplayReport.collision || {};
   const sev = col.severity === 'risk' ? 'risk' : col.severity === 'warn' ? 'warn' : 'good';
   const bannerCls = sev === 'risk' ? ' is-risk' : sev === 'warn' ? ' is-warn' : '';
   const visTag = roleplayReport.fogActive
-    ? '<span class="badge badge-warn">🔒 Siloed Fog Month</span>'
-    : '<span class="badge badge-good">🔓 Control Tower Month</span>';
+    ? `<span class="badge badge-warn">${isFashion ? '🔒 AW Decoupled Planning' : '🔒 Siloed Fog Month'}</span>`
+    : `<span class="badge badge-good">${isFashion ? '🔓 Integrated IBP Control Tower' : '🔓 Control Tower Month'}</span>`;
 
   const seatRows = normalizeSeatArray(roleplayReport.seatReports || roleplayReport.resolvedSeats || roleplayReport.seats);
   const tableRowsHtml = seatRows.map((sr, idx) => {
     const sid = sr.seatId || sr.id || CANONICAL_SEATS[idx] || 'sales';
-    const info = resolveSeatInfo(sid, idx);
+    const info = resolveSeatInfo(sid, idx, effDomain, effPack);
     const isMe = Boolean(sr.isSelf || selfSet.has(sid));
     const isAi = Boolean(sr.isAi ?? (!isMe && /^AI\b/i.test(String(sr.holderName || ''))));
     const holderName = sr.holderName || sr.playerName || (isMe ? 'You' : `AI ${info.shortTitle}`);
-    const callText = sr.callSummary || sr.decisionSummary || sr.summary || formatSeatPatchSummary(sid, sr.patch);
+    const callText = sr.callSummary || sr.decisionSummary || sr.summary || formatSeatPatchSummary(sid, sr.patch, effDomain);
     const whyText = sr.rationaleText || sr.rationale || sr.rationaleLabel || '';
     const localScore = Math.round(Number(sr.localRoleScore ?? sr.localScore ?? sr.localRoleKpi?.score ?? 82));
     const localBadgeCls = localScore >= 75 ? 'badge-good' : localScore >= 60 ? 'badge-warn' : 'badge-risk';
@@ -141,9 +160,12 @@ export function buildRoleplayMonthRevealHtml(roleplayReport, selfSeatIds = []) {
 
 export function buildRoleplayYearDebriefHtml(
   roleplaySummary,
-  { isHost = false, isMultiplayer = false, selfSeatIds = [] } = {},
+  { isHost = false, isMultiplayer = false, selfSeatIds = [], domainId = null, labelPack = null } = {},
 ) {
   if (!roleplaySummary || typeof roleplaySummary !== 'object') return '';
+  const effDomain = domainId || roleplaySummary.domainId || 'consumer_goods';
+  const effPack = labelPack || roleplaySummary.labelPack || null;
+  const isFashion = effDomain === 'fashion_house';
   const selfSet = new Set(Array.isArray(selfSeatIds) ? selfSeatIds : [selfSeatIds].filter(Boolean));
   const siloed = normalizePhaseStats(
     roleplaySummary.siloedMonths ?? roleplaySummary.siloed ?? roleplaySummary.act1,
@@ -160,17 +182,22 @@ export function buildRoleplayYearDebriefHtml(
     const fillLift = integrated.avgFillPct - siloed.avgFillPct;
     const slaDelta = integrated.avgSlaEur - siloed.avgSlaEur;
     const churnDelta = integrated.avgChurnEur - siloed.avgChurnEur;
-    comparisonCardHtml = `<section class="card" aria-label="Act I Siloed Fog versus Act II Integrated Control Tower">
+    const cmpHeading = isFashion
+      ? 'Act I (AW Aug–Jan — Decoupled Planning) vs. Act II (SS Feb–Jul — Integrated IBP Control Tower)'
+      : 'Act I: Siloed Fog vs. Act II: Integrated Control Tower';
+    const act1Lbl = isFashion ? '🔒 Act I · AW Aug–Jan — Decoupled Planning' : '🔒 Act I · Siloed Information Fog';
+    const act2Lbl = isFashion ? '🔓 Act II · SS Feb–Jul — Integrated IBP Control Tower' : '🔓 Act II · Integrated Control Tower';
+    comparisonCardHtml = `<section class="card" aria-label="${escapeHtml(cmpHeading)}">
       <div class="card-head">
         <div>
-          <h2 class="card-title">${iconSvg('scale', 18)} Act I: Siloed Fog vs. Act II: Integrated Control Tower</h2>
+          <h2 class="card-title">${iconSvg('scale', 18)} ${escapeHtml(cmpHeading)}</h2>
           <p class="card-subtitle">Same company, same functional seats — comparing departmental blind spots (${siloed.count} mo) against shared end-to-end visibility (${integrated.count} mo).</p>
         </div>
         <span class="badge ${ebtLift >= 0 ? 'badge-good' : 'badge-cobalt'}">Act II Avg EBT ${formatSignedEur(ebtLift)}/mo</span>
       </div>
       <div class="rp-act-compare-grid">
         <article class="rp-act-card is-fog">
-          <div class="rp-card-top"><strong>🔒 Act I · Siloed Information Fog</strong><span class="badge badge-warn">${siloed.count} ${siloed.count === 1 ? 'Month' : 'Months'}</span></div>
+          <div class="rp-card-top"><strong>${act1Lbl}</strong><span class="badge badge-warn">${siloed.count} ${siloed.count === 1 ? 'Month' : 'Months'}</span></div>
           <div class="rp-metrics-grid">
             <div class="rp-vis-metric"><span class="rp-vis-label">Avg Monthly EBT</span><span class="rp-vis-val">${formatCompactEur(siloed.avgEbtEur, 2)}</span></div>
             <div class="rp-vis-metric"><span class="rp-vis-label">Avg Fill Rate</span><span class="rp-vis-val">${formatPct(siloed.avgFillPct, 1)}</span></div>
@@ -179,7 +206,7 @@ export function buildRoleplayYearDebriefHtml(
           </div>
         </article>
         <article class="rp-act-card is-tower">
-          <div class="rp-card-top"><strong>🔓 Act II · Integrated Control Tower</strong><span class="badge badge-good">${integrated.count} ${integrated.count === 1 ? 'Month' : 'Months'}</span></div>
+          <div class="rp-card-top"><strong>${act2Lbl}</strong><span class="badge badge-good">${integrated.count} ${integrated.count === 1 ? 'Month' : 'Months'}</span></div>
           <div class="rp-metrics-grid">
             <div class="rp-vis-metric is-good"><span class="rp-vis-label">Avg Monthly EBT</span><span class="rp-vis-val">${formatCompactEur(integrated.avgEbtEur, 2)} <span class="badge badge-good">${formatSignedEur(ebtLift)}</span></span></div>
             <div class="rp-vis-metric is-good"><span class="rp-vis-label">Avg Fill Rate</span><span class="rp-vis-val">${formatPct(integrated.avgFillPct, 1)} <span class="badge badge-good">${formatSignedPp(fillLift, 1)}</span></span></div>
@@ -213,7 +240,7 @@ export function buildRoleplayYearDebriefHtml(
   const rawSeats = normalizeSeatArray(roleplaySummary.seatSummaries || roleplaySummary.perSeat || roleplaySummary.seats || []);
   const seatRowsHtml = rawSeats.map((s, idx) => {
     const sid = s.seatId || s.id || CANONICAL_SEATS[idx] || 'sales';
-    const info = resolveSeatInfo(sid, idx);
+    const info = resolveSeatInfo(sid, idx, effDomain, effPack);
     const isMe = Boolean(s.isSelf || selfSet.has(sid));
     const avgLocal = Math.round(Number(s.avgLocalRoleScore ?? s.localRoleScore ?? 82));
     const cumRipple = Number(s.cumEnterpriseRippleEur ?? s.enterpriseRippleEur ?? 0);
@@ -224,7 +251,7 @@ export function buildRoleplayYearDebriefHtml(
       : '<span class="badge badge-good">0 collisions</span>';
 
     return `<tr${isMe ? ' class="mp-row-self"' : ''}>
-      <td><strong>${info.num}. ${escapeHtml(s.title || info.title)}</strong><div class="card-subtitle">${escapeHtml(s.holderName || info.shortTitle)}${isMe ? ' <span class="mp-you-tag">(You)</span>' : ''}</div></td>
+      <td><strong>${info.num}. ${escapeHtml(resolvePackLabel(effPack, `seats.${sid}`, s.title || info.title))}</strong><div class="card-subtitle">${escapeHtml(s.holderName || info.shortTitle)}${isMe ? ' <span class="mp-you-tag">(You)</span>' : ''}</div></td>
       <td><span class="badge ${avgLocal >= 75 ? 'badge-good' : 'badge-neutral'}">${avgLocal} / 100</span></td>
       <td><strong style="color:${cumRipple < -5_000 ? 'var(--crimson-ink)' : 'var(--primary-ink)'}">${formatSignedEur(cumRipple)}</strong></td>
       <td>${colBadge}</td>

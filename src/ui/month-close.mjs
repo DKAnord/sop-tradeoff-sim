@@ -4,6 +4,7 @@
  */
 
 import { MONTH_NAMES } from '../engine/ibp-cycle.mjs';
+import { resolvePackLabel } from '../engine/label-pack.mjs';
 import { iconSvg } from './icons.mjs';
 import {
   escapeHtml, formatCompactEur, formatCompactUnits, formatEur, formatPct, formatSignedEur, formatTons,
@@ -52,8 +53,11 @@ function fmtKpiEur(val) {
 
 function shortMonthOf(res, fallback) {
   const idx = res?.monthIdx;
+  const fNames = res?.fashionTelemetry?.monthNames;
+  if (Number.isInteger(idx) && fNames?.[idx]) return fNames[idx];
+  if (res?.monthLabel || res?.player?.month) return String(res.monthLabel || res.player.month).slice(0, 3);
   if (Number.isInteger(idx) && MONTH_NAMES[idx]) return MONTH_NAMES[idx];
-  return String(res?.monthLabel || res?.player?.month || fallback).slice(0, 3);
+  return String(fallback).slice(0, 3);
 }
 
 export function buildLastMonthChip(lastResult) {
@@ -95,12 +99,15 @@ export function renderMonthCloseModal(
     isHistoricalView = false,
     allMonthResults = [],
     onSelectMonth = null,
+    labelPack = null,
   } = {},
 ) {
   if (!hostEl || !monthResult || !monthResult.player) return () => {};
   hostEl._mcCleanup?.();
 
   const r = monthResult, p = r.player;
+  const effPack = labelPack || r.labelPack || r.roleplayReport?.labelPack || null;
+  const orgName = resolvePackLabel(effPack, 'orgName', '');
   const stamp = STAMP_MAP[p.status] || { label: String(p.status || 'CLOSED').replaceAll('_', ' '), stampCls: '', chipCls: '' };
   const ebtDelta = r.ebtDeltaVsPlanEur ?? 0;
   const ebtDeltaCls = ebtDelta >= 5_000 ? 'is-pos' : ebtDelta <= -20_000 ? 'is-neg' : ebtDelta < -500 ? 'is-warn' : '';
@@ -149,7 +156,7 @@ export function renderMonthCloseModal(
       <div class="mc-tab-pane" id="mc-pane-impact" role="tabpanel" aria-labelledby="mc-tab-impact"${activeTab !== 'impact' ? ' hidden' : ''}>${impactPaneInner}</div>`
     : impactPaneInner;
 
-  const eyebrowTxt = `Month ${(r.monthIdx ?? 0) + 1} of 12 · ${isHistoricalView ? 'Closed Month Recap' : 'Actuals Revealed'}`;
+  const eyebrowTxt = `${orgName ? `${escapeHtml(orgName)} · ` : ''}Month ${(r.monthIdx ?? 0) + 1} of 12 · ${isHistoricalView ? 'Closed Month Recap' : 'Actuals Revealed'}`;
   const ctaHtml = isHistoricalView
     ? 'Close Recap'
     : `${r.isFinalMonth ? 'Open Boardroom Review' : `Continue to ${escapeHtml(r.nextMonthLabel || 'Next Month')}`} ${iconSvg('arrowRight', 16)}`;

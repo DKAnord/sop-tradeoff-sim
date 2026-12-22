@@ -3,6 +3,7 @@
  * Tracks Lag-1 frozen (16%), Lag-2 slushy (8%), and Lag-3/4 liquid (0%) revisions.
  */
 import { FAMILIES, FAMILY_BY_ID, FAMILY_IDS, MONTH_NAMES } from './catalog.mjs';
+import { getDomainPack } from './domain-packs.mjs';
 import { computePortfolioValueMetrics, computeProbabilisticScores } from './forecast-metrics.mjs';
 import { round } from './rng.mjs';
 
@@ -14,6 +15,18 @@ export const CHURN_TAX_RATES = Object.freeze({
 });
 
 const AVG_UNIT_COGS = FAMILIES.reduce((sum, f) => sum + f.share * f.cogsEur, 0);
+const FASHION_FAMILIES_BY_ID = Object.freeze(
+  Object.fromEntries(getDomainPack('fashion_house').families.map((f) => [f.id, f])),
+);
+const FASHION_AVG_UNIT_COGS = getDomainPack('fashion_house').families.reduce((sum, f) => sum + f.share * f.cogsEur, 0);
+
+function getDomainFamMap(domainId = 'consumer_goods') {
+  return domainId === 'fashion_house' ? FASHION_FAMILIES_BY_ID : FAMILY_BY_ID;
+}
+
+function getAvgUnitCogs(domainId = 'consumer_goods') {
+  return domainId === 'fashion_house' ? FASHION_AVG_UNIT_COGS : AVG_UNIT_COGS;
+}
 
 function sumFamilies(map) {
   let total = 0;
@@ -49,7 +62,7 @@ export function createVintageTracker() {
  * Canonical Late-Churn calculation shared by Stage 3 Supply, Stage 4 P&L/PVM,
  * Stage 5 Vintage Tracker, Coaching Insights, and Score Card.
  */
-export function computeLateChurn({ consensusUnits = 0, prevLag1Total = null, prevLag2Total = null } = {}) {
+export function computeLateChurn({ consensusUnits = 0, prevLag1Total = null, prevLag2Total = null, domainId = 'consumer_goods' } = {}) {
   const cUnits = Math.max(0, Math.round(Number(consensusUnits) || 0));
   const lag1ChurnUnits = prevLag1Total !== null && prevLag1Total !== undefined && Number.isFinite(Number(prevLag1Total))
     ? Math.abs(cUnits - Number(prevLag1Total))
@@ -57,8 +70,9 @@ export function computeLateChurn({ consensusUnits = 0, prevLag1Total = null, pre
   const lag2ChurnUnits = prevLag2Total !== null && prevLag2Total !== undefined && Number.isFinite(Number(prevLag2Total))
     ? Math.abs(cUnits - Number(prevLag2Total))
     : 0;
-  const lag1TaxEur = lag1ChurnUnits * AVG_UNIT_COGS * CHURN_TAX_RATES.lag1;
-  const lag2TaxEur = lag2ChurnUnits * AVG_UNIT_COGS * CHURN_TAX_RATES.lag2;
+  const avgCogs = getAvgUnitCogs(domainId);
+  const lag1TaxEur = lag1ChurnUnits * avgCogs * CHURN_TAX_RATES.lag1;
+  const lag2TaxEur = lag2ChurnUnits * avgCogs * CHURN_TAX_RATES.lag2;
   const lateChurnTaxEur = Math.round(lag1TaxEur + lag2TaxEur);
   return {
     lag1ChurnUnits: Math.round(lag1ChurnUnits),
@@ -83,8 +97,12 @@ export function recordCycleVintage(
     p10Total = null,
     p50Total = null,
     p90Total = null,
+    domainId = 'consumer_goods',
   } = {},
 ) {
+  const isFashion = domainId === 'fashion_house';
+  const pack = getDomainPack(isFashion ? 'fashion_house' : 'consumer_goods');
+  const famMap = getDomainFamMap(isFashion ? 'fashion_house' : 'consumer_goods');
   const m = ((Math.trunc(monthIdx) % 12) + 12) % 12;
   const stat = normalizeFamilyMap(statByFamily);
   const sales = normalizeFamilyMap(salesByFamily);
@@ -107,6 +125,7 @@ export function recordCycleVintage(
     consensusUnits,
     prevLag1Total,
     prevLag2Total,
+    domainId: isFashion ? 'fashion_house' : 'consumer_goods',
   });
 
   // Allocate churn tax across families proportional to adjustment magnitude (exact sum).
@@ -118,7 +137,7 @@ export function recordCycleVintage(
     if (idx === FAMILY_IDS.length - 1) {
       churnByFamily[fid] = round(lateChurnTaxEur - assignedChurn, 2);
     } else {
-      const weight = diffSum > 0 ? diffs[idx] / diffSum : FAMILY_BY_ID[fid].share;
+      const weight = diffSum > 0 ? diffs[idx] / diffSum : famMap[fid].share;
       const alloc = Math.round(lateChurnTaxEur * weight);
       churnByFamily[fid] = alloc;
       assignedChurn += alloc;
@@ -127,7 +146,7 @@ export function recordCycleVintage(
 
   const entry = {
     monthIdx: m,
-    monthLabel: MONTH_NAMES[m],
+    monthLabel: pack.monthNames[m],
     statByFamily: stat,
     salesByFamily: sales,
     consensusByFamily: consensus,
@@ -155,6 +174,7 @@ export function recordCycleVintage(
     pinballLossPct: null,
     grossFvaEur: 0,
     netFvaEur: round(-lateChurnTaxEur, 2),
+    ...(isFashion ? { domainId: 'fashion_house' } : {}),
   };
 
   const existingIdx = tracker.cycles.findIndex((c) => c.monthIdx === m);
@@ -167,21 +187,23 @@ export function recordCycleVintage(
 /**
  * Realizes actual demand for a previously recorded planning cycle.
  */
-export function realizeMonthVintage(tracker, { monthIdx = 0, actualByFamily = {} } = {}) {
+export function realizeMonthVintage(tracker, { monthIdx = 0, actualByFamily = {}, domainId = null } = {}) {
   const m = ((Math.trunc(monthIdx) % 12) + 12) % 12;
   const entry = tracker.cycles.find((c) => c.monthIdx === m);
   if (!entry) return null;
 
+  const dId = domainId || entry.domainId || 'consumer_goods';
+  const famMap = getDomainFamMap(dId);
   const actual = normalizeFamilyMap(actualByFamily);
   let grossFva = 0;
   for (const fid of FAMILY_IDS) {
-    const fam = FAMILY_BY_ID[fid];
+    const fam = famMap[fid];
     const statCost = forecastErrorCost(entry.statByFamily[fid], actual[fid], fam);
     const consCost = forecastErrorCost(entry.consensusByFamily[fid], actual[fid], fam);
     grossFva += statCost - consCost;
   }
 
-  const val = computePortfolioValueMetrics([entry.consensusByFamily], [actual], 'margin');
+  const val = computePortfolioValueMetrics([entry.consensusByFamily], [actual], 'margin', dId);
   entry.realized = true;
   entry.actualByFamily = actual;
   entry.actualUnits = sumFamilies(actual);
@@ -221,9 +243,11 @@ function wape(absErrSum, actSum) {
 /**
  * Summarizes vintage accuracy, FVA, Late-Churn tax, and family accountability.
  */
-export function summarizeVintageMetrics(tracker) {
+export function summarizeVintageMetrics(tracker, domainId = null) {
   const cycles = tracker?.cycles || [];
   const realized = cycles.filter((c) => c.realized);
+  const dId = domainId || realized[0]?.domainId || cycles[0]?.domainId || 'consumer_goods';
+  const famMap = getDomainFamMap(dId);
 
   let totalAct = 0;
   let totalStatAbs = 0;
@@ -282,7 +306,7 @@ export function summarizeVintageMetrics(tracker) {
     const status = fvaPp >= 0.5 ? 'value_add' : fvaPp <= -0.5 ? 'value_destroy' : 'neutral';
     return {
       familyId: fid,
-      familyName: FAMILY_BY_ID[fid].name,
+      familyName: famMap[fid].name,
       statWapePct: stW,
       salesWapePct: slW,
       consensusWapePct: coW,
@@ -319,6 +343,7 @@ export function summarizeVintageMetrics(tracker) {
     realized.map((c) => c.consensusByFamily),
     realized.map((c) => c.actualByFamily),
     'margin',
+    dId,
   );
   const probCycles = realized.filter(
     (c) => c.p10Total !== null && c.p10Total !== undefined && c.p90Total !== null && c.p90Total !== undefined,

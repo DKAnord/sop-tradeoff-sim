@@ -132,9 +132,10 @@ export function buildSparklineSection(r) {
     : '';
 
   const curIdx = Math.max(0, Math.min(11, r.monthIdx ?? (pRaw.length - 1)));
-  const xEndLbl = MONTH_NAMES[curIdx] || r.monthLabel || 'Month';
+  const mNames = r?.fashionTelemetry?.monthNames || MONTH_NAMES;
+  const xEndLbl = mNames[curIdx] || r.monthLabel || 'Month';
   const xMidSvg = pRaw.length >= 4
-    ? `<text class="mc-spark-label" x="${sx(Math.floor((n - 1) / 2)).toFixed(1)}" y="${H - 4}" text-anchor="middle">${MONTH_NAMES[Math.floor((pRaw.length - 1) / 2)] || ''}</text>`
+    ? `<text class="mc-spark-label" x="${sx(Math.floor((n - 1) / 2)).toFixed(1)}" y="${H - 4}" text-anchor="middle">${mNames[Math.floor((pRaw.length - 1) / 2)] || ''}</text>`
     : '';
   const pLast = pPts[pPts.length - 1], bLast = bPts[bPts.length - 1];
   const pFinal = pRaw[pRaw.length - 1] ?? 0, bFinal = bRaw[bRaw.length - 1] ?? 0;

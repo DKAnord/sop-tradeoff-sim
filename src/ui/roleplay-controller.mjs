@@ -4,11 +4,11 @@
  * per-seat policy carry-forward, 120ms Control Tower draft streaming, lock-in, and simultaneous reveal.
  */
 
-import { SCENARIOS, getShockForMonth, rollFreshRunSeed } from '../engine/shocks.mjs';
+import { ALL_SCENARIOS, getScenariosForDomain, getShockForMonth, rollFreshRunSeed } from '../engine/shocks.mjs';
 import { summarizeIbpActor } from '../engine/game-eval.mjs';
 import { createIbpGame, getDefaultMonthDecision } from '../engine/ibp-cycle.mjs';
 import {
-  ROLEPLAY_SEATS, SEAT_IDS, buildSiloVisibleSignals, isFogActiveForMonth, resolveRoleplayMonth,
+  SEAT_IDS, buildSiloVisibleSignals, getRoleplaySeatsForDomain, isFogActiveForMonth, resolveRoleplayMonth,
 } from '../engine/roleplay-silos.mjs';
 import { parseValidSeed } from './run-sessions.mjs';
 import { patchRoleplayTelemetry, renderRoleplayWorkbench } from './roleplay-workbench.mjs';
@@ -20,11 +20,34 @@ const PERSISTENT_KEYS = new Set([
 const DRAFT_THROTTLE_MS = 120;
 const emptySeatMap = () => ({ portfolio: {}, sales: {}, operations: {}, logistics: {}, customer: {} });
 
-function attachSelfSeats(res, selfSeatIds) {
-  if (!res?.monthResult) return;
-  res.monthResult.rpSelfSeatIds = Array.isArray(selfSeatIds) ? [...selfSeatIds] : [];
+function attachSelfSeats(res, selfSeatIds, labelPack = null) {
+  if (!res?.monthResult) return res;
+  const domainId = res.game?.domainId || res.roleplayReport?.domainId || 'consumer_goods';
+  const nextReport = res.roleplayReport
+    ? { ...res.roleplayReport, domainId, ...(labelPack ? { labelPack } : {}) }
+    : res.roleplayReport;
+  const nextMonthResult = {
+    ...res.monthResult,
+    rpSelfSeatIds: Array.isArray(selfSeatIds) ? [...selfSeatIds] : [],
+    ...(nextReport ? { roleplayReport: nextReport } : {}),
+  };
+  let nextGame = res.game;
   const lastIdx = (res.game?.monthResults?.length || 0) - 1;
-  if (lastIdx >= 0) res.game.monthResults[lastIdx] = res.monthResult;
+  if (lastIdx >= 0 && res.game?.monthResults) {
+    if (Object.isFrozen(res.game.monthResults)) {
+      const nextResults = [...res.game.monthResults];
+      nextResults[lastIdx] = nextMonthResult;
+      nextGame = { ...res.game, monthResults: nextResults };
+    } else {
+      res.game.monthResults[lastIdx] = nextMonthResult;
+    }
+  }
+  return {
+    ...res,
+    game: nextGame,
+    monthResult: nextMonthResult,
+    ...(nextReport ? { roleplayReport: nextReport } : {}),
+  };
 }
 
 function buildTeamSummary(res) {
@@ -39,7 +62,7 @@ function buildTeamSummary(res) {
 export function createRoleplayController({
   cockpit, mpClient, getCountdownSec, openModal, closeModal, leaveRoom, setAppMode, syncRules, syncTopbar,
 } = {}) {
-  let soloRp = null, activeSeatId = 'sales', draftMonthIdx = -1;
+  let soloRp = null, activeSeatId = 'sales', activeDomainId = 'consumer_goods', draftMonthIdx = -1;
   let seatDrafts = emptySeatMap(), carryBySeat = emptySeatMap();
   let soloTouchedSeats = new Set(), soloPlayedSeats = new Set(), optimisticLocked = new Set();
   let autoSubmittedMonth = -1, draftTimer = 0, pendingWireDraft = null, lastRenderSig = '';
@@ -55,9 +78,10 @@ export function createRoleplayController({
   const getSoloSelfSeats = () => (soloRp ? [...new Set([...soloTouchedSeats, soloRp.primarySeatId, activeSeatId])].filter((s) => SEAT_IDS.includes(s)) : []);
 
   function recordPersistentCarry(seatId, patch = {}) {
-    if (!ROLEPLAY_SEATS[seatId] || !patch || typeof patch !== 'object') return;
+    const seats = getRoleplaySeatsForDomain(activeDomainId);
+    if (!seats[seatId] || !patch || typeof patch !== 'object') return;
     const next = { ...(carryBySeat[seatId] || {}) };
-    for (const k of ROLEPLAY_SEATS[seatId].ownedKeys) {
+    for (const k of seats[seatId].ownedKeys) {
       if (PERSISTENT_KEYS.has(k) && patch[k] !== undefined) {
         next[k] = k === 'customerPriorities' && patch[k] && typeof patch[k] === 'object' ? { ...patch[k] } : patch[k];
       }
@@ -67,11 +91,13 @@ export function createRoleplayController({
 
   function initMonthDrafts(game) {
     if (!game || game.finished) return;
+    activeDomainId = game.domainId || 'consumer_goods';
+    const seatMap = getRoleplaySeatsForDomain(activeDomainId);
     const m = Math.max(0, Math.min(11, Number(game.monthIndex) || 0));
     const base = getDefaultMonthDecision(game), shockOpt0 = getShockForMonth(game.scenario, m)?.options?.[0]?.id ?? null;
     const nextDrafts = {};
     for (const sid of SEAT_IDS) {
-      const seat = ROLEPLAY_SEATS[sid], carried = carryBySeat[sid] || {};
+      const seat = seatMap[sid], carried = carryBySeat[sid] || {};
       const patch = Object.fromEntries(seat.ownedKeys.map((k) => [k, base[k]]));
       for (const k of seat.ownedKeys) {
         if (PERSISTENT_KEYS.has(k) && carried[k] !== undefined) patch[k] = k === 'customerPriorities' ? { ...carried[k] } : carried[k];
@@ -110,7 +136,7 @@ export function createRoleplayController({
 
   function storeSeatDraft(payload, markSoloTouched = false) {
     const sid = SEAT_IDS.includes(payload?.seatId) ? payload.seatId : activeSeatId;
-    const prev = seatDrafts[sid] || { seatId: sid, patch: {} }, seat = ROLEPLAY_SEATS[sid];
+    const prev = seatDrafts[sid] || { seatId: sid, patch: {} }, seat = getRoleplaySeatsForDomain(activeDomainId)[sid];
     const patch = { ...(prev.patch || {}), ...(payload?.patch || {}) };
     const rationaleId = payload?.rationaleId ?? prev.rationaleId ?? seat.rationales[0].id;
     const rationaleText = payload?.rationaleText ?? prev.rationaleText ?? seat.rationales[0].text;
@@ -121,7 +147,7 @@ export function createRoleplayController({
   }
 
   function startSoloMatch({ scenarioId, seed, fogMode = 'workshop_arc', initialSeatId = 'sales' } = {}) {
-    const sc = SCENARIOS.find((s) => s.id === scenarioId) || SCENARIOS[0];
+    const sc = ALL_SCENARIOS.find((s) => s.id === scenarioId) || ALL_SCENARIOS[0];
     const cleanSeed = parseValidSeed(seed) ?? sc.defaultSeed;
     const seatId = SEAT_IDS.includes(initialSeatId) ? initialSeatId : 'sales';
     cockpit.backupSoloSession();
@@ -152,7 +178,7 @@ export function createRoleplayController({
     soloRp = null;
     resetMatchState(getMpSelfSeats(room, selfId)[0] || 'sales');
     if (!(targetMonth > 0)) return null;
-    const cfg = room?.config || {}, sc = SCENARIOS.find((s) => s.id === cfg.scenarioId) || SCENARIOS[0];
+    const cfg = room?.config || {}, sc = ALL_SCENARIOS.find((s) => s.id === cfg.scenarioId) || ALL_SCENARIOS[0];
     let g = createIbpGame({ scenarioId: sc.id, seed: parseValidSeed(cfg.seed) ?? sc.defaultSeed });
     while (g.monthIndex < Math.min(12, Math.max(0, Number(targetMonth) || 0)) && !g.finished) {
       g = resolveRoleplayMonth(g, {}, { fogActive: isFogActiveForMonth(cfg, g.monthIndex) }).game;
@@ -166,11 +192,11 @@ export function createRoleplayController({
     if (soloRp) {
       const owned = [...new Set([...soloTouchedSeats, saved.seatId])];
       owned.forEach((s) => soloPlayedSeats.add(s));
-      const res = resolveRoleplayMonth(game, Object.fromEntries(owned.map((s) => [s, seatDrafts[s]])), {
+      const rawRes = resolveRoleplayMonth(game, Object.fromEntries(owned.map((s) => [s, seatDrafts[s]])), {
         fogActive: isFogActiveForMonth(soloRp, mIdx),
         seatHolders: Object.fromEntries(owned.map((s) => [s, 'You'])),
       });
-      attachSelfSeats(res, owned);
+      const res = attachSelfSeats(rawRes, owned, cockpit.getLabelPack?.() || null);
       soloRp.primarySeatId = saved.seatId; activeSeatId = saved.seatId;
       if (!res.game.finished) initMonthDrafts(res.game);
       cockpit.applyMpCommittedTurn(res, {}, { openModal: true });
@@ -199,10 +225,10 @@ export function createRoleplayController({
       const pid = room?.seats?.[sid], pl = pid ? byId.get(pid) : null;
       if (pl) seatHolders[sid] = { name: pl.name || 'Planner', playerId: pid };
     }
-    const res = resolveRoleplayMonth(info.game, seatSubmissions || {}, { fogActive: Boolean(fogWasActive), seatHolders });
-    for (const sr of res.roleplayReport?.seatReports || []) if (!sr.isAi && sr.patch) recordPersistentCarry(sr.seatId, sr.patch);
+    const rawRes = resolveRoleplayMonth(info.game, seatSubmissions || {}, { fogActive: Boolean(fogWasActive), seatHolders });
+    for (const sr of rawRes.roleplayReport?.seatReports || []) if (!sr.isAi && sr.patch) recordPersistentCarry(sr.seatId, sr.patch);
     const mySeats = getMpSelfSeats(room, st.playerId);
-    attachSelfSeats(res, mySeats);
+    const res = attachSelfSeats(rawRes, mySeats, cockpit.getLabelPack?.() || null);
     if (mySeats.length > 0) activeSeatId = mySeats[0];
     if (!res.game.finished) initMonthDrafts(res.game);
     cockpit.applyMpCommittedTurn(res, {}, { openModal: true });
@@ -237,6 +263,7 @@ export function createRoleplayController({
       patchRoleplayTelemetry(rootEl, {
         game: info.game, activeSeatId, localPatch: seatDrafts[activeSeatId]?.patch || {},
         fogActive, peerDrafts: fogActive ? {} : (room.roleDrafts || {}),
+        labelPack: cockpit.getLabelPack?.() || null,
       });
       return;
     }
@@ -263,7 +290,7 @@ export function createRoleplayController({
     renderRoleplayWorkbench(rootEl, {
       game: ui.game, room, isSolo, selfId: st.playerId, isHost: isSolo || st.isHost,
       activeSeatId, selfSeatIds: mySeats, fogMode: fogCfg.fogMode, fogOverride: fogCfg.fogOverride, fogActive,
-      lockedSeats, seatDraft, seatDrafts, peerDrafts, signals,
+      lockedSeats, seatDraft, seatDrafts, peerDrafts, signals, labelPack: cockpit.getLabelPack?.() || null,
       countdownSec: isSolo ? null : getCountdownSec?.(room), lastMonthResult: ui.lastMonthResult, allowDirectSeatSwitch: isSolo,
       onSelectSeat: (nextSeat) => {
         if (!SEAT_IDS.includes(nextSeat)) return;
@@ -303,7 +330,8 @@ export function createRoleplayController({
 
   function getReviewProps(inMpMatch) {
     if (soloRp) {
-      const nextSc = SCENARIOS[(SCENARIOS.findIndex((s) => s.id === soloRp.scenarioId) + 1) % SCENARIOS.length];
+      const domScenarios = getScenariosForDomain(soloRp.scenarioId);
+      const nextSc = domScenarios[(domScenarios.findIndex((s) => s.id === soloRp.scenarioId) + 1) % domScenarios.length];
       const nextSeat = SEAT_IDS[(SEAT_IDS.indexOf(activeSeatId) + 1) % SEAT_IDS.length];
       return {
         rpSelfSeatIds: [...soloPlayedSeats], onRpExit: () => exitSoloMatch({ restoreBackup: true }),

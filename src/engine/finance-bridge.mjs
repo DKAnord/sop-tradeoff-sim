@@ -155,7 +155,9 @@ export function runExecutiveDebate({
   consensusMeta = {},
   bridge = {},
   projectPackageFn = null,
+  domainId = 'consumer_goods',
 } = {}) {
+  const isFashion = domainId === 'fashion_house';
   const ebtEur = cleanMoney(planMetrics.ebtEur ?? bridge.planEbtEur ?? 0);
   const gapEur = cleanMoney(bridge.gapToBudgetEur ?? 0);
   const fillPct = Number(planMetrics.serviceLevelPct ?? 93);
@@ -205,11 +207,11 @@ export function runExecutiveDebate({
     },
     {
       role: 'CCO',
-      title: 'VP Commercial & Sales',
+      title: isFashion ? 'VP Brand & Wholesale' : 'VP Commercial & Sales',
       iconKey: 'users',
       stance: stanceFromScore(ccoScore),
       score: ccoScore,
-      headline: fillPct >= 95 ? 'Retail SLAs Defended' : 'Shelf Availability Risk',
+      headline: fillPct >= 95 ? (isFashion ? 'Wholesale SLAs Defended' : 'Retail SLAs Defended') : (isFashion ? 'Drop Availability Risk' : 'Shelf Availability Risk'),
       concern: fillPct < 94
         ? `Fill rate at ${fillPct.toFixed(1)}% risks wholesale chargebacks; trust stands at ${Math.round(trust)}/100.`
         : `Fill rate holds at ${fillPct.toFixed(1)}% while Commercial Trust tracks ${Math.round(trust)}/100.`,
@@ -229,48 +231,93 @@ export function runExecutiveDebate({
     },
   ];
 
-  const defs = [
-    {
-      id: 'margin_protect',
-      name: 'Margin Protector',
-      tagline: 'Prune 16% tail SKUs, de-bias aggressively, route Pocket-Margin LP & minimize air.',
-      badge: 'Profit & CO₂ Lead',
-      decisionPatch: {
-        salesWeightPct: 25, familyWeights: {}, autoDebias: true, opsResponseId: 'rebalance_smooth',
-        airChasePct: 3, hubShiftPct: 20, pullForwardPct: 16, markdownAction: 'hold',
-        tailCutPct: 16, customerPolicy: 'pocket_margin_lp',
+  const defs = isFashion
+    ? [
+      {
+        id: 'margin_protect',
+        name: 'All-In Margin Protector',
+        tagline: 'Prune 24% long-tail SKUs, pre-offload 25% wholesale, clear 20% non-movers & cut express air.',
+        badge: 'Profit & CO₂ Lead',
+        decisionPatch: {
+          salesWeightPct: 25, familyWeights: {}, autoDebias: true, opsResponseId: 'rebalance_smooth',
+          airChasePct: 3, hubShiftPct: 12, pullForwardPct: 16, markdownAction: 'hold',
+          tailCutPct: 24, proactiveOffloadPct: 25, skuClearancePct: 20, customerPolicy: 'pocket_margin_lp',
+        },
       },
-    },
-    {
-      id: 'balanced_consensus',
-      name: 'Balanced Consensus',
-      tagline: 'Prune 12% tail SKUs, audit commercial signals, balance DC headroom & LP allocation.',
-      badge: 'Pareto Recommended',
-      decisionPatch: {
-        salesWeightPct: 45,
-        familyWeights: {},
-        autoDebias: true,
-        opsResponseId: (constraints.rawPeakHubUtilPct ?? peakHub) >= 96 ? 'rebalance_smooth' : 'overtime_3pl',
-        airChasePct: 7,
-        hubShiftPct: 14,
-        pullForwardPct: 12,
-        markdownAction: 'hold',
-        tailCutPct: 12,
-        customerPolicy: 'pocket_margin_lp',
+      {
+        id: 'balanced_consensus',
+        name: 'Balanced House Consensus',
+        tagline: 'Prune 20% tail SKUs, pre-offload 15% wholesale, clear 10% non-movers & balance Automated Hub.',
+        badge: 'Pareto Recommended',
+        decisionPatch: {
+          salesWeightPct: 45,
+          familyWeights: {},
+          autoDebias: true,
+          opsResponseId: (constraints.rawPeakHubUtilPct ?? peakHub) >= 96 ? 'rebalance_smooth' : 'overtime_3pl',
+          airChasePct: 7,
+          hubShiftPct: 10,
+          pullForwardPct: 12,
+          markdownAction: 'hold',
+          tailCutPct: 20,
+          proactiveOffloadPct: 15,
+          skuClearancePct: 10,
+          customerPolicy: 'pocket_margin_lp',
+        },
       },
-    },
-    {
-      id: 'service_shield',
-      name: 'Service Shield',
-      tagline: 'Defend 100% Key Account SLAs with overtime/3PL, light SKU prune & proactive air cover.',
-      badge: 'Max SLA',
-      decisionPatch: {
-        salesWeightPct: 62, familyWeights: {}, autoDebias: true, opsResponseId: 'overtime_3pl',
-        airChasePct: 14, hubShiftPct: 12, pullForwardPct: 12, markdownAction: 'targeted',
-        tailCutPct: 8, customerPolicy: 'sla_shield',
+      {
+        id: 'service_shield',
+        name: 'Wholesale SLA Shield',
+        tagline: 'Defend tier-1 drop SLAs with flex shifts, 14% SKU prune & proactive express air cover.',
+        badge: 'Max SLA',
+        decisionPatch: {
+          salesWeightPct: 62, familyWeights: {}, autoDebias: true, opsResponseId: 'overtime_3pl',
+          airChasePct: 14, hubShiftPct: 8, pullForwardPct: 12, markdownAction: 'targeted',
+          tailCutPct: 14, proactiveOffloadPct: 0, skuClearancePct: 0, customerPolicy: 'sla_shield',
+        },
       },
-    },
-  ];
+    ]
+    : [
+      {
+        id: 'margin_protect',
+        name: 'Margin Protector',
+        tagline: 'Prune 16% tail SKUs, de-bias aggressively, route Pocket-Margin LP & minimize air.',
+        badge: 'Profit & CO₂ Lead',
+        decisionPatch: {
+          salesWeightPct: 25, familyWeights: {}, autoDebias: true, opsResponseId: 'rebalance_smooth',
+          airChasePct: 3, hubShiftPct: 20, pullForwardPct: 16, markdownAction: 'hold',
+          tailCutPct: 16, customerPolicy: 'pocket_margin_lp',
+        },
+      },
+      {
+        id: 'balanced_consensus',
+        name: 'Balanced Consensus',
+        tagline: 'Prune 12% tail SKUs, audit commercial signals, balance DC headroom & LP allocation.',
+        badge: 'Pareto Recommended',
+        decisionPatch: {
+          salesWeightPct: 45,
+          familyWeights: {},
+          autoDebias: true,
+          opsResponseId: (constraints.rawPeakHubUtilPct ?? peakHub) >= 96 ? 'rebalance_smooth' : 'overtime_3pl',
+          airChasePct: 7,
+          hubShiftPct: 14,
+          pullForwardPct: 12,
+          markdownAction: 'hold',
+          tailCutPct: 12,
+          customerPolicy: 'pocket_margin_lp',
+        },
+      },
+      {
+        id: 'service_shield',
+        name: 'Service Shield',
+        tagline: 'Defend 100% Key Account SLAs with overtime/3PL, light SKU prune & proactive air cover.',
+        badge: 'Max SLA',
+        decisionPatch: {
+          salesWeightPct: 62, familyWeights: {}, autoDebias: true, opsResponseId: 'overtime_3pl',
+          airChasePct: 14, hubShiftPct: 12, pullForwardPct: 12, markdownAction: 'targeted',
+          tailCutPct: 8, customerPolicy: 'sla_shield',
+        },
+      },
+    ];
 
   const packages = defs.map((def) => {
     const proj = typeof projectPackageFn === 'function'
