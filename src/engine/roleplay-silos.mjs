@@ -94,14 +94,21 @@ function pickIntegratedShockOption(shock) {
   return [...shock.options].sort((a, b) => sc(b) - sc(a))[0].id;
 }
 
+export function getSeatAllowedKeys(seatId, domainId = 'consumer_goods') {
+  const seat = ROLEPLAY_SEATS[seatId];
+  if (!seat) return [];
+  const extraKeys = seatId === 'portfolio'
+    ? (domainId === 'fashion_house' ? ['tailExitPace', 'skuClearancePct'] : ['tailExitPace'])
+    : (domainId === 'fashion_house' && seatId === 'logistics' ? ['proactiveOffloadPct'] : []);
+  return [...seat.ownedKeys, ...extraKeys];
+}
+
 function sanitizeSeatPatch(seatId, rawPatch, baseDecision, arena, shock, domainId = 'consumer_goods') {
   const seat = ROLEPLAY_SEATS[seatId];
   if (!seat) return {};
   const src = rawPatch && typeof rawPatch === 'object' ? rawPatch : {}, draft = { ...baseDecision };
-  const extraKeys = seatId === 'portfolio'
-    ? (domainId === 'fashion_house' ? ['tailExitPace', 'skuClearancePct'] : ['tailExitPace'])
-    : (domainId === 'fashion_house' && seatId === 'logistics' ? ['proactiveOffloadPct'] : []);
-  const allowedKeys = [...seat.ownedKeys, ...extraKeys];
+  const allowedKeys = getSeatAllowedKeys(seatId, domainId);
+  const extraKeys = allowedKeys.slice(seat.ownedKeys.length);
   for (const k of allowedKeys) {
     if (Object.prototype.hasOwnProperty.call(src, k) && src[k] !== undefined) draft[k] = k === 'prepackRatio' && src[k] === 'flex_eaches' ? 'flexible_eaches' : src[k];
   }

@@ -5,7 +5,7 @@
  * weather-delayed demand shifts, late-arrival cliffs, and face-vs-all-in margin leakage.
  */
 
-import { FASHION_FAMILIES } from './domain-packs.mjs';
+import { FASHION_FAMILIES, getDomainWeightedCogs } from './domain-packs.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 
 export const AUTO_UNIT_COST_EUR = 0.55;
@@ -23,7 +23,7 @@ export const FORCED_LIQ_COGS_MULT = 0.72;
 export const SHORT_NOTICE_RAMP_SURCHARGE_EUR = 0.55;
 export const WHOLESALE_REALIZATION_HAIRCUT_PCT = 0.045;
 
-const NONMOVER_AVG_COGS_EUR = 16.93;
+const NONMOVER_AVG_COGS_EUR = getDomainWeightedCogs('fashion_house');
 const MANUAL_STORAGE_CAP = 28_000;
 
 /**

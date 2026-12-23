@@ -4,7 +4,7 @@
  */
 
 import { ANNUAL_BASE_UNITS, CHANNELS, FAMILIES, FAMILY_IDS, GLEC_FACTORS, SEASONALITY_WEIGHTS } from './catalog.mjs';
-import { getDomainPack } from './domain-packs.mjs';
+import { getDomainPack, getDomainWeightedCogs } from './domain-packs.mjs';
 import { FORCED_LIQ_COGS_MULT, PROACTIVE_CLEARANCE_COGS_MULT, WHOLESALE_REALIZATION_HAIRCUT_PCT, computeFaceVsAllInMargin, computeNonMoverStorageFee, reconcileFashionNonMovers } from './fashion-physics.mjs';
 import { getRegimeCarryShare } from './inventory-science.mjs';
 import { clamp, round } from './rng.mjs';
@@ -80,7 +80,7 @@ export function calcIbpBalancedScore({
 export function buildBudgetBaseline(scenario) {
   const pack = getDomainPack(scenario?.id);
   const isFashion = pack?.id === 'fashion_house';
-  const unitCogsEur = isFashion ? 16.93 : 18.0;
+  const unitCogsEur = getDomainWeightedCogs(isFashion ? 'fashion_house' : 'consumer_goods');
   const weights = pack?.seasonalityWeights || SEASONALITY_WEIGHTS;
   const fams = pack?.families || FAMILIES;
   const annualBase = pack?.annualBaseUnits || ANNUAL_BASE_UNITS;
@@ -153,7 +153,7 @@ export function computeMonthPnl({
   domainId = 'consumer_goods', fashionFlow = null,
 }) {
   const isFashion = domainId === 'fashion_house' && Boolean(fashionFlow);
-  const unitCogsEur = domainId === 'fashion_house' ? 16.93 : 18.0;
+  const unitCogsEur = getDomainWeightedCogs(domainId);
   const fams = isFashion ? getDomainPack('fashion_house').families : FAMILIES;
   const isSeasonalGate = Boolean(isDec || monthIdx === 11 || (isFashion && monthIdx === 5));
   const win = computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx, decision, constraints, domainId });

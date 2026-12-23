@@ -9,7 +9,7 @@ import { ANNUAL_BASE_UNITS, FAMILIES, FAMILY_BY_ID, FAMILY_IDS, MONTH_NAMES, SEA
 import { DEFAULT_CUSTOMER_PRIORITIES, allocateCustomerSupply } from './customer-cts.mjs';
 import { IBP_RESEARCH_NOTES, buildDecisionContext, getResearchNote } from './decision-context.mjs';
 import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
-import { getDomainPack, resolveDomainId } from './domain-packs.mjs';
+import { getDomainPack, getDomainWeightedCogs, resolveDomainId } from './domain-packs.mjs';
 import { computeWeatherProfile, evaluateFashionFlow, reconcileFashionNonMovers } from './fashion-physics.mjs';
 import { computeZeroPlugBridge, runExecutiveDebate } from './finance-bridge.mjs';
 import { generateDemandHistory, runForecastArena } from './forecast-models.mjs';
@@ -198,7 +198,7 @@ export function previewMonthPlan(game, decision = {}) {
   const b = evalStagePreview(game, game.bot, botArena, shock, pickBotDecision(game, game.bot, shock, game.domainId), false);
   const economicTarget = computeEconomicServiceTarget({
     demandRegime: p.decision.demandRegime, leadTimeDays: game.human.leadTimeDays,
-    unitAspEur: game.budgetBaseline[m]?.avgAspEur ?? 41, unitCogsEur: isFashion ? 16.93 : 18.0,
+    unitAspEur: game.budgetBaseline[m]?.avgAspEur ?? 41, unitCogsEur: getDomainWeightedCogs(game.domainId || 'consumer_goods'),
     annualWacc: 0.18, holdingFeePerUnitMo: 0.18, stockoutPenaltyEur: 6.5, backorderCostPerUnitMo: BACKORDER_FEE_PER_UNIT_MO,
   });
   const orderJumpDemo = computeRegimeOrderJumpDemo({

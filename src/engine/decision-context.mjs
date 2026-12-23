@@ -4,14 +4,12 @@
  * Deep 6-Stage IBP Banners & Sticky Plan Ticker, and 5-Seat Role-Play Silo/Tower Context.
  */
 
-import { evaluateMultiConstraints } from './constraints-lp.mjs';
 import { FAMILY_IDS, MONTH_NAMES, SEASONALITY_WEIGHTS } from './catalog.mjs';
-import { ALLOCATION_POLICY_CATALOG, allocateCustomerSupply } from './customer-cts.mjs';
+import { ALLOCATION_POLICY_CATALOG } from './customer-cts.mjs';
 import { getDomainPack } from './domain-packs.mjs';
-import { evaluateFashionFlow } from './fashion-physics.mjs';
-import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow } from './game-eval.mjs';
+import { MARKDOWN_ACTIONS, computeSupplyWindow } from './game-eval.mjs';
 import { getDefaultMonthDecision, previewMonthPlan } from './ibp-cycle.mjs';
-import { buildEffectiveShock, resolveEffectiveShockFx } from './ibp-helpers.mjs';
+import { buildEffectiveShock, evaluateResolvedSupplyPnl, resolveEffectiveShockFx } from './ibp-helpers.mjs';
 import { clamp, round } from './rng.mjs';
 
 const frz = Object.freeze;
@@ -98,40 +96,11 @@ function estimateQ4OverhangUnits(actor, m, pnl, constraints, effLeadDays, weight
   return Math.max(0, Math.round(projStock - 22_000));
 }
 
-function evalMarkdownPnl(actor, m, demandByFamily, shock, shockFx, baseDec, constraints, portfolio, mdId, domainId = 'consumer_goods', weatherProfile = null) {
-  const mdDec = { ...baseDec, markdownAction: mdId };
-  const isSeasonalGate = m === 11 || (domainId === 'fashion_house' && m === 5);
-  const win = computeSupplyWindow({ actor, monthIdx: m, demandByFamily, shockFx, decision: mdDec, constraints, domainId });
-  const prelimDeliv = Math.min(win.physicalAvailable, win.baseThroughputCap);
-  const prelimWc = Math.round((Math.max(0, win.physicalAvailable - Math.min(prelimDeliv, win.demandTotal)) + Math.max(0, win.pipeNow) * 0.82) * (domainId === 'fashion_house' ? 16.93 : 18.0));
-  const prelimAlloc = allocateCustomerSupply({
-    totalDemandUnits: win.demandTotal, constrainedSupplyUnits: prelimDeliv,
-    policy: mdDec.customerPolicy, customPriorities: mdDec.customerPriorities, portfolioMeta: portfolio, domainId,
-  });
-  const prelimDso = (prelimAlloc.totals?.dsoWorkingCapDeltaEur || 0) || (prelimAlloc.waveDsoWcDeltaEur || 0);
-  const multiConstraints = evaluateMultiConstraints({
-    supplyFlow: constraints, portfolioMeta: portfolio,
-    customerD2cShare: prelimAlloc.waveD2cShare ?? prelimAlloc.d2cShareAllocated, waveBatchMult: prelimAlloc.waveBatchMult ?? 1.0,
-    workingCapitalEur: Math.max(0, prelimWc + prelimDso), co2Tonnes: constraints.co2Tonnes,
-    airEmissionScale: Number(constraints.airEmissionScale ?? actor?.airEmissionScale ?? 1.0), shock: shock ? { ...shock, ...shockFx } : null,
-    domainId, monthIdx: m, demandByFamily,
-  });
-  const effCap = Math.max(4_000, win.baseThroughputCap - (multiConstraints.extraCapShortfallUnits || 0));
-  const customerAllocation = multiConstraints.extraCapShortfallUnits > 0
-    ? allocateCustomerSupply({
-      totalDemandUnits: win.demandTotal, constrainedSupplyUnits: Math.min(win.physicalAvailable, effCap),
-      policy: mdDec.customerPolicy, customPriorities: mdDec.customerPriorities, portfolioMeta: portfolio, domainId,
-    })
-    : prelimAlloc;
-  const effLead = clamp((actor?.leadTimeDays ?? 34) + (shockFx.leadTimeDelta || 0), 25, 75);
-  const effFashionFlow = domainId === 'fashion_house' ? evaluateFashionFlow({
-    monthIdx: m, totalDemandUnits: win.demandTotal, onHandUnits: win.onHandStart,
-    wholesaleShare: 0.35, proactiveOffloadPct: clamp((Number(mdDec.proactiveOffloadPct) || 0) + (Number(shockFx.proactiveOffloadBoostPct) || 0), 0, 40), skuClearancePct: mdDec.skuClearancePct,
-    tailCutPct: portfolio?.tailCutPct || 0, nonMoverStartUnits: actor?.nonMoverUnits || 0, effLeadDays: effLead,
-    priorProactiveOffloadPct: m > 0 ? (actor?.lastProactiveOffloadPct ?? null) : null,
-    shock: shock ? { ...shock, ...shockFx } : null, weatherProfile, demandByFamily,
-  }) : null;
-  return computeMonthPnl({ actor, monthIdx: m, demandByFamily, shockFx, decision: mdDec, constraints, isDec: isSeasonalGate, portfolio, multiConstraints, customerAllocation, domainId, fashionFlow: effFashionFlow });
+function evalMarkdownPnl(actor, m, demandByFamily, effShock, shockFx, baseDec, constraints, portfolio, mdId, domainId = 'consumer_goods', weatherProfile = null) {
+  return evaluateResolvedSupplyPnl({
+    actor, monthIdx: m, demandByFamily, shockFx, shockObj: effShock,
+    decision: { ...baseDec, markdownAction: mdId }, constraints, portfolio, domainId, weatherProfile,
+  }).projectedMetrics;
 }
 
 /** Build pure, side-effect-free Pre-S&OP Decision Context for Executive, Deep 6-Stage & Role-Play UIs. */

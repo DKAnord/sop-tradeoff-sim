@@ -5,14 +5,12 @@
  */
 
 import { FAMILIES, FAMILY_IDS } from './catalog.mjs';
-import { evaluateMultiConstraints } from './constraints-lp.mjs';
 import { ALLOCATION_POLICY_CATALOG, allocateCustomerSupply } from './customer-cts.mjs';
 import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
 import { getDomainPack, resolveDomainId } from './domain-packs.mjs';
-import { evaluateFashionFlow } from './fashion-physics.mjs';
 import { runForecastArena } from './forecast-models.mjs';
-import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow, sumFamilyUnits } from './game-eval.mjs';
-import { applyPortfolioDemand, buildEffectiveShock, computeUnifiedTrust, isNeutralPortfolio, normalizeDecision, resolveEffectiveShockFx, resolveHorizonRmse, resolveRealizedDemand, scaleFamilyMap } from './ibp-helpers.mjs';
+import { MARKDOWN_ACTIONS, sumFamilyUnits } from './game-eval.mjs';
+import { applyPortfolioDemand, buildEffectiveShock, computeUnifiedTrust, evaluateResolvedSupplyPnl, isNeutralPortfolio, normalizeDecision, resolveEffectiveShockFx, resolveHorizonRmse, resolveRealizedDemand, scaleFamilyMap } from './ibp-helpers.mjs';
 import { evaluatePortfolioPolicy, evaluateSleeperBreakout } from './portfolio-engine.mjs';
 import { clamp, round } from './rng.mjs';
 import { getScenario, getShockForMonth } from './shocks.mjs';
@@ -73,7 +71,6 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
   const domainId = game?.domainId || resolveDomainId({ scenarioId: scenario.id });
   const isFashion = domainId === 'fashion_house';
   const pack = getDomainPack(domainId);
-  const unitCogsEur = isFashion ? 16.93 : 18.0;
   const seed = Number.isFinite(Number(game?.seed)) ? Math.round(Number(game.seed)) : scenario.defaultSeed;
   const rawActualByFam = game?.rawActualByFam || game?.actualByFamily?.[m];
   const decision = preNormalized ? candidateDecision : normalizeDecision(candidateDecision, arena, shock);
@@ -156,32 +153,11 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
     cache?.supply.set(supplyKey, constraints);
   }
 
-  const winPlan = computeSupplyWindow({ actor: actorBefore, monthIdx: m, demandByFamily: dem.baseConsensus.consensusByFamily, shockFx, decision, constraints, domainId });
-  const prelimDeliv = Math.min(winPlan.physicalAvailable, winPlan.baseThroughputCap);
-  const prelimWc = Math.round((Math.max(0, winPlan.physicalAvailable - Math.min(prelimDeliv, winPlan.demandTotal)) + Math.max(0, winPlan.pipeNow) * 0.82) * unitCogsEur);
-  const prelimAlloc = allocOrFastFair(winPlan.demandTotal, prelimDeliv, decision.customerPolicy, decision.customerPriorities, dem.portfolio, domainId);
-  const prelimDso = (prelimAlloc.totals?.dsoWorkingCapDeltaEur || 0) || (prelimAlloc.waveDsoWcDeltaEur || 0);
-  const multiConstraints = evaluateMultiConstraints({
-    supplyFlow: constraints, portfolioMeta: dem.portfolio, customerD2cShare: prelimAlloc.waveD2cShare ?? prelimAlloc.d2cShareAllocated,
-    waveBatchMult: prelimAlloc.waveBatchMult ?? 1.0, workingCapitalEur: Math.max(0, prelimWc + prelimDso),
-    co2Tonnes: constraints.co2Tonnes, airEmissionScale: effAirScale, shock: effShockObj,
-    domainId, monthIdx: m, demandByFamily: dem.baseConsensus.consensusByFamily,
-  });
-
-  const winReal = computeSupplyWindow({ actor: actorBefore, monthIdx: m, demandByFamily: dem.actualByFam, shockFx, decision, constraints, domainId });
-  const effCapReal = Math.max(4_000, winReal.baseThroughputCap - (multiConstraints.extraCapShortfallUnits || 0));
-  const customerAllocation = allocOrFastFair(winReal.demandTotal, Math.min(winReal.physicalAvailable, effCapReal), decision.customerPolicy, decision.customerPriorities, dem.portfolio, domainId);
-  const fashionFlow = isFashion ? evaluateFashionFlow({
-    monthIdx: m, totalDemandUnits: winReal.demandTotal, onHandUnits: winReal.onHandStart,
-    wholesaleShare: 0.35, proactiveOffloadPct, skuClearancePct,
-    tailCutPct: dem.portfolio.tailCutPct, nonMoverStartUnits: actorBefore.nonMoverUnits || 0, effLeadDays: effLead,
-    priorProactiveOffloadPct: m > 0 ? (actorBefore.lastProactiveOffloadPct ?? null) : null,
-    shock: effShockObj, weatherProfile: game?.weatherProfile || null,
-    demandByFamily: dem.actualByFam,
-  }) : null;
-  const realized = computeMonthPnl({
-    actor: actorBefore, monthIdx: m, demandByFamily: dem.actualByFam, shockFx, decision, constraints,
-    isDec: m === 11 || (isFashion && m === 5), portfolio: dem.portfolio, multiConstraints, customerAllocation, domainId, fashionFlow,
+  const { multiConstraints, customerAllocation, projectedMetrics: realized } = evaluateResolvedSupplyPnl({
+    actor: actorBefore, monthIdx: m, demandByFamily: dem.baseConsensus.consensusByFamily,
+    realDemandByFamily: dem.actualByFam, shockFx, shockObj: effShockObj, decision, constraints,
+    portfolio: dem.portfolio, effLead, effAirScale, domainId, weatherProfile: game?.weatherProfile || null,
+    allocateFn: allocOrFastFair,
   });
   const commitTrust = computeUnifiedTrust({ currentTrust: actorBefore.trust, rawConsensus: dem.baseConsensus, constraints, portfolio: dem.portfolio, customerAllocation });
 

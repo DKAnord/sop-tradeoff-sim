@@ -244,3 +244,8 @@ export function resolveDomainId({ domainId, scenarioId } = {}) {
 export function getDomainPack(idOrDomain) {
   return DOMAIN_PACKS[idOrDomain === 'fashion_house' || isFashionScenario(idOrDomain) ? 'fashion_house' : 'consumer_goods'];
 }
+
+export function getDomainWeightedCogs(idOrDomain = 'consumer_goods') {
+  const fams = getDomainPack(idOrDomain).families;
+  return Math.round(fams.reduce((s, f) => s + f.share * f.cogsEur, 0) * 100) / 100;
+}

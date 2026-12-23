@@ -68,7 +68,7 @@ const BASE_RISK_CURVES = Object.freeze({
 });
 
 const SCENARIO_SHOCK_WEIGHTS = Object.freeze({
-  balanced_year: Object.freeze({ viral_sku_spike: 22, port_congestion: 22, red_sea_reroute: 15, supplier_moq_squeeze: 15, eu_carbon_tariff: 13, q4_forecast_miss: 15 }),
+  balanced_year: Object.freeze({ viral_sku_spike: 21, port_congestion: 21, red_sea_reroute: 15, supplier_moq_squeeze: 15, eu_carbon_tariff: 13, q4_forecast_miss: 15 }),
   red_sea_crisis: Object.freeze({ red_sea_reroute: 34, port_congestion: 30, q4_forecast_miss: 16, supplier_moq_squeeze: 10, eu_carbon_tariff: 5, viral_sku_spike: 5 }),
   boom_bust_peak: Object.freeze({ viral_sku_spike: 32, supplier_moq_squeeze: 28, q4_forecast_miss: 26, port_congestion: 6, red_sea_reroute: 4, eu_carbon_tariff: 4 }),
   eu_carbon_crunch: Object.freeze({ eu_carbon_tariff: 36, red_sea_reroute: 28, viral_sku_spike: 16, port_congestion: 10, supplier_moq_squeeze: 6, q4_forecast_miss: 4 }),
@@ -486,5 +486,25 @@ export function buildScenarioRunSchedule(baseScenario, seed = null) {
   return {
     ...canonical, seed: resolvedSeed, isBenchmarkSeed: false, marketRegime,
     monthlyRiskProfile, shocksByMonth, resolvedShocksByMonth,
+  };
+}
+
+/** Audit completeness of scenario risk curves, shock weights & threat maps. */
+export function auditScheduleRegistries() {
+  const missingRiskCurves = [];
+  const badWeightSums = [];
+  const missingThreats = [];
+  for (const sc of ALL_SCENARIOS) {
+    if (!Array.isArray(BASE_RISK_CURVES[sc.id]) || BASE_RISK_CURVES[sc.id].length !== 12) missingRiskCurves.push(sc.id);
+    const wObj = SCENARIO_SHOCK_WEIGHTS[sc.id];
+    const sum = wObj ? Object.values(wObj).reduce((s, v) => s + Number(v || 0), 0) : -1;
+    if (!wObj || sum !== 100) badWeightSums.push({ id: sc.id, sum });
+  }
+  for (const shockId of Object.keys({ ...SHOCK_DECK, ...FASHION_SHOCK_DECK })) {
+    if (!THREAT_BY_SHOCK[shockId]) missingThreats.push(shockId);
+  }
+  return {
+    missingRiskCurves, badWeightSums, missingThreats,
+    ok: missingRiskCurves.length === 0 && badWeightSums.length === 0 && missingThreats.length === 0,
   };
 }
