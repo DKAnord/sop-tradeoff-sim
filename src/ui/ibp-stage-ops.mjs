@@ -365,6 +365,7 @@ export function renderOpsStage(host, ctx) {
     domainId: ctx.game?.domainId,
     labelPack: lp,
     hubLabels: { north_hub: hub0, central_hub: hub1 },
+    resolvedFillPct: preview.projectedMetrics?.serviceLevelPct,
   });
   renderConstraintShadowChart(host.querySelector('#s4-shadow-chart'), mc);
 

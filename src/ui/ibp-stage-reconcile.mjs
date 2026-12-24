@@ -95,7 +95,7 @@ export function renderReconcileStage(host, ctx) {
   const projTrustDelta = Number(preview.consensus.projectedTrustDelta ?? preview.consensus.trustDelta ?? 0);
   const projTrustDeltaTxt = `${projTrustDelta >= 0 ? '+' : ''}${Math.abs(projTrustDelta - Math.round(projTrustDelta)) < 0.05 ? Math.round(projTrustDelta) : projTrustDelta.toFixed(1)}`;
 
-  const vintageSummary = summarizeVintageMetrics(game.human.vintage);
+  const vintageSummary = summarizeVintageMetrics(game.human.vintage, game.domainId || 'consumer_goods');
   const decLog = game.human.decisionLog || [];
   const hasPriorMonths = game.monthIndex >= 1 || decLog.length > 0;
   const s6Lens = ctx.stage6KpiLens === 'value' ? 'value' : 'units';

@@ -260,6 +260,7 @@ export function evaluateFashionFlow({
   shock = null,
   weatherProfile = null,
   priorProactiveOffloadPct = null,
+  shockOffloadBoostPct = 0,
   availableClearanceCap = null,
   demandByFamily = null,
   trailingAwShare = null,
@@ -298,7 +299,8 @@ export function evaluateFashionFlow({
   const reactiveOverflowUnits = Math.max(0, autoWaveLoadUnits - autoWaveCap);
 
   const hasPriorOff = priorProactiveOffloadPct !== null && priorProactiveOffloadPct !== undefined && Number.isFinite(Number(priorProactiveOffloadPct));
-  const abruptRampPct = hasPriorOff ? Math.max(0, cleanProactivePct - (Number(priorProactiveOffloadPct) + 15)) : 0;
+  const playerOffloadPct = Math.max(0, cleanProactivePct - Math.max(0, Number(shockOffloadBoostPct) || 0));
+  const abruptRampPct = hasPriorOff ? Math.max(0, playerOffloadPct - (Number(priorProactiveOffloadPct) + 15)) : 0;
   const shortNoticeRampUnits = abruptRampPct > 0 ? Math.round((wholesaleWaveUnits * abruptRampPct) / 100) : 0;
   const shortNoticeRampFeeEur = Math.round(shortNoticeRampUnits * SHORT_NOTICE_RAMP_SURCHARGE_EUR);
 
@@ -405,6 +407,8 @@ export function computeFaceVsAllInMargin({
   fixedOpexEur = 0,
   ebtEur = 0,
   wholesaleShare = 0.35,
+  wholesaleRealizationHaircutEur: haircutOverride = null,
+  otherLeakageEur = 0,
 } = {}) {
   const rev = Number.isFinite(Number(revenueEur)) ? Number(revenueEur) : 0;
   const cogs = Number.isFinite(Number(cogsEur)) ? Number(cogsEur) : 0;
@@ -416,17 +420,23 @@ export function computeFaceVsAllInMargin({
   const holding = Number.isFinite(Number(holdingEur)) ? Number(holdingEur) : 0;
   const fixedOpex = Number.isFinite(Number(fixedOpexEur)) ? Number(fixedOpexEur) : 0;
   const ebt = Number.isFinite(Number(ebtEur)) ? Number(ebtEur) : 0;
+  const otherLeak = Number.isFinite(Number(otherLeakageEur)) ? Number(otherLeakageEur) : 0;
   const cleanWsShare = clamp(Number.isFinite(Number(wholesaleShare)) ? Number(wholesaleShare) : 0.35, 0, 1);
 
+  const grossRevenueEur = Math.round(rev);
   const grossWholesaleRevenueEur = Math.round(rev * cleanWsShare);
-  const wholesaleRealizationHaircutEur = Math.round(grossWholesaleRevenueEur * WHOLESALE_REALIZATION_HAIRCUT_PCT);
-  const netInvoicedRevenueEur = Math.round(rev - wholesaleRealizationHaircutEur);
+  const hasHaircutOverride = haircutOverride !== null && haircutOverride !== undefined && haircutOverride !== '' && Number.isFinite(Number(haircutOverride));
+  const wholesaleRealizationHaircutEur = hasHaircutOverride
+    ? Math.round(Number(haircutOverride))
+    : Math.round(grossWholesaleRevenueEur * WHOLESALE_REALIZATION_HAIRCUT_PCT);
+  const netInvoicedRevenueEur = Math.round(grossRevenueEur - wholesaleRealizationHaircutEur);
 
   const faceGrossMarginEur = Math.round(rev - cogs);
   const faceGrossMarginPct = rev > 0 ? round((faceGrossMarginEur / rev) * 100, 1) : 0;
   const allInNetEur = Math.round(ebt);
   const allInNetPct = rev > 0 ? round((allInNetEur / rev) * 100, 1) : 0;
   const hiddenLeakageEur = Math.round(freight + carbon + manualOverflow + nonMoverStorage + liq + holding);
+  const totalLeakageEur = Math.round(hiddenLeakageEur + wholesaleRealizationHaircutEur + otherLeak);
 
   const illusionAlert = faceGrossMarginPct >= 52
     && (hiddenLeakageEur >= faceGrossMarginEur * 0.30 || allInNetPct <= 14);
@@ -441,6 +451,9 @@ export function computeFaceVsAllInMargin({
     allInNetEur,
     allInNetPct,
     hiddenLeakageEur,
+    totalLeakageEur,
+    otherLeakageEur: Math.round(otherLeak),
+    grossRevenueEur,
     grossWholesaleRevenueEur,
     wholesaleRealizationHaircutEur,
     netInvoicedRevenueEur,

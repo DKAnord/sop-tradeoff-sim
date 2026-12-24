@@ -343,7 +343,7 @@ export function createIbpCockpit(rootEl, {
       shockWrap.querySelectorAll('[data-shock-opt]').forEach((btn) => btn.addEventListener('click', () => { if (!isTurnLocked()) { ui.decision.shockOptionId = btn.dataset.shockOpt; markDirty(); updateExecDynamic(); } }));
     }
     const graphEl = rootEl.querySelector('#exec-mini-graph');
-    if (graphEl) renderSupplyGraph(graphEl, c.graph, { compact: true, domainId: ui.game.domainId, labelPack: ui.activeLabelPack, selectedNodeId: ui.selectedNodeId, onNodeSelect: (id) => { ui.selectedNodeId = id; snapshotActive(); } });
+    if (graphEl) renderSupplyGraph(graphEl, c.graph, { compact: true, domainId: ui.game.domainId, labelPack: ui.activeLabelPack, resolvedFillPct: p.projectedMetrics?.serviceLevelPct, selectedNodeId: ui.selectedNodeId, onNodeSelect: (id) => { ui.selectedNodeId = id; snapshotActive(); } });
     const scoreEl = rootEl.querySelector('#exec-scoreboard');
     if (scoreEl) scoreEl.innerHTML = buildScoreboardRows(ui.game, p);
     if (isTurnLocked()) lockTurnInputs();

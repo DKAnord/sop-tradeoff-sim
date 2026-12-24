@@ -159,8 +159,8 @@ export function pickBotDecision(game, actor, shock, domainId = null) {
   const isFashion = (domainId || game?.domainId) === 'fashion_house';
   const shockOpt = shock
     ? [...shock.options].sort((a, b) =>
-      ((b.effects.cashDeltaEur || 0) - (b.effects.leadTimeDelta || 0) * 18_000)
-      - ((a.effects.cashDeltaEur || 0) - (a.effects.leadTimeDelta || 0) * 18_000))[0]
+      ((b.effects.cashDeltaEur || 0) - (b.effects.leadTimeDelta || 0) * 18_000 - Math.max(0, 1 - Number(b.effects.nextMonthHubCapMult ?? 1)) * 260_000)
+      - ((a.effects.cashDeltaEur || 0) - (a.effects.leadTimeDelta || 0) * 18_000 - Math.max(0, 1 - Number(a.effects.nextMonthHubCapMult ?? 1)) * 260_000))[0]
     : null;
   return {
     modelId: 'ensemble', salesWeightPct: 38, familyWeights: {}, autoDebias: true,
@@ -423,6 +423,7 @@ export function evaluateResolvedSupplyPnl({
         wholesaleShare: 0.35, proactiveOffloadPct: effOffloadPct, skuClearancePct: decision.skuClearancePct,
         tailCutPct: portfolio?.tailCutPct || 0, nonMoverStartUnits: actor?.nonMoverUnits || 0, effLeadDays: lead,
         priorProactiveOffloadPct: monthIdx > 0 ? (actor?.lastProactiveOffloadPct ?? null) : null,
+        shockOffloadBoostPct: Math.max(0, Number(shockFx?.proactiveOffloadBoostPct) || 0),
         shock: shockObj, weatherProfile, demandByFamily: realDem,
       })))
     : null;
@@ -431,7 +432,13 @@ export function evaluateResolvedSupplyPnl({
     actor, monthIdx, demandByFamily: realDem, shockFx, decision, constraints,
     isDec: isSeasonalGate, portfolio, multiConstraints, customerAllocation, domainId, fashionFlow: effFashionFlow,
   });
-  return { multiConstraints, customerAllocation, projectedMetrics, fashionFlow: effFashionFlow };
+  const reconciledFlow = effFashionFlow ? {
+    ...effFashionFlow,
+    nonMoverEndUnits: projectedMetrics.nonMoverEndUnits ?? effFashionFlow.nonMoverEndUnits,
+    nonMoverStorageFeeEur: projectedMetrics.nonMoverStorageFeeEur ?? effFashionFlow.nonMoverStorageFeeEur,
+    manualSpaceUtilPct: round((((projectedMetrics.nonMoverEndUnits ?? effFashionFlow.nonMoverEndUnits) + Math.round(effFashionFlow.proactiveOffloadUnits * 0.35 + effFashionFlow.reactiveOverflowUnits * 0.45)) / Math.max(1, effFashionFlow.manualStorageCap)) * 100, 1),
+  } : null;
+  return { multiConstraints, customerAllocation, projectedMetrics, fashionFlow: reconciledFlow };
 }
 
 /** Coupled Stage 4 + Stage 5 + Stage 6 physical & financial evaluation */

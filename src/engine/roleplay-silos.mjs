@@ -128,7 +128,7 @@ export function pickAiSiloDecision(seatId, game, { fogActive = true } = {}) {
     if (seat.id === 'sales') return mk({ modelId: arena.recommendedModelId, salesWeightPct: (shock?.demandMult ?? 1) > 1.1 ? 85 : 75, autoDebias: false, markdownAction: 'hold' }, 'chase_upside', isFashion ? 'Backing brand growth targets & high face margin' : 'Backing field sales growth targets & holding full margin');
     if (seat.id === 'operations') {
       const rec = arena.models.find((mod) => mod.id === arena.recommendedModelId) || arena.models[0];
-      const sup = evaluateSupplyConstraints({ totalConsensusUnits: sumFamilyUnits(rec.forecastByFamily) * 1.07 * Number(shock?.demandMult ?? 1), onHandByFamily: actor.onHandByFamily, leadTimeDays: actor.leadTimeDays, shock, skipPushbackOptions: true, domainId });
+      const sup = evaluateSupplyConstraints({ totalConsensusUnits: sumFamilyUnits(rec.forecastByFamily) * 1.07 * Number(shock?.demandMult ?? 1), onHandByFamily: actor.onHandByFamily, leadTimeDays: actor.leadTimeDays, shock, skipPushbackOptions: true, monthIdx: m, domainId });
       const stress = Math.max(sup.factoryUtilPct, sup.basePeakHubUtilPct) >= 96;
       return mk({ opsResponseId: stress ? 'ration_defer' : null, pullForwardPct: 0 }, 'guard_cogs', stress ? 'Capping overtime spend & rationing excess order surge' : 'Holding regular shift cap with zero unbudgeted overtime variance');
     }

@@ -40,12 +40,12 @@ const formatDriverSummary = (drv) => (!drv ? '' : (typeof drv === 'object' ? `${
 
 function enrichMonthResultBot(res) {
   if (!res?.monthResult?.bot || !res?.game?.bot) return;
-  const botAct = summarizeIbpActor(res.game.bot);
+  const botAct = summarizeIbpActor(res.game.bot, res.game.domainId || 'consumer_goods');
   res.monthResult.bot = { ...res.monthResult.bot, monthEbtEur: res.monthResult.bot.ebtEur, cumEbtEur: botAct.ebtEur, balancedScore: botAct.balancedScore };
 }
 
 function buildSubmitSummary(res) {
-  const act = summarizeIbpActor(res.game.human), p = res.monthResult?.player || {};
+  const act = summarizeIbpActor(res.game.human, res.game.domainId || 'consumer_goods'), p = res.monthResult?.player || {};
   const attr = res.monthResult?.attribution || res.monthResult?.decisionPostMortem || {};
   return {
     monthEbtEur: p.ebtEur ?? 0, cumEbtEur: res.game.human.cumEbtEur, serviceLevelPct: act.serviceLevelPct,
@@ -155,7 +155,7 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
 
   const getLiveBotSummary = (game) => (!game?.bot ? null : ((game.monthIndex || 0) <= 0 && !game.finished
     ? { name: 'Shadow OR Bot', cumEbtEur: 0, serviceLevelPct: 0, co2Tonnes: 0, trust: Math.round(game.bot.trust || 72), balancedScore: 0 }
-    : summarizeIbpActor(game.bot)));
+    : summarizeIbpActor(game.bot, game.domainId || 'consumer_goods')));
 
   function renderModal() {
     if (!modalOpen || !modalHostEl) return;
@@ -273,8 +273,16 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
       }
       const info = cockpit.getRunInfo();
       if (!pendingSyncTurn && !info.finished && info.monthIndex === monthIndex) {
-        const { tailCutPct, npiGate, prepackRatio, customerPolicy, customerPriorities } = info.decision;
-        const carryProps = { tailCutPct, npiGate, prepackRatio, customerPolicy, customerPriorities };
+        const {
+          tailExitPace, npiGate, prepackRatio, customerPolicy, customerPriorities,
+          censoredHistory, blindConsensus, demandRegime, policyMaturity,
+          proactiveOffloadPct, skuClearancePct,
+        } = info.decision;
+        const carryProps = {
+          tailExitPace, npiGate, prepackRatio, customerPolicy, customerPriorities,
+          censoredHistory, blindConsensus, demandRegime, policyMaturity,
+          ...(info.game?.domainId === 'fashion_house' ? { proactiveOffloadPct, skuClearancePct } : {}),
+        };
         const res = commitIbpMonth(info.game, info.decision); enrichMonthResultBot(res);
         if (res.monthResult) { res.monthResult.mpRoundStandings = roundStandings; res.monthResult.mpSelfId = st.playerId; }
         cockpit.applyMpCommittedTurn(res, carryProps, { openModal: true });

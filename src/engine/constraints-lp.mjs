@@ -188,7 +188,7 @@ export function evaluateMultiConstraints({
       : `Combined regional rack density (${round(combinedPalletUtilPct, 1)}%; peak hub ${round(numOr(sf.peakHubUtilPct, combinedPalletUtilPct), 1)}%) across North & Central DCs.`);
   const palletsRow = buildConstraintRow({
     id: 'dc_pallets',
-    label: 'Regional DC Pallet Slots (North + Central)',
+    label: isFashion ? 'Regional Hub Pallet Slots (Automated + Manual)' : 'Regional DC Pallet Slots (North + Central)',
     shortLabel: 'DC Pallet Slots',
     unit: 'pallets',
     load: palletsLoad,

@@ -263,21 +263,28 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     policy: decision.customerPolicy, customPriorities: decision.customerPriorities, portfolioMeta: portfolio, domainId,
   });
   const realLead = clamp(actor.leadTimeDays + (effShockFx.leadTimeDelta || 0), 25, 75);
-  const fashionFlow = isFashion ? evaluateFashionFlow({
+  const rawFashionFlow = isFashion ? evaluateFashionFlow({
     monthIdx: m, totalDemandUnits: winReal.demandTotal, onHandUnits: winReal.onHandStart,
     wholesaleShare: 0.35, proactiveOffloadPct: effOffloadPct, skuClearancePct: decision.skuClearancePct,
     tailCutPct: portfolio.tailCutPct, nonMoverStartUnits: actor.nonMoverUnits || 0, effLeadDays: realLead,
     priorProactiveOffloadPct: m > 0 ? (actor.lastProactiveOffloadPct ?? null) : null,
+    shockOffloadBoostPct: Math.max(0, Number(effShockFx?.proactiveOffloadBoostPct) || 0),
     shock: buildEffectiveShock(shock, effShockFx), weatherProfile: game.weatherProfile,
     demandByFamily: actualByFam,
   }) : null;
   const realized = computeMonthPnl({
     actor, monthIdx: m, demandByFamily: actualByFam, shockFx: effShockFx, decision, constraints,
     isDec: m === 11 || (isFashion && m === 5), portfolio, multiConstraints, customerAllocation: realizedCustomerAlloc,
-    domainId, fashionFlow,
+    domainId, fashionFlow: rawFashionFlow,
   });
+  const fashionFlow = rawFashionFlow ? {
+    ...rawFashionFlow,
+    nonMoverEndUnits: realized.nonMoverEndUnits ?? rawFashionFlow.nonMoverEndUnits,
+    nonMoverStorageFeeEur: realized.nonMoverStorageFeeEur ?? rawFashionFlow.nonMoverStorageFeeEur,
+    manualSpaceUtilPct: round((((realized.nonMoverEndUnits ?? rawFashionFlow.nonMoverEndUnits) + Math.round(rawFashionFlow.proactiveOffloadUnits * 0.35 + rawFashionFlow.reactiveOverflowUnits * 0.45)) / Math.max(1, rawFashionFlow.manualStorageCap)) * 100, 1),
+  } : null;
   if (isFashion && fashionFlow) {
-    actor.nonMoverUnits = reconcileFashionNonMovers({
+    actor.nonMoverUnits = realized.nonMoverEndUnits ?? reconcileFashionNonMovers({
       nonMoverStart: actor.nonMoverUnits || 0, proactiveClearedUnits: realized.proactiveClearedUnits || 0,
       forcedLiquidatedUnits: realized.forcedLiquidatedUnits || 0, newNonMoverInflowUnits: fashionFlow.newNonMoverInflowUnits || 0,
       endOnHand: realized.exactEndOnHand,
@@ -366,7 +373,7 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
   actor.committedTailCutPct = portfolio.tailCutPct;
   actor.plannedTailCutPct = portfolio.targetTailCutPct;
   actor.tailExitQueue = portfolio.nextExitQueue || [];
-  actor.cumTailExitWriteOffEur = (actor.cumTailExitWriteOffEur || 0) + (portfolio.tailExitWriteOffEur || 0);
+  actor.cumTailExitWriteOffEur = (actor.cumTailExitWriteOffEur || 0) + (realized.tailExitWriteOffEur || 0);
   actor.cumPolicySwitchFeeEur = (actor.cumPolicySwitchFeeEur || 0) + (portfolio.policySwitchFeeEur || 0);
   actor.lastPrepackRatio = effDecision.prepackRatio;
   actor.lastNpiGate = effDecision.npiGate;
@@ -399,7 +406,7 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     slaChargebackEur: realized.slaChargebackEur, policyAdvantageEur: realized.policyAdvantageEur,
     activeSkuCount: portfolio.activeSkuCount, tailCutPct: portfolio.tailCutPct,
     targetTailCutPct: portfolio.targetTailCutPct, tailExitPace: effDecision.tailExitPace,
-    tailExitWriteOffEur: portfolio.tailExitWriteOffEur || 0, policySwitchFeeEur: portfolio.policySwitchFeeEur || 0,
+    tailExitWriteOffEur: realized.tailExitWriteOffEur || 0, policySwitchFeeEur: portfolio.policySwitchFeeEur || 0,
     reintroSetupFeeEur: portfolio.reintroSetupFeeEur || 0,
     missedBreakoutEur: missedBreakout.occurred && !missedBreakout.captured ? missedBreakout.missedMarginEur : 0,
     npiGate: effDecision.npiGate, prepackRatio: effDecision.prepackRatio, customerPolicy: effDecision.customerPolicy,
@@ -425,7 +432,7 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
     slaChargebackEur: realized.slaChargebackEur, policyAdvantageEur: realized.policyAdvantageEur,
     activeSkuCount: portfolio.activeSkuCount, tailCutPct: portfolio.tailCutPct,
     targetTailCutPct: portfolio.targetTailCutPct, tailExitPace: effDecision.tailExitPace,
-    tailExitWriteOffEur: portfolio.tailExitWriteOffEur || 0, policySwitchFeeEur: portfolio.policySwitchFeeEur || 0,
+    tailExitWriteOffEur: realized.tailExitWriteOffEur || 0, policySwitchFeeEur: portfolio.policySwitchFeeEur || 0,
     reintroSetupFeeEur: portfolio.reintroSetupFeeEur || 0, missedBreakout,
     npiGate: effDecision.npiGate, prepackRatio: effDecision.prepackRatio, customerPolicy: effDecision.customerPolicy,
     topBottleneck, bindingCount: multiConstraints.bindingCount,
@@ -537,6 +544,7 @@ export function evaluateIbpGame(game) {
   const outflow = game.human.cumSold + game.human.cumLiquidated + endOnHand + endPipeline;
   const deltas = {
     ebtEur: player.ebtEur - bot.ebtEur, ebtMarginPct: round(player.ebtMarginPct - bot.ebtMarginPct, 2),
+    cashEur: player.cashEur - bot.cashEur,
     peakWorkingCapitalEur: player.peakWorkingCapitalEur - bot.peakWorkingCapitalEur,
     serviceLevelPct: round(player.serviceLevelPct - bot.serviceLevelPct, 2),
     co2Tonnes: round(player.co2Tonnes - bot.co2Tonnes, 1),

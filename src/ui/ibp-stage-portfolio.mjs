@@ -62,7 +62,7 @@ export function renderPortfolioStage(host, ctx) {
   const minCut = Math.round(pf.minAllowedTailCutPct ?? 0);
   const priorCut = Math.round(pf.priorCommittedCutPct ?? 0);
   const reintroFee = Math.round(pf.reintroSetupFeeEur ?? 0);
-  const exitWriteOffNow = Math.round(pf.tailExitWriteOffEur ?? 0);
+  const exitWriteOffNow = Math.round(preview.projectedMetrics?.tailExitWriteOffEur ?? pf.tailExitWriteOffEur ?? 0);
   const exitWriteOffFuture = Math.round(pf.futureExitWriteOffEur ?? 0);
   const pendingExitPct = Number(pf.pendingExitCutPct ?? 0);
   const switchFee = Math.round(pf.policySwitchFeeEur ?? 0);

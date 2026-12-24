@@ -273,22 +273,30 @@ function renderInspector(container, nodes, edges, selectedId, oneBased) {
  * Render interactive 4-tier Supply Chain Control Tower SVG into `container`.
  */
 export function renderSupplyGraph(container, graph, options = {}) {
-  const { compact = false, selectedNodeId = null, onNodeSelect = null, domainId = null, labelPack = null, hubLabels = null } = options;
+  const { compact = false, selectedNodeId = null, onNodeSelect = null, domainId = null, labelPack = null, hubLabels = null, resolvedFillPct = null } = options;
   const rawNodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph?.edges) ? graph.edges : [];
   if (!rawNodes.length) {
     container.innerHTML = '<div class="chart-empty">Supply network data unavailable for this cycle.</div>';
     return;
   }
-  const { nodes, compactMap, mobileMap } = applyHubLabelsToNodes(rawNodes, { domainId, labelPack, hubLabels });
+  const { nodes: hubNodes, compactMap, mobileMap } = applyHubLabelsToNodes(rawNodes, { domainId, labelPack, hubLabels });
+  const oneBased = isOneBasedTiers(hubNodes);
+  const hasResolvedFill = resolvedFillPct !== null && resolvedFillPct !== undefined && Number.isFinite(Number(resolvedFillPct));
+  const clampedFill = hasResolvedFill ? Math.max(0, Math.min(100, Math.round(Number(resolvedFillPct)))) : null;
+  const nodes = hasResolvedFill
+    ? hubNodes.map((n) => {
+      if (!isChannelNode(n, oneBased)) return n;
+      const st = clampedFill < 90 ? 'red' : clampedFill < 96 ? 'amber' : 'ok';
+      return { ...n, fillPct: clampedFill, status: st };
+    })
+    : hubNodes;
 
   let activeId = selectedNodeId;
   if (!compact && !activeId) {
     const worst = [...nodes].sort((a, b) => (SEV_RANK[b.status] || 0) - (SEV_RANK[a.status] || 0) || (Number(b.utilPct) || 0) - (Number(a.utilPct) || 0))[0];
     activeId = worst?.id || nodes[0].id;
   }
-
-  const oneBased = isOneBasedTiers(nodes);
   const redCount = nodes.filter((n) => n.status === 'red').length;
   const amberCount = nodes.filter((n) => n.status === 'amber').length;
   const okCount = nodes.length - redCount - amberCount;

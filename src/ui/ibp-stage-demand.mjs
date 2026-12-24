@@ -83,7 +83,7 @@ function renderStage2Arena(container, ctx) {
           </div>
         </div>
 
-        ${buildStage2EvalBarHtml({ arena, horizonMode, kpiLens, censoredHistory, invSci: preview.inventoryScience })}
+        ${buildStage2EvalBarHtml({ arena, horizonMode, kpiLens, censoredHistory, invSci: preview.inventoryScience, domainId: ctx.game?.domainId || 'consumer_goods' })}
 
         <div class="table-scroll">
           <table class="data-table" id="s2-model-table">

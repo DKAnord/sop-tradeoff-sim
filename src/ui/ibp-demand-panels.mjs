@@ -5,6 +5,8 @@
  * Probabilistic Non-Additivity strip, and 4-Number Separation + Blind Consensus.
  */
 
+import { getFamilyValueWeights } from '../engine/forecast-metrics.mjs';
+import { getDomainPack } from '../engine/domain-packs.mjs';
 import { iconSvg } from './icons.mjs';
 import {
   escapeHtml,
@@ -128,6 +130,7 @@ export function buildStage2EvalBarHtml({
   kpiLens = 'units',
   censoredHistory = false,
   invSci = null,
+  domainId = 'consumer_goods',
 } = {}) {
   const hMonths = Math.max(2, Math.min(4, Number(arena?.horizonMonths) || 3));
   const lagWinner = shortNameOf(arena, arena?.recommendedModelId);
@@ -154,11 +157,14 @@ export function buildStage2EvalBarHtml({
     );
   }
   if (kpiLens === 'value') {
+    const fams = getDomainPack(domainId).families;
+    const vw = getFamilyValueWeights(domainId, 'margin');
+    const weightTxt = fams.map((f) => `${f.shortName || f.name} €${Number(vw[f.id] || 0).toFixed(2)}/u`).join(' · ');
     const flipMsg = anyFlip
       ? ` Bias sign-flip detected on ${escapeHtml(anyFlip.shortName || anyFlip.name)}: ${escapeHtml(anyFlip.valueSignFlipNote || 'unit bias and € margin bias point in opposite directions.')}`
       : ' No unit-vs-€ bias sign flip on this holdout window.';
     alerts.push(
-      `<span class="badge badge-neutral v10-wrap-badge">Gross-margin weighting: Core €17.50/u · Seasonal €24.50/u · Hero €35.00/u.${flipMsg}</span>`,
+      `<span class="badge badge-neutral v10-wrap-badge">Gross-margin weighting: ${escapeHtml(weightTxt)}.${flipMsg}</span>`,
     );
   }
 

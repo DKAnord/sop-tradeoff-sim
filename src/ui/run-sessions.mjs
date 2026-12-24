@@ -185,7 +185,7 @@ export function resolveClosedMonthResults(game, lastMonthResult = null) {
       const dec = dLog[m] || { id: pRow.decId || `DEC-${String(m + 1).padStart(2, '0')}`, status: pRow.status || 'ON_TARGET', note: '' };
       byIdx.set(m, {
         monthIdx: m, monthLabel: mNames[m], player: pRow, bot: bRow, decisionPostMortem: dec,
-        vintageSummary: game?.human?.vintage ? summarizeVintageMetrics(game.human.vintage) : null,
+        vintageSummary: game?.human?.vintage ? summarizeVintageMetrics(game.human.vintage, game.domainId || 'consumer_goods') : null,
         salesTotal: pRow.consensusTotal, planEbtEur: dec.projectedEbtEur ?? pRow.ebtEur,
         ebtDeltaVsPlanEur: dec.deltaEbtEur ?? 0, ebtDeltaVsBotEur: pRow.ebtEur - bRow.ebtEur,
         stockoutUnits: 0, liquidatedUnits: 0, trustBefore: pRow.trust ?? 72,

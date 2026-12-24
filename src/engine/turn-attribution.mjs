@@ -60,8 +60,10 @@ function computeShockCarryoverEur(s, monthIdx, maxLeadDays, maxOptionCarbon) {
   if (rem <= 0) return 0;
   const leadCarry = Math.max(0, maxLeadDays - s.effLead) * Math.min(rem, 4) * 5_800, airSaved = Math.max(0, 1.0 - s.effAirScale);
   const carbonCarry = rem * (Math.max(0, maxOptionCarbon - s.effCarbon) * 52 + airSaved * 24 * s.effCarbon) + airSaved * Math.min(rem, 6) * 55_000;
+  const nextHubProtected = Math.max(0, 1 - Number(s.shockFx?.nextMonthHubCapMult ?? 1.0));
+  const hubCarry = -Math.round(nextHubProtected * 240_000);
   const trim = Math.max(0, Number(s.shockFx?.trimPipelineUnits) || 0);
-  return Math.round(leadCarry + carbonCarry + (monthIdx >= 8 && trim > 0 ? Math.min(trim, Math.max(0, s.realized.endOnHand + s.futureOcean - 48_000)) * 6.5 : 0));
+  return Math.round(leadCarry + carbonCarry + hubCarry + (monthIdx >= 8 && trim > 0 ? Math.min(trim, Math.max(0, s.realized.endOnHand + s.futureOcean - 48_000)) * 6.5 : 0));
 }
 
 /** Pure single-month realized evaluator mirroring advanceActor with zero input mutation. */

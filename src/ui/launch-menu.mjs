@@ -164,20 +164,22 @@ export function renderLaunchMenu(rootEl, opts = {}) {
     const savedBadge = sessions?.getBadge?.(sc.id, null) || '';
     const oddsTag = getScenarioTag(sc);
     const diffCls = sc.difficulty === 'Expert' ? 'badge-risk' : sc.difficulty === 'Hard' ? 'badge-warn' : 'badge-neutral';
-    return `<button type="button" class="launch-scenario-card${act ? ' is-selected' : ''}" data-launch-scenario="${escapeHtml(sc.id)}" data-scenario="${escapeHtml(sc.id)}" aria-pressed="${act}">
-      <div class="lever-top">
-        <strong>${escapeHtml(sc.name)}</strong>
-        <span style="display:inline-flex;align-items:center;gap:5px">
-          ${savedBadge ? `<span class="pill-progress" title="Saved progress">${escapeHtml(savedBadge)}</span>` : ''}
-          <span class="badge ${diffCls}">${escapeHtml(sc.difficulty)}</span>
-        </span>
-      </div>
-      <p class="launch-scenario-desc">${escapeHtml(sc.subtitle)}</p>
+    return `<article class="launch-scenario-card${act ? ' is-selected' : ''}">
+      <button type="button" class="launch-scenario-btn" data-launch-scenario="${escapeHtml(sc.id)}" data-scenario="${escapeHtml(sc.id)}" aria-pressed="${act}">
+        <div class="lever-top">
+          <strong>${escapeHtml(sc.name)}</strong>
+          <span style="display:inline-flex;align-items:center;gap:5px">
+            ${savedBadge ? `<span class="pill-progress" title="Saved progress">${escapeHtml(savedBadge)}</span>` : ''}
+            <span class="badge ${diffCls}">${escapeHtml(sc.difficulty)}</span>
+          </span>
+        </div>
+        <p class="launch-scenario-desc">${escapeHtml(sc.subtitle)}</p>
+      </button>
       <div class="launch-scenario-meta">
-        <span class="badge badge-cobalt term-tap" data-term="shocks_vol" role="button" tabindex="0" title="Explain shocks and volatility">${escapeHtml(oddsTag)}</span>
-        <span class="mp-label-sub tabular term-tap" data-term="seed_benchmark" role="button" tabindex="0" title="Explain benchmark seed">Benchmark #${sc.defaultSeed}</span>
+        <button type="button" class="badge badge-cobalt term-tap" data-term="shocks_vol" title="Explain shocks and volatility">${escapeHtml(oddsTag)}</button>
+        <button type="button" class="mp-label-sub tabular term-tap" data-term="seed_benchmark" title="Explain benchmark seed">Benchmark #${sc.defaultSeed}</button>
       </div>
-    </button>`;
+    </article>`;
   }).join('');
 
   const scenarioSectionHtml = showScenarioSetup

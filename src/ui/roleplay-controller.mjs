@@ -8,14 +8,15 @@ import { ALL_SCENARIOS, getScenariosForDomain, getShockForMonth, rollFreshRunSee
 import { summarizeIbpActor } from '../engine/game-eval.mjs';
 import { createIbpGame, getDefaultMonthDecision } from '../engine/ibp-cycle.mjs';
 import {
-  SEAT_IDS, buildSiloVisibleSignals, getRoleplaySeatsForDomain, isFogActiveForMonth, resolveRoleplayMonth,
+  SEAT_IDS, buildSiloVisibleSignals, getRoleplaySeatsForDomain, getSeatAllowedKeys, isFogActiveForMonth, resolveRoleplayMonth,
 } from '../engine/roleplay-silos.mjs';
 import { parseValidSeed } from './run-sessions.mjs';
 import { patchRoleplayTelemetry, renderRoleplayWorkbench } from './roleplay-workbench.mjs';
 
 const PERSISTENT_KEYS = new Set([
-  'tailCutPct', 'npiGate', 'prepackRatio', 'customerPolicy',
+  'tailCutPct', 'tailExitPace', 'npiGate', 'prepackRatio', 'customerPolicy',
   'customerPriorities', 'autoDebias', 'salesWeightPct', 'airChasePct',
+  'proactiveOffloadPct', 'skuClearancePct',
 ]);
 const DRAFT_THROTTLE_MS = 120;
 const emptySeatMap = () => ({ portfolio: {}, sales: {}, operations: {}, logistics: {}, customer: {} });
@@ -51,7 +52,7 @@ function attachSelfSeats(res, selfSeatIds, labelPack = null) {
 }
 
 function buildTeamSummary(res) {
-  const act = summarizeIbpActor(res.game.human);
+  const act = summarizeIbpActor(res.game.human, res.game.domainId || 'consumer_goods');
   return {
     monthEbtEur: res.monthResult?.player?.ebtEur ?? 0, cumEbtEur: res.game.human.cumEbtEur,
     serviceLevelPct: act.serviceLevelPct, co2Tonnes: act.co2Tonnes, trust: res.game.human.trust,
@@ -78,10 +79,10 @@ export function createRoleplayController({
   const getSoloSelfSeats = () => (soloRp ? [...new Set([...soloTouchedSeats, soloRp.primarySeatId, activeSeatId])].filter((s) => SEAT_IDS.includes(s)) : []);
 
   function recordPersistentCarry(seatId, patch = {}) {
-    const seats = getRoleplaySeatsForDomain(activeDomainId);
-    if (!seats[seatId] || !patch || typeof patch !== 'object') return;
+    const allowed = getSeatAllowedKeys(seatId, activeDomainId);
+    if (!allowed.length || !patch || typeof patch !== 'object') return;
     const next = { ...(carryBySeat[seatId] || {}) };
-    for (const k of seats[seatId].ownedKeys) {
+    for (const k of allowed) {
       if (PERSISTENT_KEYS.has(k) && patch[k] !== undefined) {
         next[k] = k === 'customerPriorities' && patch[k] && typeof patch[k] === 'object' ? { ...patch[k] } : patch[k];
       }
@@ -97,13 +98,13 @@ export function createRoleplayController({
     const base = getDefaultMonthDecision(game), shockOpt0 = getShockForMonth(game.scenario, m)?.options?.[0]?.id ?? null;
     const nextDrafts = {};
     for (const sid of SEAT_IDS) {
-      const seat = seatMap[sid], carried = carryBySeat[sid] || {};
-      const patch = Object.fromEntries(seat.ownedKeys.map((k) => [k, base[k]]));
-      for (const k of seat.ownedKeys) {
+      const seat = seatMap[sid], allowed = getSeatAllowedKeys(sid, activeDomainId), carried = carryBySeat[sid] || {};
+      const patch = Object.fromEntries(allowed.map((k) => [k, base[k]]));
+      for (const k of allowed) {
         if (PERSISTENT_KEYS.has(k) && carried[k] !== undefined) patch[k] = k === 'customerPriorities' ? { ...carried[k] } : carried[k];
       }
-      if (seat.ownedKeys.includes('opsResponseId')) patch.opsResponseId = null;
-      if (seat.ownedKeys.includes('shockOptionId')) patch.shockOptionId = shockOpt0;
+      if (allowed.includes('opsResponseId')) patch.opsResponseId = null;
+      if (allowed.includes('shockOptionId')) patch.shockOptionId = shockOpt0;
       const rat0 = seat.rationales[0];
       nextDrafts[sid] = { seatId: sid, patch, rationaleId: rat0.id, rationaleText: rat0.text };
     }
