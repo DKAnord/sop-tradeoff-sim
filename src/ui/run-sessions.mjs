@@ -403,7 +403,7 @@ export function buildMonthTrackHtml(game) {
   }).join('');
   const legendHtml = `<div class="month-track-legend" aria-label="Calendar border legend">
     <span class="legend-chip"><span class="legend-swatch is-now"></span>Current</span>
-    <span class="legend-chip term-tap" data-term="clearance_gate" role="button" tabindex="0"><span class="legend-swatch is-gate"></span>${isFashion ? 'Jan/Jul 22k Clearance Gate' : 'Nov–Dec Peak Close Gate'}</span>
+    <span class="legend-chip term-tap" data-term="clearance_gate" role="button" tabindex="0"><span class="legend-swatch is-gate"></span>${isFashion ? 'Jan/Jul 140k Clearance Gate' : 'Nov–Dec Peak Close Gate'}</span>
     <span class="legend-chip term-tap" data-term="high_risk_month" role="button" tabindex="0"><span class="legend-swatch is-risk"></span>High Disruption Risk</span>
   </div>`;
   return `<div class="month-track" aria-label="12 month progress">${pips}</div>${legendHtml}`;

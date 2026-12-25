@@ -6,7 +6,7 @@
 import { FAMILY_IDS, MONTH_NAMES, SEASONALITY_WEIGHTS } from './catalog.mjs';
 import { ALLOCATION_POLICY_CATALOG, DEFAULT_CUSTOMER_PRIORITIES } from './customer-cts.mjs';
 import { getResearchNote } from './decision-context.mjs';
-import { FASHION_ROLEPLAY_SEATS, getDomainPack } from './domain-packs.mjs';
+import { FASHION_ROLEPLAY_SEATS, getDomainCoverPolicy, getDomainPack } from './domain-packs.mjs';
 import { MODEL_CATALOG, runForecastArena } from './forecast-models.mjs';
 import { MARKDOWN_ACTIONS, sumFamilyUnits, summarizeIbpActor } from './game-eval.mjs';
 import { commitIbpMonth, getDefaultMonthDecision, previewMonthPlan } from './ibp-cycle.mjs';
@@ -145,11 +145,12 @@ export function pickAiSiloDecision(seatId, game, { fogActive = true } = {}) {
     const baseCut = isFashion ? 24 : 15;
     const cut = Math.max(baseCut, Math.max(0, (actor.plannedTailCutPct ?? actor.committedTailCutPct ?? 0) - SKU_REINTRO_MAX_PCT_PER_MO));
     const nm = actor.nonMoverUnits || 0;
-    const clrPct = isFashion ? (nm > 10_000 || ((m === 4 || m === 5 || m === 10 || m === 11) && nm > 4_000) ? 30 : nm > 6_000 ? 15 : 0) : undefined;
+    const clrPct = isFashion ? (nm > 12_000 || ((m === 4 || m === 5 || m === 10 || m === 11) && nm > 5_000) ? 30 : nm > 5_500 ? 15 : 0) : undefined;
     return mk({ tailCutPct: cut, tailExitPace: 'phased_2m', npiGate: shock ? 'phased_focus' : 'full_launch', prepackRatio: 'balanced_packs', ...(isFashion ? { skuClearancePct: clrPct } : {}) }, shock ? 'phase_capsule' : 'prune_noise', shock ? `Pruning ${cut}% tail SKUs (2-mo exit) & phasing Hero drop to ease network constraint` : `Pruning ${cut}% long-tail SKUs (2-mo exit) to reduce WAPE noise & setup losses`);
   }
   if (seat.id === 'sales') {
-    const clear = isFashion ? (m === 5 || m === 11) && onHand > 34_000 : m === 11 && onHand > 42_000;
+    const mdThresh = getDomainCoverPolicy(domainId).botMarkdownOnHandUnits;
+    const clear = isFashion ? (m === 5 || m === 11) && onHand > mdThresh : m === 11 && onHand > mdThresh;
     return mk({ modelId: 'ensemble', salesWeightPct: 38, autoDebias: true, markdownAction: clear ? 'targeted' : 'hold' }, clear ? 'clear_overhang' : 'debias_guard', clear ? 'Targeted seasonal clearance + Auto-Debias to clear stock cleanly' : 'Blending 38% debiased commercial signal onto Ensemble stat baseline');
   }
   if (seat.id === 'operations') {
@@ -162,7 +163,9 @@ export function pickAiSiloDecision(seatId, game, { fogActive = true } = {}) {
     const rec = arena.models.find((mod) => mod.id === 'ensemble') || arena.models[0];
     const demEst = sumFamilyUnits(rec.forecastByFamily) * Number(sFx.demandMult ?? shock?.demandMult ?? 1);
     const arrivals = FAMILY_IDS.reduce((s, f) => s + (Number(actor.pipelineByFamily?.[f]?.[m]) || 0), 0);
-    const healthyCover = (onHand + arrivals) >= demEst * 1.08 && Number(sFx.demandMult ?? shock?.demandMult ?? 1) <= 1.05;
+    const sellableOh = isFashion ? Math.max(0, onHand - (actor.nonMoverUnits || 0) * 0.88) : onHand;
+    const minAvailMult = isFashion ? (getDomainCoverPolicy('fashion_house').airGuardAvailWos / 4.33) : 1.08;
+    const healthyCover = (sellableOh + arrivals) >= demEst * minAvailMult && Number(sFx.demandMult ?? shock?.demandMult ?? 1) <= 1.05;
     const airPct = effCarb >= 115 ? (effLead >= 46 ? 2 : 0) : effLead >= 46 ? 8 : (healthyCover ? 0 : 4);
     const offPct = isFashion ? (m <= 3 ? 25 : 0) : undefined;
     return mk({ airChasePct: airPct, hubShiftPct: 5, shockOptionId, ...(isFashion ? { proactiveOffloadPct: offPct } : {}) }, 'rebalance_dcs', isFashion ? `Pre-offloading ${offPct}% AW wholesale wave + balanced 5% hub split & Scope 3 air guard` : 'Shifting 5% load to Central DC with ocean-first base load & surge air guard');
@@ -298,9 +301,10 @@ function summarizeSeatCall(seatId, p, shock, domainId = 'consumer_goods') {
   return ALLOCATION_POLICY_CATALOG[p.customerPolicy]?.shortLabel || p.customerPolicy;
 }
 
-function adjustedEnterpriseValue(simRes, monthIdx, maxLead, maxCarb) {
+function adjustedEnterpriseValue(simRes, monthIdx, maxLead, maxCarb, isFashion = false) {
   const rem = Math.max(0, 11 - monthIdx), cover = simRes.realized.endOnHand + simRes.futureOcean;
-  const pipeAdj = rem > 0 ? Math.min(cover, simRes.actualTotal * 1.08) * 1.6 - Math.max(0, cover - simRes.actualTotal * 1.45) * 2.4 : 0;
+  const targetLo = isFashion ? 2.65 : 1.08, targetHi = isFashion ? 3.85 : 1.45;
+  const pipeAdj = rem > 0 ? Math.min(cover, simRes.actualTotal * targetLo) * 1.6 - Math.max(0, cover - simRes.actualTotal * targetHi) * 2.4 : 0;
   const leadCarry = rem > 0 ? Math.max(0, maxLead - simRes.effLead) * Math.min(rem, 4) * 5_500 : 0;
   const carbCarry = rem > 0 ? rem * Math.max(0, maxCarb - simRes.effCarbon) * 48 + Math.max(0, 1 - simRes.effAirScale) * Math.min(rem, 6) * 52_000 : 0;
   return simRes.ebtEur + pipeAdj + leadCarry + carbCarry + (simRes.trustDelta ?? 0) * 1_800;
@@ -336,7 +340,7 @@ export function resolveRoleplayMonth(game, seatSubmissions = {}, { fogActive = t
   const withAudit = (d) => ({ ...d, auditedIds: d.autoDebias ? ['sales_vp', 'ecom_lead', 'ka_dir'] : [] });
   const maxLead = game.human.leadTimeDays + Math.max(0, ...(shock?.options?.map((o) => o.effects?.leadTimeDelta || 0) || [0]));
   const maxCarb = Math.max(game.human.carbonPriceEur, ...(shock?.options?.map((o) => o.effects?.carbonPriceSet || o.effects?.carbonPriceEur || 0) || [0]));
-  const simVal = (dec) => adjustedEnterpriseValue(simulateCounterfactualMonth(game, m, game.human, arena, shock, withAudit(dec), cache, false), m, maxLead, maxCarb);
+  const simVal = (dec) => adjustedEnterpriseValue(simulateCounterfactualMonth(game, m, game.human, arena, shock, withAudit(dec), cache, false), m, maxLead, maxCarb, domainId === 'fashion_house');
   const actualVal = simVal(mergedDecision), intTeamVal = simVal(intTeam), siloTeamVal = simVal(siloTeam);
 
   const seatReports = attachLookup(SEAT_IDS.map((seatId) => {

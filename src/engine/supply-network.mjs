@@ -8,8 +8,8 @@ import {
   ANNUAL_BASE_UNITS, CHANNELS, DEFAULT_HUBS, FACTORY_OVERTIME_CAP, FACTORY_REGULAR_CAP,
   GLEC_FACTORS, FAMILY_IDS, SEASONALITY_WEIGHTS,
 } from './catalog.mjs';
-import { getDomainPack } from './domain-packs.mjs';
-import { getFashionAutoWaveCap } from './fashion-physics.mjs';
+import { getDomainCoverPolicy, getDomainPack } from './domain-packs.mjs';
+import { computeFashionOrderbookSplit, getFashionAutoWaveCap } from './fashion-physics.mjs';
 import { resolvePackLabel } from './label-pack.mjs';
 import { clamp, round } from './rng.mjs';
 import { computeLateChurn } from './vintage-fva.mjs';
@@ -51,7 +51,7 @@ function buildCoreFlow({
   nearshoreShare, extraAirUnits, overtimeFlex, overflow3pl, rationShare, equalizeHubs = false, instantAirUnits = 0,
   backlogUnits = 0, policyMaturity = 'default', monthIdx = 0, horizonRmseUnits = 0,
   domainId = 'consumer_goods', proactiveOffloadPct = 0, baseConstrainedCap = null,
-  minOceanOrderPct = 0, oceanDistanceDelta = 0,
+  minOceanOrderPct = 0, oceanDistanceDelta = 0, nonMoverUnits = 0, tailCutPct = 0,
 }) {
   const isFashion = domainId === 'fashion_house';
   const pack = isFashion ? getDomainPack('fashion_house') : null;
@@ -73,7 +73,25 @@ function buildCoreFlow({
   const smoothFactor = 1 - (clamp(pullForwardPct, 0, 30) / 100) * 0.45;
   const effBacklog = Math.max(0, Number(backlogUnits) || 0);
   let invGap;
-  if (policyMaturity === 'default' && effBacklog === 0) {
+  if (isFashion) {
+    const pol = getDomainCoverPolicy('fashion_house');
+    const sellableOh = Math.max(0, onHand - Math.min(onHand, Math.max(0, Number(nonMoverUnits) || 0)));
+    const cutFrac = clamp(Number(tailCutPct || 0) / 28, 0, 1);
+    const m = clamp(Math.trunc(Number(monthIdx) || 0), 0, 11);
+    const curW = seasonWeights[m] || 1;
+    const slope = policyMaturity === 'l1_static'
+      ? 1.0
+      : clamp(((seasonWeights[(m + 1) % 12] || 1) * 0.65 + (seasonWeights[(m + 2) % 12] || 1) * 0.35) / curW, 0.74, 1.30);
+    const refDem = policyMaturity === 'l1_static' ? (annualBase / 12) : effectiveDemand * slope;
+    const fwdSplit = computeFashionOrderbookSplit({ monthIdx: (m + 1) % 12, totalDemandUnits: refDem });
+    const preSoldStagingTarget = (fwdSplit.preSoldDemandUnits / 4.33) * pol.preSoldDwellWeeks;
+    const stockBackedWeeks = pol.baseStockBackedWeeks + (1 - cutFrac) * pol.tailFragStockBackedWeeks;
+    const soldFromStockTarget = (fwdSplit.soldFromStockDemandUnits / 4.33) * stockBackedWeeks;
+    const errAdd = policyMaturity === 'l2_error' && horizonRmseUnits > 0 ? horizonRmseUnits * 0.45 : 0;
+    const targetSellable = preSoldStagingTarget + soldFromStockTarget + errAdd;
+    const pullCompensation = effectiveDemand * (1 - smoothFactor);
+    invGap = clamp((targetSellable - sellableOh) * 0.44 + pullCompensation, -Math.round(effectiveDemand * 0.16), 18_000);
+  } else if (policyMaturity === 'default' && effBacklog === 0) {
     invGap = clamp(effectiveDemand * 0.16 - onHand * 0.18, 0, 18_000);
   } else if (policyMaturity === 'l1_static') {
     invGap = clamp((annualBase / 12) * 0.16 - onHand * 0.18, 0, 18_000);
@@ -83,8 +101,8 @@ function buildCoreFlow({
   } else if (policyMaturity === 'l3_dynamic') {
     const m = clamp(Math.trunc(Number(monthIdx) || 0), 0, 11);
     const curW = seasonWeights[m] || 1;
-    const nextW1 = m + 1 < 12 ? seasonWeights[m + 1] : (isFashion ? seasonWeights[11] : 0.72);
-    const nextW2 = m + 2 < 12 ? seasonWeights[m + 2] : (isFashion ? seasonWeights[11] : 0.70);
+    const nextW1 = m + 1 < 12 ? seasonWeights[m + 1] : 0.72;
+    const nextW2 = m + 2 < 12 ? seasonWeights[m + 2] : 0.70;
     const slopeRatio = (nextW1 * 0.65 + nextW2 * 0.35) / curW;
     const targetBuf = m >= 10 ? effectiveDemand * 0.06 : effectiveDemand * 0.18 * clamp(slopeRatio, 0.78, 1.32);
     invGap = clamp(targetBuf - onHand * 0.18, 0, 24_000);
@@ -114,7 +132,7 @@ function buildCoreFlow({
   const factoryCapShortfall = Math.max(0, Math.round(factoryLoad - effFactoryCap));
 
   const totalReceipts = effectiveDemand * 0.94 + Math.max(0, invGap * 0.85) + moqSurplusUnits * 0.35;
-  const hubLoadTotal = Math.round(onHand * 0.42 + totalReceipts * smoothFactor);
+  const hubLoadTotal = Math.round(onHand * (isFashion ? 0.10 : 0.42) + totalReceipts * smoothFactor);
   const eqNorth = northCap / Math.max(1, northCap + centralCap);
   const manualNorth = clamp(
     baseShare - clamp(hubShiftPct, -30, 40) / 100 - (effOffload / 100) * 0.65,
@@ -135,9 +153,12 @@ function buildCoreFlow({
   const absorbed3plUnits = overflow3pl ? rawOverflow : 0;
   const peakHubUtilPct = Math.max(northHubUtilPct, centralHubUtilPct);
 
+  const ohBuf = isFashion
+    ? Math.min(Math.max(0, onHand - Math.min(onHand, Math.max(0, Number(nonMoverUnits) || 0))) * 0.04, 4_500)
+    : onHand * 0.12;
   const rawConstrained = Math.max(
     4_000,
-    Math.round(demand + onHand * 0.12 - overflowUnits * 0.55 - factoryCapShortfall * 0.75 - (demand - effectiveDemand)),
+    Math.round(demand + ohBuf - overflowUnits * 0.55 - factoryCapShortfall * 0.75 - (demand - effectiveDemand)),
   );
   const constrainedSupplyUnits = baseConstrainedCap !== null && rationShare > 0
     ? Math.max(4_000, Math.min(rawConstrained, Math.round(baseConstrainedCap * (1 - rationShare))))
@@ -278,7 +299,7 @@ function buildPushbackOptions(baseFlow, args, baseCo2, onlyId = null) {
     leadTimeDays, carbonPriceEur, airEmissionScale, instantAirUnits,
     backlogUnits = 0, policyMaturity = 'default', monthIdx = 0, horizonRmseUnits = 0,
     domainId = 'consumer_goods', proactiveOffloadPct = 0,
-    minOceanOrderPct = 0, oceanDistanceDelta = 0,
+    minOceanOrderPct = 0, oceanDistanceDelta = 0, nonMoverUnits = 0, tailCutPct = 0,
   } = args;
   const baseFill = Math.min(100, (baseFlow.constrainedSupplyUnits / Math.max(1, demand)) * 100);
   const specs = [
@@ -332,7 +353,7 @@ function buildPushbackOptions(baseFlow, args, baseCo2, onlyId = null) {
       overtimeFlex: sp.overtimeFlex, overflow3pl: sp.overflow3pl, rationShare: sp.rationShare,
       equalizeHubs: Boolean(sp.equalizeHubs), instantAirUnits,
       backlogUnits, policyMaturity, monthIdx, horizonRmseUnits,
-      domainId, proactiveOffloadPct, minOceanOrderPct, oceanDistanceDelta,
+      domainId, proactiveOffloadPct, minOceanOrderPct, oceanDistanceDelta, nonMoverUnits, tailCutPct,
       baseConstrainedCap: sp.rationShare > 0 ? baseFlow.constrainedSupplyUnits : null,
     });
     const co2DeltaTonnes = round(calcCo2Tonnes(f.oceanUnits, f.airUnits, f.nearshoreUnits, leadTimeDays, airEmissionScale, instantAirUnits, oceanDistanceDelta) - baseCo2, 1);
@@ -389,7 +410,7 @@ export function evaluateSupplyConstraints({
   portfolioMeta = null,
   backlogUnits = 0, policyMaturity = 'default', monthIdx = 0, horizonRmseUnits = 0,
   domainId = 'consumer_goods', proactiveOffloadPct = 0, labelPack = null,
-  minOceanOrderPct = null, oceanDistanceDelta = null,
+  minOceanOrderPct = null, oceanDistanceDelta = null, nonMoverUnits = 0,
 } = {}) {
   const isFashion = domainId === 'fashion_house';
   const pack = isFashion ? getDomainPack('fashion_house') : null;
@@ -422,6 +443,8 @@ export function evaluateSupplyConstraints({
     proactiveOffloadPct: effOffload,
     minOceanOrderPct: effMinOceanPct,
     oceanDistanceDelta: effOceanDistDelta,
+    nonMoverUnits: Math.max(0, Number(nonMoverUnits) || 0),
+    tailCutPct: clamp(Number(portfolioMeta?.tailCutPct || 0), 0, 35),
   };
 
   const baseFlow = buildCoreFlow({

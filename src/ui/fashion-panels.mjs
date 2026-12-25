@@ -244,6 +244,7 @@ export function buildFashionOverflowCardHtml(preview, decision = {}, labelPack =
   const spacePct = Math.min(100, flow.manualSpaceUtilPct);
   const cubeLabel = flow.cubeMetrics?.cubeLabel || '';
   const workloadLabel = flow.workloadMix?.summaryLabel || '';
+  const orderbookLabel = flow.orderbookSplit?.summaryLabel || '';
 
   return `<section class="card fashion-overflow-card" aria-label="Dual-hub fashion flow and overflow economics">
     <div class="card-head">
@@ -253,6 +254,7 @@ export function buildFashionOverflowCardHtml(preview, decision = {}, labelPack =
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end">
         ${cubeLabel ? `<span class="badge badge-cobalt tabular term-tap" data-term="garment_cube" role="button" tabindex="0" title="Seasonal garment cube (inbound→outbound pcs/carton &amp; pcs/pallet) — tap to explain">${escapeHtml(cubeLabel)}</span>` : ''}
+        ${orderbookLabel ? `<span class="badge badge-neutral tabular term-tap" data-term="presold_vs_stock" role="button" tabindex="0" title="Pre-Sold forward wholesale orderbook cross-dock vs Sold-from-Stock replenishment cover — tap to explain">${escapeHtml(orderbookLabel)}</span>` : ''}
         ${workloadLabel ? `<span class="badge badge-neutral tabular term-tap" data-term="noos_assortment" role="button" tabindex="0" title="NOOS replenishment vs Assortment wholesale drop pick intensity — tap to explain">${escapeHtml(workloadLabel)}</span>` : ''}
         <span class="badge ${modeMeta.cls}">${escapeHtml(modeMeta.txt)}</span>
       </div>

@@ -373,7 +373,7 @@ export function createIbpCockpit(rootEl, {
       <div id="exec-shock-wrap"></div>
       <div id="exec-horizon-host"></div>
       ${fashionHostHtml}
-      ${buildSimpleCockpitGridHtml({ decision: ui.decision, mName, mdBtns, turnLocked, showResearch: ui.showResearch })}`;
+      ${buildSimpleCockpitGridHtml({ decision: ui.decision, mName, mdBtns, turnLocked, showResearch: ui.showResearch, domainId: g.domainId })}`;
 
     bindMetaBar();
     updateExecDynamic();

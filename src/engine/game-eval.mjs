@@ -4,8 +4,8 @@
  */
 
 import { ANNUAL_BASE_UNITS, CHANNELS, FAMILIES, FAMILY_IDS, GLEC_FACTORS, SEASONALITY_WEIGHTS } from './catalog.mjs';
-import { getDomainPack, getDomainWeightedCogs } from './domain-packs.mjs';
-import { FORCED_LIQ_COGS_MULT, PROACTIVE_CLEARANCE_COGS_MULT, WHOLESALE_REALIZATION_HAIRCUT_PCT, computeFaceVsAllInMargin, computeNonMoverStorageFee, reconcileFashionNonMovers } from './fashion-physics.mjs';
+import { getDomainCoverPolicy, getDomainPack, getDomainWeightedCogs } from './domain-packs.mjs';
+import { FORCED_LIQ_COGS_MULT, PROACTIVE_CLEARANCE_COGS_MULT, WHOLESALE_REALIZATION_HAIRCUT_PCT, computeFaceVsAllInMargin, computeFashionStepOutAging, computeNonMoverStorageFee, reconcileFashionNonMovers } from './fashion-physics.mjs';
 import { getRegimeCarryShare } from './inventory-science.mjs';
 import { clamp, round } from './rng.mjs';
 import { summarizeVintageMetrics } from './vintage-fva.mjs';
@@ -64,11 +64,12 @@ export function trimActorPipeline(actor, afterMonth, amount) {
 
 export function calcIbpBalancedScore({
   ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur, co2PerUnitKg,
-  netFvaPp = 0, liquidatedUnits = 0, peakHubUtilPct = 0, trust = null,
+  netFvaPp = 0, liquidatedUnits = 0, peakHubUtilPct = 0, trust = null, wcCapEur = 2_350_000,
 }) {
+  const wcScale = Math.max(0.5, (Number(wcCapEur) || 2_350_000) / 2_350_000);
   const m = clamp((ebtMarginPct / 20) * 100, 0, 100);
   const s = clamp(((serviceLevelPct - 78) / 22) * 100, 0, 100);
-  const w = clamp(((3_200_000 - peakWorkingCapitalEur) / 1_900_000) * 100, 0, 100);
+  const w = clamp((((3_200_000 * wcScale) - peakWorkingCapitalEur) / (1_900_000 * wcScale)) * 100, 0, 100);
   const c = clamp(((3.2 - co2PerUnitKg) / 2.75) * 100, 0, 100);
   const fvaPen = netFvaPp < 0 ? clamp(-netFvaPp * 4.5, 0, 20) : 0;
   const liqPen = liquidatedUnits > 3_000 ? clamp(((liquidatedUnits - 3_000) / 16_000) * 14, 0, 16) : 0;
@@ -93,7 +94,9 @@ export function buildBudgetBaseline(scenario) {
     const cogsEur = Math.round(fams.reduce((s, f) => s + total * f.share * f.cogsEur, 0));
     const freightEur = Math.round(total * 0.94 * 0.85 + total * 0.06 * 2.6);
     const carbonCostEur = Math.round(((total * GLEC_FACTORS.oceanKgPerUnit * 1.08) / 1000) * scenario.baseCarbonPriceEur);
-    const holdingEur = Math.round(total * 0.85 * unitCogsEur * (ANNUAL_WACC / 12) + total * 0.65 * HOLDING_FEE_PER_UNIT_MO);
+    const holdingEur = isFashion
+      ? Math.round(total * 3.25 * unitCogsEur * (ANNUAL_WACC / 12) + total * 2.35 * HOLDING_FEE_PER_UNIT_MO)
+      : Math.round(total * 0.85 * unitCogsEur * (ANNUAL_WACC / 12) + total * 0.65 * HOLDING_FEE_PER_UNIT_MO);
     const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur - FIXED_OPEX_EUR;
     return {
       monthIdx: m, unitsSold: total, avgAspEur: revenueEur / Math.max(1, total), revenueEur,
@@ -110,7 +113,9 @@ export function buildBudgetBaseline(scenario) {
 
 /** Shared physical availability & demand window for Stage 4/5/6 parity */
 export function computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx = {}, decision = {}, constraints, domainId = 'consumer_goods' }) {
-  const isSeasonalGate = monthIdx === 11 || (domainId === 'fashion_house' && monthIdx === 5);
+  const isFashion = domainId === 'fashion_house';
+  const gateCap = getDomainCoverPolicy(domainId).gateCapUnits;
+  const isSeasonalGate = monthIdx === 11 || (isFashion && monthIdx === 5);
   const md = MARKDOWN_ACTIONS[decision?.markdownAction] || MARKDOWN_ACTIONS.hold;
   const baseDemMult = Number(shockFx?.demandMult ?? 1.0);
   const demandMult = baseDemMult * md.demandLift;
@@ -119,15 +124,20 @@ export function computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx =
   const deferredArrivalUnits = delayShare > 0 ? Math.min(rawArrivalsThisMonth, Math.round(rawArrivalsThisMonth * delayShare)) : 0;
   const arrivalsThisMonth = rawArrivalsThisMonth - deferredArrivalUnits;
   const onHandStart = sumFamilyUnits(actor.onHandByFamily);
+  const rawNm = Math.max(0, Number(actor?.nonMoverUnits) || 0);
+  const lockedNonMovers = isFashion && onHandStart > 8_000
+    ? Math.min(Math.round(rawNm * 0.88), Math.max(0, Math.floor(onHandStart - 8_000)))
+    : 0;
   const instantAir = Number(shockFx?.instantAirUnits ?? 0);
   const leadMonths = Math.max(0.5, clamp(actor.leadTimeDays + (shockFx?.leadTimeDelta || 0), 25, 75) / 30);
   const sameMonthOcean = leadMonths < 1 ? constraints.oceanUnits * (1 - leadMonths) : 0;
   const physicalAvailable = onHandStart + arrivalsThisMonth + sameMonthOcean
     + constraints.airUnits + constraints.nearshoreUnits + instantAir;
-  const preClearCap = Math.max(0, constraints.constrainedSupplyUnits + onHandStart * 0.88);
+  const sellableAvailable = Math.max(0, physicalAvailable - lockedNonMovers);
+  const preClearCap = Math.max(0, constraints.constrainedSupplyUnits + (onHandStart - lockedNonMovers) * 0.88);
   const rawFamUnits = sumFamilyUnits(demandByFamily);
   const baseDemandTotal = Math.max(4_000, Math.round(rawFamUnits * baseDemMult));
-  const decSurplus = isSeasonalGate ? Math.max(0, physicalAvailable - baseDemandTotal - 22_000) : 0;
+  const decSurplus = isSeasonalGate ? Math.max(0, physicalAvailable - baseDemandTotal - gateCap) : 0;
   const decClearCap = (isSeasonalGate && md.demandLift > 1 && preClearCap >= baseDemandTotal * 0.96)
     ? decSurplus * 0.92 * ((md.demandLift - 1) / 0.28)
     : 0;
@@ -139,8 +149,8 @@ export function computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx =
   const trimmedPipelineUnits = Math.min(Math.max(0, rawPipeNow), Math.max(0, Number(shockFx?.trimPipelineUnits || 0)));
   const pipeNow = Math.max(0, rawPipeNow - trimmedPipelineUnits);
   return {
-    md, demandMult, arrivalsThisMonth, deferredArrivalUnits, onHandStart, instantAir, leadMonths, carryShare, prevBacklog, isSeasonalGate,
-    sameMonthOcean, physicalAvailable, baseThroughputCap, baseDemandTotal, demandTotal, pipeNow, trimmedPipelineUnits,
+    md, demandMult, arrivalsThisMonth, deferredArrivalUnits, onHandStart, lockedNonMovers, instantAir, leadMonths, carryShare, prevBacklog, isSeasonalGate,
+    sameMonthOcean, physicalAvailable, sellableAvailable, baseThroughputCap, baseDemandTotal, demandTotal, pipeNow, trimmedPipelineUnits,
   };
 }
 
@@ -153,6 +163,8 @@ export function computeMonthPnl({
   domainId = 'consumer_goods', fashionFlow = null,
 }) {
   const isFashion = domainId === 'fashion_house' && Boolean(fashionFlow);
+  const coverPol = getDomainCoverPolicy(domainId);
+  const gateCap = coverPol.gateCapUnits;
   const unitCogsEur = getDomainWeightedCogs(domainId);
   const fams = isFashion ? getDomainPack('fashion_house').families : FAMILIES;
   const isSeasonalGate = Boolean(isDec || monthIdx === 11 || (isFashion && monthIdx === 5));
@@ -165,7 +177,7 @@ export function computeMonthPnl({
   const extraShortfall = Math.max(0, Number(multiConstraints?.extraCapShortfallUnits || 0));
   const throughputCap = Math.max(4_000, win.baseThroughputCap - extraShortfall);
   const rawDemSum = Math.max(1, sumFamilyUnits(demandByFamily));
-  const salesTotal = Math.min(win.physicalAvailable, throughputCap, win.demandTotal);
+  const salesTotal = Math.min(isFashion ? win.sellableAvailable : win.physicalAvailable, throughputCap, win.demandTotal);
   const stockoutTotal = Math.max(0, win.demandTotal - salesTotal);
   const freshDemandUnits = Math.max(4_000, Math.round(sumFamilyUnits(demandByFamily) * win.demandMult));
   const freshShortfallUnits = Math.max(0, Math.round(freshDemandUnits - Math.min(salesTotal, freshDemandUnits)));
@@ -188,9 +200,9 @@ export function computeMonthPnl({
     actualTailExitUnits = Math.min(endOnHand, requestedTailExit);
     endOnHand = Math.max(0, endOnHand - actualTailExitUnits);
   }
-  if (isSeasonalGate && endOnHand > 22_000) {
-    forcedLiquidated = endOnHand - 22_000;
-    endOnHand = 22_000;
+  if (isSeasonalGate && endOnHand > gateCap) {
+    forcedLiquidated = endOnHand - gateCap;
+    endOnHand = gateCap;
   }
   const liquidated = proactiveClearedUnits + actualTailExitUnits + forcedLiquidated;
 
@@ -198,7 +210,7 @@ export function computeMonthPnl({
   if (isSeasonalGate && win.md.demandLift > 1 && salesTotal > win.baseDemandTotal) {
     const baseSold = win.baseDemandTotal;
     const liftSold = salesTotal - baseSold;
-    const prePromoOverhang = Math.max(0, win.physicalAvailable - baseSold - 22_000);
+    const prePromoOverhang = Math.max(0, win.physicalAvailable - baseSold - gateCap);
     const fenceShare = clamp(Math.min(liftSold, Math.max(0, prePromoOverhang - 400)) / Math.max(1, liftSold), 0, 1);
     const minLeak = win.md.id === 'targeted' ? 0.34 : 0.56;
     const baseFactor = 1 - (1 - win.md.priceFactor) * (1 - (1 - minLeak) * fenceShare);
@@ -269,12 +281,22 @@ export function computeMonthPnl({
   const policyAdvantageEur = Math.round(caTotals?.policyAdvantageEur || 0);
   const fairShareSlaEur = Math.round(caTotals?.fairShareSlaChargebackEur || 0);
   const customerNetBenefitEur = caTotals ? (policyAdvantageEur - fairShareSlaEur) : 0;
+  const rawStartNm = Math.max(0, Number(actor.nonMoverUnits) || 0);
+  const forcedLiqNmShare = isSeasonalGate ? 0.40 : 1.0;
+  const survivingNm = Math.max(0, Math.round(rawStartNm) - Math.round(proactiveClearedUnits) - Math.round(forcedLiquidated * forcedLiqNmShare));
+  const stepOutAgedUnits = isFashion
+    ? computeFashionStepOutAging({
+      isSeasonalGate, endOnHand, survivingNonMovers: survivingNm, healthyCarryUnits: coverPol.healthyCarryUnits,
+    })
+    : 0;
   const reconciledNonMoverEnd = isFashion
     ? reconcileFashionNonMovers({
-      nonMoverStart: actor.nonMoverUnits || 0,
+      nonMoverStart: rawStartNm,
       proactiveClearedUnits,
       forcedLiquidatedUnits: forcedLiquidated,
+      forcedLiqNonMoverShare: forcedLiqNmShare,
       newNonMoverInflowUnits: Math.max(0, Number(fashionFlow.newNonMoverInflowUnits) || 0),
+      stepOutAgedUnits,
       endOnHand,
     })
     : 0;
@@ -335,13 +357,14 @@ export function computeMonthPnl({
     ...fashionExtras,
     balancedScore: calcIbpBalancedScore({
       ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur: workingCapitalEur, co2PerUnitKg,
-      liquidatedUnits: liquidated, peakHubUtilPct: constraints.peakHubUtilPct || 0,
+      liquidatedUnits: liquidated, peakHubUtilPct: constraints.peakHubUtilPct || 0, wcCapEur: coverPol.wcCapEur,
     }),
   };
 }
 
 export function summarizeIbpActor(actor, domainId = 'consumer_goods') {
   const baseSkus = getDomainPack(domainId).baseSkuCount;
+  const coverPol = getDomainCoverPolicy(domainId);
   const vs = summarizeVintageMetrics(actor.vintage, domainId);
   const ebtMarginPct = actor.cumRevenueEur > 0 ? (actor.cumEbtEur / actor.cumRevenueEur) * 100 : 0;
   const serviceLevelPct = actor.cumDemand > 0 ? Math.min(100, ((actor.cumDemand - actor.cumStockouts) / actor.cumDemand) * 100) : 100;
@@ -351,7 +374,7 @@ export function summarizeIbpActor(actor, domainId = 'consumer_goods') {
   const balancedScore = calcIbpBalancedScore({
     ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur: actor.peakWorkingCapitalEur, co2PerUnitKg,
     netFvaPp: vs.consensusFvaPp, liquidatedUnits: actor.cumLiquidated,
-    peakHubUtilPct: actor.peakHubUtilPct, trust: actor.trust,
+    peakHubUtilPct: actor.peakHubUtilPct, trust: actor.trust, wcCapEur: coverPol.wcCapEur,
   });
   const onTargetShare = actor.decisionLog.filter((d) => d.status === 'ON_TARGET').length / Math.max(1, actor.decisionLog.length);
   const avgActiveSkus = actor.monthlyLog.length > 0

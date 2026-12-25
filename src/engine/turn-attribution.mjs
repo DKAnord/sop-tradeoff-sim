@@ -136,7 +136,8 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
   const demandRegime = decision.demandRegime || 'lost_sales';
   const proactiveOffloadPct = clamp((decision.proactiveOffloadPct || 0) + Math.max(0, Number(shockFx?.proactiveOffloadBoostPct) || 0), 0, 40);
   const skuClearancePct = decision.skuClearancePct || 0;
-  const supplyKey = `${demandKey}|${decision.shockOptionId ?? ''}|${decision.airChasePct}|${decision.hubShiftPct}|${decision.pullForwardPct}|${decision.opsResponseId ?? ''}|${demandRegime}|${policyMaturity}|${proactiveOffloadPct}|${skuClearancePct}`;
+  const nmUnits = actorBefore.nonMoverUnits || 0;
+  const supplyKey = `${demandKey}|${decision.shockOptionId ?? ''}|${decision.airChasePct}|${decision.hubShiftPct}|${decision.pullForwardPct}|${decision.opsResponseId ?? ''}|${demandRegime}|${policyMaturity}|${proactiveOffloadPct}|${skuClearancePct}|${nmUnits}`;
 
   let constraints = cache?.supply.get(supplyKey);
   if (!constraints) {
@@ -153,6 +154,7 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
       opsResponseId: decision.opsResponseId, skipPushbackOptions: true, skipGraph: Boolean(cache), portfolioMeta: dem.portfolio,
       backlogUnits: demandRegime === 'lost_sales' ? 0 : (actorBefore.backlogUnits || 0),
       policyMaturity, monthIdx: m, horizonRmseUnits, domainId, proactiveOffloadPct, labelPack: game?.labelPack || null,
+      nonMoverUnits: nmUnits,
     });
     cache?.supply.set(supplyKey, constraints);
   }
@@ -190,6 +192,24 @@ function selectTopNegatives(candidates) {
   const missed = pool.filter((c) => c.isMissedOpportunity).sort((a, b) => ((b.hasCashPenalty ? 1 : 0) - (a.hasCashPenalty ? 1 : 0)) || (a.ebtImpactEur - b.ebtImpactEur));
   const cap = missed.length > 0 ? Math.min(direct.length, 3) : Math.min(direct.length, 4);
   return clean([...direct.slice(0, cap), ...missed.slice(0, 4 - cap)]);
+}
+
+function selectTopPositives(candidates, dec, recommendedModelId = null) {
+  const sorted = [...candidates].sort((a, b) => b.ebtImpactEur - a.ebtImpactEur);
+  if (sorted.length <= 4) return sorted;
+  const activeFashionIds = new Set(['proactive_offload', 'sku_clearance']);
+  if (!sorted.some((c) => activeFashionIds.has(c.id))) return sorted.slice(0, 4);
+  const passiveIds = new Set();
+  if (Number(dec?.salesWeightPct ?? 40) === 40 && !dec?.autoDebias) passiveIds.add('sales_consensus');
+  if (recommendedModelId && dec?.modelId === recommendedModelId) passiveIds.add('stat_model');
+  const activeFirst = sorted.filter((c) => !passiveIds.has(c.id));
+  if (activeFirst.length >= 4) return activeFirst.slice(0, 4);
+  const picked = new Set(activeFirst.map((c) => c.id));
+  for (const c of sorted) {
+    if (activeFirst.length >= 4) break;
+    if (!picked.has(c.id)) { activeFirst.push(c); picked.add(c.id); }
+  }
+  return activeFirst.sort((a, b) => b.ebtImpactEur - a.ebtImpactEur);
 }
 
 function buildHeadlineTakeaway(positives, negatives) {
@@ -438,7 +458,8 @@ export function attributeTurnDecisions(ctx = {}) {
     if (clrRef) {
       const clrDelta = clrPct > 0 ? cur.ebtEur - clrRef.ebtEur : clrRef.ebtEur - cur.ebtEur;
       const freed = Math.abs((cur.realized.proactiveClearedUnits || 0) - (clrRef.realized.proactiveClearedUnits || 0));
-      if (clrPct > 0 && (clrDelta >= 2_500 || freed >= 1_500)) rawPos.push(mkPos('sku_clearance', 'SKU Clearance', 1, Math.max(2_500, clrDelta), `${clrPct}% SKU clearance freed ${fmtUnits(freed)} non-mover units`, `${fmtUnits(freed)} u cleared`, 'Proactive outlet clearance eased Manual Overflow Site racking ahead of Jan/Jul seasonal gates.'));
+      const clrCarryVal = Math.round(clrDelta + freed * (4.74 + 0.48 * Math.min(remMo, 4)));
+      if (clrPct > 0 && (clrDelta >= 2_500 || freed >= 1_500)) rawPos.push(mkPos('sku_clearance', 'SKU Clearance', 1, Math.max(2_500, clrDelta, clrCarryVal), `${clrPct}% SKU clearance freed ${fmtUnits(freed)} non-mover units`, `${fmtUnits(freed)} u cleared`, 'Proactive outlet clearance eased Manual Overflow Site racking ahead of Jan/Jul seasonal gates.'));
       else if (clrPct > 0 && clrDelta <= -3_500) rawNeg.push(mkNeg('sku_clearance', 'SKU Clearance', 1, clrDelta, `${clrPct}% SKU clearance discounted stock prematurely`, `${fmtUnits(freed)} u cleared`, 'Reserve aggressive clearance for heavy non-mover overhang or pre-Jan/Jul gates.'));
       else if (clrPct === 0 && clrDelta >= 4_000) rawNeg.push(mkNeg('sku_clearance', 'SKU Clearance', 1, -clrDelta, `Holding ${fmtUnits(actorBefore.nonMoverUnits)} non-movers missed +${fmtEurK(clrDelta)}`, `Missed +${fmtEurK(clrDelta)} · Stage 1`, 'Clear ~30% slow stock ahead of Jan/Jul gates to avoid 72% COGS forced liquidation.', true, 'Stage 1'));
     }
@@ -469,7 +490,7 @@ export function attributeTurnDecisions(ctx = {}) {
     }
   }
 
-  const positives = rawPos.sort((a, b) => b.ebtImpactEur - a.ebtImpactEur).slice(0, 4);
+  const positives = selectTopPositives(rawPos, dec, arena?.recommendedModelId);
   const negatives = selectTopNegatives(rawNeg);
   return {
     positives, negatives, totalPositiveEur: positives.reduce((s, item) => s + item.ebtImpactEur, 0),

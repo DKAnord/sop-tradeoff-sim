@@ -5,7 +5,10 @@
  * weather-delayed demand shifts, late-arrival cliffs, and face-vs-all-in margin leakage.
  */
 
-import { FASHION_FAMILIES, getDomainWeightedCogs } from './domain-packs.mjs';
+import {
+  FASHION_FAMILIES, FASHION_PRESOLD_DWELL_WEEKS, FASHION_PRESOLD_MONTH_MULTS,
+  getDomainCoverPolicy, getDomainWeightedCogs,
+} from './domain-packs.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 
 export const AUTO_UNIT_COST_EUR = 0.55;
@@ -71,6 +74,66 @@ export function computeFashionWorkloadMix(demandByFamily = null) {
 }
 
 /**
+ * Splits Multi-Brand Fashion demand & inventory between Pre-Sold Forward Orderbook
+ * (cross-docked wholesale drops at ~1.2w dwell) and Sold-from-Stock (NOOS replenishment,
+ * B2B at-once reorders, D2C & Retail served from uncommitted warehouse inventory).
+ */
+export function computeFashionOrderbookSplit({
+  monthIdx = 0,
+  totalDemandUnits = 50_000,
+  onHandUnits = null,
+  nonMoverUnits = 0,
+  demandByFamily = null,
+} = {}) {
+  const m = ((Math.trunc(Number(monthIdx) || 0) % 12) + 12) % 12;
+  const cleanDemand = Math.max(0, Number(totalDemandUnits) || 0);
+  let famTotal = 0;
+  const famUnits = {};
+  if (demandByFamily && typeof demandByFamily === 'object') {
+    for (const fam of FASHION_FAMILIES) {
+      const entry = Array.isArray(demandByFamily) ? demandByFamily.find((x) => x && x.id === fam.id) : null;
+      const v = entry ? Number(entry.demand ?? entry.units ?? entry.actual ?? 0) : Number(demandByFamily[fam.id] ?? 0);
+      const clean = Number.isFinite(v) && v > 0 ? v : 0;
+      famUnits[fam.id] = clean;
+      famTotal += clean;
+    }
+  }
+  let basePreSoldShare = 0;
+  for (const fam of FASHION_FAMILIES) {
+    const w = famTotal > 0 ? famUnits[fam.id] / famTotal : fam.share;
+    basePreSoldShare += w * (fam.preSoldBaseShare ?? 0.32);
+  }
+  const monthMult = FASHION_PRESOLD_MONTH_MULTS[m] ?? 1.0;
+  const preSoldShare = round(clamp(basePreSoldShare * monthMult, 0.08, 0.55), 3);
+  const soldFromStockShare = round(1 - preSoldShare, 3);
+  const preSoldDemandUnits = Math.round(cleanDemand * preSoldShare);
+  const soldFromStockDemandUnits = Math.max(0, Math.round(cleanDemand) - preSoldDemandUnits);
+  const hasOh = onHandUnits !== null && onHandUnits !== undefined && Number.isFinite(Number(onHandUnits));
+  const cleanOh = hasOh ? Math.max(0, Number(onHandUnits)) : 0;
+  const cleanNm = Math.min(cleanOh, Math.max(0, Number(nonMoverUnits) || 0));
+  const preSoldStagingUnits = hasOh
+    ? Math.min(Math.max(0, Math.round(cleanOh - cleanNm)), Math.round((preSoldDemandUnits / 4.33) * FASHION_PRESOLD_DWELL_WEEKS))
+    : Math.round((preSoldDemandUnits / 4.33) * FASHION_PRESOLD_DWELL_WEEKS);
+  const uncommittedStockUnits = hasOh ? Math.max(0, Math.round(cleanOh - preSoldStagingUnits)) : 0;
+  const weeklyTotal = Math.max(1, cleanDemand / 4.33);
+  const weeklyStockBacked = Math.max(1, soldFromStockDemandUnits / 4.33);
+  const blendedWosWeeks = hasOh ? round(cleanOh / weeklyTotal, 1) : 0;
+  const soldFromStockWosWeeks = hasOh ? round(uncommittedStockUnits / weeklyStockBacked, 1) : 0;
+  return {
+    preSoldShare,
+    soldFromStockShare,
+    preSoldDwellWeeks: FASHION_PRESOLD_DWELL_WEEKS,
+    preSoldDemandUnits,
+    soldFromStockDemandUnits,
+    preSoldStagingUnits,
+    uncommittedStockUnits,
+    blendedWosWeeks,
+    soldFromStockWosWeeks,
+    summaryLabel: `${Math.round(preSoldShare * 100)}% Pre-Sold (${FASHION_PRESOLD_DWELL_WEEKS}w flow) · ${Math.round(soldFromStockShare * 100)}% From-Stock`,
+  };
+}
+
+/**
  * Seasonal AW/SS garment carton & pallet cube with trailing stock mix across transitions.
  */
 export function computeFashionCubeMetrics(monthIdx = 0, trailingAwShare = null) {
@@ -115,20 +178,41 @@ export function getFashionAutoWaveCap(monthIdx, hubCapMult = 1) {
 }
 
 /**
+ * Computes seasonal step-out carryover aging when stepping out of AW (Jan, m=5)
+ * or SS (Jul, m=11) with un-cleared seasonal stock above the healthy continuity base.
+ */
+export function computeFashionStepOutAging({
+  isSeasonalGate = false,
+  endOnHand = 0,
+  survivingNonMovers = 0,
+  healthyCarryUnits = getDomainCoverPolicy('fashion_house').healthyCarryUnits,
+  agingShare = 0.50,
+} = {}) {
+  if (!isSeasonalGate) return 0;
+  const activeRemaining = Math.max(0, Math.round(Number(endOnHand) || 0) - Math.max(0, Math.round(Number(survivingNonMovers) || 0)));
+  const excessActive = Math.max(0, activeRemaining - Math.max(0, Math.round(Number(healthyCarryUnits) || 0)));
+  return Math.round(excessActive * clamp(Number(agingShare) || 0, 0, 1));
+}
+
+/**
  * Reconciles end-of-month non-mover units after proactive clearance, forced seasonal
- * liquidation (drawn down from non-movers first), new inflow, and physical on-hand cap.
+ * liquidation, seasonal step-out carryover aging, new inflow, and physical on-hand cap.
  */
 export function reconcileFashionNonMovers({
   nonMoverStart = 0,
   proactiveClearedUnits = 0,
   forcedLiquidatedUnits = 0,
+  forcedLiqNonMoverShare = 1.0,
   newNonMoverInflowUnits = 0,
+  stepOutAgedUnits = 0,
   endOnHand = Infinity,
 } = {}) {
   let nm = Math.max(0, Math.round(Number(nonMoverStart) || 0));
   nm = Math.max(0, nm - Math.max(0, Math.round(Number(proactiveClearedUnits) || 0)));
-  nm = Math.max(0, nm - Math.max(0, Math.round(Number(forcedLiquidatedUnits) || 0)));
-  nm = Math.max(0, nm + Math.round(Number(newNonMoverInflowUnits) || 0));
+  const liqShare = clamp(Number(forcedLiqNonMoverShare ?? 1.0), 0, 1);
+  const liqFromNm = Math.round(Math.max(0, Number(forcedLiquidatedUnits) || 0) * liqShare);
+  nm = Math.max(0, nm - liqFromNm);
+  nm = Math.max(0, nm + Math.round(Number(newNonMoverInflowUnits) || 0) + Math.max(0, Math.round(Number(stepOutAgedUnits) || 0)));
   if (Number.isFinite(endOnHand)) {
     nm = Math.max(0, Math.min(Math.floor(endOnHand), nm));
   }
@@ -270,6 +354,9 @@ export function evaluateFashionFlow({
   const isClearanceMonth = m === 5 || m === 11;
   const workloadMix = computeFashionWorkloadMix(demandByFamily);
   const cubeMetrics = computeFashionCubeMetrics(m, trailingAwShare);
+  const orderbookSplit = computeFashionOrderbookSplit({
+    monthIdx: m, totalDemandUnits, onHandUnits: onHandUnits ?? null, nonMoverUnits: nonMoverStartUnits, demandByFamily,
+  });
 
   const hasOnHand = onHandUnits !== undefined && onHandUnits !== null;
   const cleanDemand = Math.max(0, Number(totalDemandUnits) || 0);
@@ -284,7 +371,7 @@ export function evaluateFashionFlow({
   const hubMult = clamp(Number(shock?.hubCapMult ?? 1), 0.5, 1.3);
 
   const autoWaveCap = getFashionAutoWaveCap(m, hubMult);
-  const autoBinStockCap = seasonTag === 'AW' ? 36_000 : 34_000;
+  const autoBinStockCap = seasonTag === 'AW' ? 118_000 : 112_000;
   const manualStorageCap = MANUAL_STORAGE_CAP;
 
   const wholesaleWaveUnits = Math.round(
@@ -338,7 +425,8 @@ export function evaluateFashionFlow({
     nonMoverStorageFeeEur,
   } = computeNonMoverStorageFee(nonMoverEndUnits);
   const totalFashionLogisticsDeltaEur = manualOverflowCostEur + nonMoverStorageFeeEur;
-  const autoBinUtilPct = round((cleanOnHand / Math.max(1, autoBinStockCap)) * 100, 1);
+  const activeAutoStockUnits = Math.max(0, cleanOnHand - cleanNonMoverStart);
+  const autoBinUtilPct = round((activeAutoStockUnits / Math.max(1, autoBinStockCap)) * 100, 1);
 
   let bindingMode = 'balanced';
   if (seasonTag === 'AW' && autoWaveUtilPct >= 95) bindingMode = 'aw_wave_speed';
@@ -389,6 +477,7 @@ export function evaluateFashionFlow({
     manualReactiveUnitEur: MANUAL_REACTIVE_UNIT_EUR,
     cubeMetrics,
     workloadMix,
+    orderbookSplit,
   };
 }
 

@@ -7,7 +7,7 @@
 
 import { SEASONALITY_WEIGHTS } from './catalog.mjs';
 import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
-import { FASHION_SEASONALITY_WEIGHTS } from './domain-packs.mjs';
+import { FASHION_SEASONALITY_WEIGHTS, getDomainCoverPolicy } from './domain-packs.mjs';
 import { runForecastArena } from './forecast-models.mjs';
 import { sumActorPipeline, sumFamilyUnits } from './game-eval.mjs';
 import { applyPortfolioDemand, evaluatePlanPhysics, resolveHorizonRmse } from './ibp-helpers.mjs';
@@ -18,6 +18,7 @@ import { getScenario } from './shocks.mjs';
 function buildBaseBotDecision(actor, shock, monthIdx, isFashion) {
   const m = clamp(Math.trunc(Number(monthIdx) || 0), 0, 11);
   const priorCut = actor?.plannedTailCutPct ?? actor?.committedTailCutPct ?? 0;
+  const mdThresh = getDomainCoverPolicy(isFashion ? 'fashion_house' : 'consumer_goods').botMarkdownOnHandUnits;
   return {
     modelId: 'ensemble',
     salesWeightPct: 38,
@@ -28,7 +29,7 @@ function buildBaseBotDecision(actor, shock, monthIdx, isFashion) {
     airChasePct: (actor?.carbonPriceEur ?? 85) >= 115 ? 2 : (actor?.leadTimeDays ?? 34) >= 46 ? 8 : 4,
     hubShiftPct: 5,
     pullForwardPct: 14,
-    markdownAction: ((isFashion ? (m === 5 || m === 11) : m === 11) && sumFamilyUnits(actor?.onHandByFamily) > 42_000)
+    markdownAction: ((isFashion ? (m === 5 || m === 11) : m === 11) && sumFamilyUnits(actor?.onHandByFamily) > mdThresh)
       ? 'targeted'
       : 'hold',
     shockOptionId: shock?.options?.[0]?.id || null,
@@ -41,9 +42,9 @@ function buildBaseBotDecision(actor, shock, monthIdx, isFashion) {
     customerPolicy: 'pocket_margin_lp',
     ...(isFashion ? {
       proactiveOffloadPct: m <= 3 ? 25 : 0,
-      skuClearancePct: (actor?.nonMoverUnits || 0) > 10_000
-        || ((m === 4 || m === 5 || m === 10 || m === 11) && (actor?.nonMoverUnits || 0) > 4_000)
-        ? 30 : (actor?.nonMoverUnits || 0) > 6_000 ? 15 : 0,
+      skuClearancePct: (actor?.nonMoverUnits || 0) > 12_000
+        || ((m === 4 || m === 5 || m === 10 || m === 11) && (actor?.nonMoverUnits || 0) > 5_000)
+        ? 30 : (actor?.nonMoverUnits || 0) > 5_500 ? 15 : 0,
     } : {}),
   };
 }
@@ -116,11 +117,13 @@ function scoreOptionHorizonCarryover({
     for (let k = monthIdx + 1; k <= gateIdx; k += 1) {
       remDemandToGate += consensusTotal * ((seasonWeights[k] || 1) / curW);
     }
+    const gateCap = getDomainCoverPolicy(isFashion ? 'fashion_house' : 'consumer_goods').gateCapUnits;
     const actualTrimmed = Math.min(trimReq, existingFuturePipe + futureOceanAdded);
     const postTrimInv = Math.max(0, (pm.endOnHand || 0) + existingFuturePipe + futureOceanAdded - actualTrimmed);
-    const overhangUnits = Math.max(0, postTrimInv - (remDemandToGate * 0.72 + 22_000));
+    const overhangUnits = Math.max(0, postTrimInv - (remDemandToGate * 0.72 + gateCap));
     const overhangDrag = overhangUnits * 14.5 + Math.max(0, overhangUnits - 18_000) * 3.5;
-    const starvedUnits = trimReq > 0 ? Math.max(0, (remDemandToGate * 0.92 + 12_000) - postTrimInv) : 0;
+    const starvedFloor = isFashion ? 78_000 : 12_000;
+    const starvedUnits = trimReq > 0 ? Math.max(0, (remDemandToGate * 0.92 + starvedFloor) - postTrimInv) : 0;
     gateBalanceCarry = -Math.round(overhangDrag + Math.min(actualTrimmed, starvedUnits) * 9.5);
   }
 

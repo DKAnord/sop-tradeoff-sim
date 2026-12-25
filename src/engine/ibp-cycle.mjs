@@ -9,7 +9,7 @@ import { ANNUAL_BASE_UNITS, FAMILIES, FAMILY_BY_ID, FAMILY_IDS, MONTH_NAMES, SEA
 import { DEFAULT_CUSTOMER_PRIORITIES, allocateCustomerSupply } from './customer-cts.mjs';
 import { IBP_RESEARCH_NOTES, buildDecisionContext, getResearchNote } from './decision-context.mjs';
 import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
-import { getDomainPack, getDomainWeightedCogs, resolveDomainId } from './domain-packs.mjs';
+import { getDomainCoverPolicy, getDomainPack, getDomainWeightedCogs, resolveDomainId } from './domain-packs.mjs';
 import { computeWeatherProfile, evaluateFashionFlow, reconcileFashionNonMovers } from './fashion-physics.mjs';
 import { computeZeroPlugBridge, runExecutiveDebate } from './finance-bridge.mjs';
 import { generateDemandHistory, runForecastArena } from './forecast-models.mjs';
@@ -161,7 +161,11 @@ export function createIbpGame({ scenarioId = 'balanced_year', seed = null, domai
     leadTimeDays: baseScenario.baseLeadTimeDays, domainId: resolvedDomain,
   });
   const annualBase = pack.annualBaseUnits || ANNUAL_BASE_UNITS;
-  const initOnHand = Math.round((annualBase / 12) * pack.seasonalityWeights[0] * 0.72);
+  const coverPol = getDomainCoverPolicy(resolvedDomain);
+  const initBaseMonthly = resolvedDomain === 'fashion_house'
+    ? (annualBase / 12) * ((pack.seasonalityWeights[0] + 1.0) * 0.5)
+    : (annualBase / 12) * pack.seasonalityWeights[0];
+  const initOnHand = Math.round(initBaseMonthly * coverPol.initOnHandMonths);
   return {
     domainId: resolvedDomain, monthNames: pack.monthNames, seasonalityWeights: pack.seasonalityWeights, weatherProfile,
     scenario, seed: resolvedSeed, monthIndex: 0, finished: false, historyByFamily,
@@ -260,7 +264,7 @@ function advanceActor(game, actorIn, arena, shock, rawDecision) {
   const winReal = computeSupplyWindow({ actor, monthIdx: m, demandByFamily: actualByFam, shockFx: effShockFx, decision, constraints, domainId });
   const effCapReal = Math.max(4_000, winReal.baseThroughputCap - (multiConstraints.extraCapShortfallUnits || 0));
   const realizedCustomerAlloc = allocateCustomerSupply({
-    totalDemandUnits: winReal.demandTotal, constrainedSupplyUnits: Math.min(winReal.physicalAvailable, effCapReal),
+    totalDemandUnits: winReal.demandTotal, constrainedSupplyUnits: Math.min(isFashion ? winReal.sellableAvailable : winReal.physicalAvailable, effCapReal),
     policy: decision.customerPolicy, customPriorities: decision.customerPriorities, portfolioMeta: portfolio, domainId,
   });
   const realLead = clamp(actor.leadTimeDays + (effShockFx.leadTimeDelta || 0), 25, 75);

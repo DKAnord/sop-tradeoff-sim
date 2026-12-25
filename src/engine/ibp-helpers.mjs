@@ -8,7 +8,7 @@ import { ANNUAL_BASE_UNITS, FAMILIES, FAMILY_IDS, MONTH_NAMES, SEASONALITY_WEIGH
 import { evaluateMultiConstraints } from './constraints-lp.mjs';
 import { ALLOCATION_POLICIES, DEFAULT_CUSTOMER_PRIORITIES, allocateCustomerSupply } from './customer-cts.mjs';
 import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
-import { FASHION_ANNUAL_BASE_UNITS, FASHION_FAMILIES, FASHION_SEASONALITY_WEIGHTS, getDomainWeightedCogs } from './domain-packs.mjs';
+import { FASHION_ANNUAL_BASE_UNITS, FASHION_FAMILIES, FASHION_SEASONALITY_WEIGHTS, getDomainCoverPolicy, getDomainWeightedCogs } from './domain-packs.mjs';
 import { evaluateFashionFlow } from './fashion-physics.mjs';
 import { FAMILY_DRIVERS, MODEL_IDS } from './forecast-models.mjs';
 import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow, sumFamilyUnits } from './game-eval.mjs';
@@ -61,7 +61,7 @@ export function createActor(scenario, onHandTotal, domainId = 'consumer_goods') 
     lastPrepackRatio: null, lastNpiGate: null, lastProactiveOffloadPct: null,
     cumReintroFeeEur: 0, cumMissedBreakoutUnits: 0, cumMissedBreakoutEur: 0, sleeperHits: [],
     backlogUnits: 0, censoredMonthsCount: 0, cumulativeLostSignalUnits: 0,
-    nonMoverUnits: isFashion ? 11_500 : 0,
+    nonMoverUnits: getDomainCoverPolicy(domainId).initNonMoverUnits,
     peakWorkingCapitalEur: 0, peakHubUtilPct: 0,
     monthlyLog: [], decisionLog: [], vintage: createVintageTracker(),
   };
@@ -365,8 +365,10 @@ export function evaluateResolvedSupplyPnl({
   const airScale = effAirScale ?? Number(constraints.airEmissionScale ?? actor?.airEmissionScale ?? 1.0);
   const effOffloadPct = clamp((Number(decision.proactiveOffloadPct) || 0) + Math.max(0, Number(shockFx?.proactiveOffloadBoostPct) || 0), 0, 40);
 
+  const coverPol = getDomainCoverPolicy(domainId);
   const winPlan = computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx, decision, constraints, domainId });
-  const prelimDeliv = Math.min(winPlan.physicalAvailable, winPlan.baseThroughputCap);
+  const prelimAvail = isFashion ? winPlan.sellableAvailable : winPlan.physicalAvailable;
+  const prelimDeliv = Math.min(prelimAvail, winPlan.baseThroughputCap);
   const prelimSales = Math.min(prelimDeliv, winPlan.demandTotal);
   const prelimWc = Math.round((Math.max(0, winPlan.physicalAvailable - prelimSales) + Math.max(0, winPlan.pipeNow) * 0.82) * unitCogsEur);
   const prelimAlloc = runAlloc(winPlan.demandTotal, prelimDeliv, decision.customerPolicy, decision.customerPriorities, portfolio, domainId);
@@ -376,6 +378,7 @@ export function evaluateResolvedSupplyPnl({
     customerD2cShare: prelimAlloc.waveD2cShare ?? prelimAlloc.d2cShareAllocated,
     waveBatchMult: prelimAlloc.waveBatchMult ?? 1.0,
     workingCapitalEur: Math.max(0, prelimWc + prelimDsoDelta),
+    wcCapEur: coverPol.wcCapEur,
     co2Tonnes: constraints.co2Tonnes, airEmissionScale: airScale, shock: shockObj,
     domainId, monthIdx, demandByFamily,
   });
@@ -384,7 +387,7 @@ export function evaluateResolvedSupplyPnl({
     ? computeSupplyWindow({ actor, monthIdx, demandByFamily: realDem, shockFx, decision, constraints, domainId })
     : winPlan;
   const effThroughputCap = Math.max(4_000, winReal.baseThroughputCap - (multiConstraints.extraCapShortfallUnits || 0));
-  const deliverableSupply = Math.min(winReal.physicalAvailable, effThroughputCap);
+  const deliverableSupply = Math.min(isFashion ? winReal.sellableAvailable : winReal.physicalAvailable, effThroughputCap);
   const customerAllocation = (realDemandByFamily || multiConstraints.extraCapShortfallUnits > 0)
     ? runAlloc(winReal.demandTotal, deliverableSupply, decision.customerPolicy, decision.customerPriorities, portfolio, domainId)
     : prelimAlloc;
@@ -438,6 +441,7 @@ export function evaluatePlanPhysics({
     backlogUnits: decision.demandRegime === 'lost_sales' ? 0 : (actor.backlogUnits || 0),
     policyMaturity: decision.policyMaturity || 'default',
     monthIdx, horizonRmseUnits, domainId, proactiveOffloadPct: effOffloadPct, labelPack,
+    nonMoverUnits: actor?.nonMoverUnits || 0,
   });
   const res = evaluateResolvedSupplyPnl({
     actor, monthIdx, demandByFamily: consensusByFamily, shockFx: effShockFx, shockObj: effShockObj,
@@ -468,6 +472,7 @@ export function reconcilePushbackOptions(baseArgs, evaluated) {
   const supplyFlow = (x) => futOcean(x) + x.projectedMetrics.exactSameMonthOcean + x.constraints.airUnits + x.constraints.nearshoreUnits + pullBuilt(x);
   const baseFut = futOcean(base0), baseFlowTot = supplyFlow(base0), pm0 = base0.projectedMetrics;
   const isFashion = baseArgs.domainId === 'fashion_house';
+  const explosionWos = getDomainCoverPolicy(baseArgs.domainId).explosionWos;
   const isSeasonalGate = m === 11 || (isFashion && m === 5);
   const inGateWindow = (m >= 9) || (isFashion && m >= 3 && m <= 5);
   const nextWeeklyDem = Math.max(1, (pm0.demandUnits * nextRatio) / 4.33);
@@ -487,7 +492,7 @@ export function reconcilePushbackOptions(baseArgs, evaluated) {
     const liqDrop = Math.max(0, (pm0.liquidatedUnits || 0) - (pmS.liquidatedUnits || 0));
     const extraFakeSold = isRation ? Math.max(0, (pmS.unitsSold || 0) - (pm0.unitsSold || 0)) : 0;
     const realLiqSaved = Math.max(0, liqDrop - extraFakeSold);
-    const hasDeepGlut = (inGateWindow && projEndWos0 >= 6.5) || (isSeasonalGate && realLiqSaved >= 1_500);
+    const hasDeepGlut = (inGateWindow && projEndWos0 >= explosionWos) || (isSeasonalGate && realLiqSaved >= 1_500);
     const phantomOpsRebate = isRation ? Math.max(0, pm0.opsResponseCostEur - pmS.opsResponseCostEur) : 0;
     const subGross = pmS.revenueEur - pmS.cogsEur - pmS.stockoutPenaltyEur;
     const liqSavingEur = Math.max(0, (pm0.liquidationLossEur || 0) - (pmS.liquidationLossEur || 0));

@@ -158,7 +158,10 @@ function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVei
   }
   if (seatId === 'logistics') {
     const air = Math.round(Number(patch.airChasePct) || 0), hub = Math.round(Number(patch.hubShiftPct) || 0);
-    const wosHint = dctx?.cards?.air_mode?.liveContext || 'Hold 0% Ocean Base when WOS >= 4.0w; deploy 8–16% Air-Bridge Surge only on <3.8w cover or lane shocks.';
+    const fallbackWosHint = isFashion
+      ? 'Hold 0% Ocean Base when sellable WOS >= 9.5w; deploy 8–16% Air-Bridge Surge only on <8.0w cover or lane shocks.'
+      : 'Hold 0% Ocean Base when WOS >= 4.0w; deploy 8–16% Air-Bridge Surge only on <3.8w cover or lane shocks.';
+    const wosHint = dctx?.cards?.air_mode?.liveContext || fallbackWosHint;
     const shockNote = signals.shock ? `Active lane disruption: ${signals.shock.title} — pick your tactical response in the alert banner above.` : 'No acute transit shock — Ocean Base Load (€0.85/u · 0.44 kg CO₂e) & regional DC routing active.';
     const hubLabel = isFashion ? `Hub Flow Rebalance (${hub0} → ${hub1})` : 'Regional DC Rebalance (North → Central)';
     const hubHelp = isFashion ? `Shifts inbound flow from ${hub0} toward ${hub1} to ease wave saturation.` : 'Diverts inbound containers from North Hub toward Central Hub to prevent >95% dock saturation.';

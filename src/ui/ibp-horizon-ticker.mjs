@@ -65,17 +65,24 @@ export function buildHorizonContextStripHtml(dctx, { researchOpen = false, inclu
   const comm = sit.commercialBrief || {};
   const sup = sit.supplyBrief || {};
   const tf = sit.timeFence || {};
-  const gateTag = dctx?.domainId === 'fashion_house' ? ((dctx?.monthIdx ?? 0) <= 5 ? 'AW Gate' : 'SS Gate') : 'Q4';
-  const availHint = `Avail ${fmtWos(sit.availableWosWeeks)}w${(sit.decOverhangUnits || 0) > 0 ? ` · +${formatCompactUnits(sit.decOverhangUnits)}u ${gateTag}` : ''}`;
+  const isFashion = dctx?.domainId === 'fashion_house';
+  const gateTag = isFashion ? ((dctx?.monthIdx ?? 0) <= 5 ? 'AW Gate' : 'SS Gate') : 'Q4';
+  const stockBackedSuffix = isFashion && Number.isFinite(Number(sit.soldFromStockEndWosWeeks))
+    ? ` · From-Stock ${fmtWos(sit.soldFromStockEndWosWeeks)}w`
+    : '';
+  const availHint = `Avail ${fmtWos(sit.availableWosWeeks)}w${stockBackedSuffix}${(sit.decOverhangUnits || 0) > 0 ? ` · +${formatCompactUnits(sit.decOverhangUnits)}u ${gateTag}` : ''}`;
   const leadHint = hor.effLeadDays ? `${Math.round(hor.effLeadDays)}d ocean` : '';
   const supTitle = [sup.detail, tf.frozenLabel, tf.slushyLabel, tf.liquidLabel].filter(Boolean).join(' · ');
   const resBtn = includeResearchBtn
     ? `<button type="button" class="research-pill-btn" id="exec-toggle-research" aria-expanded="${Boolean(researchOpen)}" aria-controls="exec-research-drawer">Research ${researchOpen ? '▴' : '▾'}</button>`
     : '';
-  const coverCls = sit.coverStatus === 'heavy' && (sit.decOverhangUnits || 0) > 4_000 ? 'is-risk' : `is-${sit.coverStatus || 'healthy'}`;
+  const coverCls = sit.coverStatus === 'heavy' && (sit.decOverhangUnits || 0) > (isFashion ? 6_000 : 4_000) ? 'is-risk' : `is-${sit.coverStatus || 'healthy'}`;
+  const wosHintTxt = isFashion
+    ? 'Weeks of sales in stock. Aim for ~8–10w best-in-class (12–14w portfolio; clear before season step-out).'
+    : 'Weeks of sales in stock. Aim for 2.2–4.8w ending cover.';
 
   return `<section class="exec-horizon-strip" aria-label="Rolling IBP situation and 2-month horizon">${
-    renderHorizonTile('Stock Cover (WOS)', availHint, sit.coverBadge || `End Cover ${fmtWos(sit.projectedEndWosWeeks)}w`, sit.coverSummary || sit.coverBadge || '', coverCls, '', { termId: 'wos', hint: 'Weeks of sales in stock. Aim for 2.2–4.8w ending cover.' })
+    renderHorizonTile('Stock Cover (WOS)', availHint, sit.coverBadge || `End Cover ${fmtWos(sit.projectedEndWosWeeks)}w`, sit.coverSummary || sit.coverBadge || '', coverCls, '', { termId: 'wos', hint: wosHintTxt })
     + renderHorizonTile('Rolling M+1..M+2', leadHint, hor.windowCallout || 'Steady seasonal demand window', hor.windowCallout || 'Rolling 2-month demand and transit outlook', toneSurfaceClass(hor.tone), '', { termId: 'rolling_horizon', hint: 'Next 2 months demand. Ocean freight needs 36+ days lead time.' })
     + renderHorizonTile('Commercial Pitch &amp; FVA', '', comm.headline || 'Sales & stat aligned', comm.detail || comm.headline || '', toneSurfaceClass(comm.tone), '', { termId: 'commercial_fva', hint: 'How much Sales wants above Stat math; FVA tracks override value.' })
     + renderHorizonTile('Supply &amp; Time-Fence', '', sup.headline || 'Network within buffer', supTitle || sup.headline || '', toneSurfaceClass(sup.tone), resBtn, { termId: 'supply_timefence', hint: 'M+0 locked, M+1 flex. Shadow €/u is marginal bottleneck cost.' })
@@ -123,7 +130,14 @@ export function buildExecOpsSectionHtml(constraints, dctx, selectedId, buildOpsI
   return `${buildOpsBaselineBarHtml(dctx, selectedId, 'data-exec-ops')}<div class="ops-cards-grid">${cardsHtml}</div>`;
 }
 
-export function buildSimpleCockpitGridHtml({ decision, mName, mdBtns, turnLocked, showResearch }) {
+export function buildSimpleCockpitGridHtml({ decision, mName, mdBtns, turnLocked, showResearch, domainId = 'consumer_goods' }) {
+  const isFashion = domainId === 'fashion_house';
+  const airPlainHint = isFashion
+    ? 'Hold 0% Air when sellable cover is &ge;9.5w with zero stockouts; air emits ~20&times; more CO₂e than ocean.'
+    : 'Hold 0% Air when stock cover is &ge;4w with zero stockouts; air emits ~20&times; more CO₂e than ocean.';
+  const mdPlainHint = isFashion
+    ? 'Hold List Price inside ~8–14w cover; clear timely ahead of Jan / Jul gates so season step-out cover does not explode.'
+    : 'Hold List Price unless excess stock threatens the 22k clearance-gate cap.';
   return `
     <div class="exec-cockpit-grid">
       <div class="exec-controls-grid">
@@ -142,12 +156,12 @@ export function buildSimpleCockpitGridHtml({ decision, mName, mdBtns, turnLocked
           <div class="lever-item">
             <div class="lever-top"><label class="lever-label" for="exec-air-chase">Air-Bridge Surge Share</label><span class="lever-val tabular" id="exec-air-val">—</span></div>
             <input id="exec-air-chase" type="range" min="0" max="40" step="1" value="${Math.round(decision.airChasePct)}" />
-            <p class="plain-hint">Hold 0% Air when stock cover is &ge;4w with zero stockouts; air emits ~20&times; more CO₂e than ocean.</p>
+            <p class="plain-hint">${airPlainHint}</p>
             <p class="lever-context-line" id="exec-air-note">—</p>
           </div>
         </div>
         <div class="card" style="grid-column:1 / -1"><div class="card-head"><h2 class="card-title">${iconSvg('shield', 16)} 3. Supply &amp; Capacity Stance ${termBtn('ops_stance', 'Supply & Capacity Stance')}</h2><span class="badge badge-good" id="exec-ops-badge">Balanced</span></div><p class="plain-hint" style="margin:-4px 0 8px">Keep Baseline (€0 flex) in calm months; pre-build before peaks or approve OT/3PL when utilization hits &ge;95%.</p><div id="exec-ops-wrap"></div></div>
-        <div class="card" style="grid-column:1 / -1"><div class="card-head"><h2 class="card-title">${iconSvg('dollar', 16)} 4. Demand Shaping &amp; Price / Markdown ${termBtn('markdown_pricing', 'Price / Markdown')}</h2><span class="badge badge-neutral" id="exec-wos-badge">End Cover —</span></div><p class="plain-hint" style="margin:-4px 0 8px">Hold List Price unless excess stock threatens the 22k clearance-gate cap.</p><div class="seg-group" role="group" aria-label="Demand shaping and markdown stance">${mdBtns}</div></div>
+        <div class="card" style="grid-column:1 / -1"><div class="card-head"><h2 class="card-title">${iconSvg('dollar', 16)} 4. Demand Shaping &amp; Price / Markdown ${termBtn('markdown_pricing', 'Price / Markdown')}</h2><span class="badge badge-neutral" id="exec-wos-badge">End Cover —</span></div><p class="plain-hint" style="margin:-4px 0 8px">${mdPlainHint}</p><div class="seg-group" role="group" aria-label="Demand shaping and markdown stance">${mdBtns}</div></div>
       </div>
       <aside class="exec-rail">
         <div class="card"><div class="card-head"><h2 class="card-title">${iconSvg('network', 16)} Mini Supply Network</h2><span class="badge badge-neutral" id="exec-budget-badge">—</span></div><div id="exec-mini-graph"></div></div>

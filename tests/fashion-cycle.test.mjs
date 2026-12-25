@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { buildDecisionContext } from '../src/engine/decision-context.mjs';
-import { FASHION_MONTH_NAMES, FASHION_SCENARIOS, getDomainPack } from '../src/engine/domain-packs.mjs';
+import { FASHION_MONTH_NAMES, FASHION_SCENARIOS, getDomainCoverPolicy, getDomainPack } from '../src/engine/domain-packs.mjs';
 import { evaluateFashionFlow, WHOLESALE_REALIZATION_HAIRCUT_PCT } from '../src/engine/fashion-physics.mjs';
 import { runExecutiveDebate } from '../src/engine/finance-bridge.mjs';
 import { commitIbpMonth, createIbpGame, getDefaultMonthDecision, previewMonthPlan } from '../src/engine/ibp-cycle.mjs';
@@ -162,12 +162,14 @@ test('Jan (m=5) and Jul (m=11) dual seasonal clearance gates execute cleanly', (
     }
     game = nextGame;
   }
+  const gateCap = getDomainCoverPolicy('fashion_house').gateCapUnits;
+  assert.equal(gateCap, 140_000);
   assert.equal(seen[5].label, 'Jan');
   assert.equal(seen[5].isClearanceMonth, true);
-  assert.ok(seen[5].endUnits <= 22_000.01, `Jan gate capped end stock <= 22k, got ${seen[5].endUnits}`);
+  assert.ok(seen[5].endUnits <= gateCap + 0.01, `Jan gate capped end stock <= 140k, got ${seen[5].endUnits}`);
   assert.equal(seen[11].label, 'Jul');
   assert.equal(seen[11].isClearanceMonth, true);
-  assert.ok(seen[11].endUnits <= 22_000.01, `Jul gate capped end stock <= 22k, got ${seen[11].endUnits}`);
+  assert.ok(seen[11].endUnits <= gateCap + 0.01, `Jul gate capped end stock <= 140k, got ${seen[11].endUnits}`);
   assert.ok(game.review.conservation.residual < 1e-5);
 });
 
@@ -470,4 +472,70 @@ test('v12.1 S3-1 & S3-5: real cash flow (EBT - dWC), CFO negative-FCF flag & 4.5
     }
   }
   assert.equal(mismatches, 0);
+});
+
+test('v12.3: Multi-Brand Fashion week cover calibrates ~8-10w best-in-class, 12-14w portfolio, and explodes >=18w on uncleared season step-out', () => {
+  const fPol = getDomainCoverPolicy('fashion_house');
+  const cgPol = getDomainCoverPolicy('consumer_goods');
+  assert.equal(cgPol.minHealthyWos, 2.2);
+  assert.equal(cgPol.maxHealthyWos, 4.8);
+  assert.equal(cgPol.gateCapUnits, 22_000);
+  assert.equal(fPol.minHealthyWos, 7.0);
+  assert.equal(fPol.maxHealthyWos, 14.2);
+  assert.equal(fPol.gateCapUnits, 140_000);
+
+  // 1. Best-in-class Integrated IBP (OR Bot) holds average End Cover inside ~7.8w-10.4w across all 4 Fashion scenarios
+  for (const sc of FASHION_SCENARIOS) {
+    let g = createIbpGame({ scenarioId: sc.id });
+    const wosList = [];
+    while (!g.finished) {
+      const prev0 = previewMonthPlan(g, getDefaultMonthDecision(g));
+      const botDec = prev0.botPreview.decision;
+      const prev = previewMonthPlan(g, botDec);
+      wosList.push(prev.decisionContext.situation.projectedEndWosWeeks);
+      if (prev.decisionContext.situation.projectedEndWosWeeks < fPol.minHealthyWos) {
+        assert.equal(prev.decisionContext.situation.coverStatus, 'lean');
+      }
+      g = commitIbpMonth(g, botDec).game;
+    }
+    const avgWos = wosList.reduce((a, b) => a + b, 0) / wosList.length;
+    assert.ok(avgWos >= 7.8 && avgWos <= 10.6, `${sc.id} OR Bot avg WOS ${avgWos.toFixed(2)}w outside ~8-10w best-in-class band`);
+  }
+
+  // 2. Uncleared multi-brand portfolio runs ~12-14w across active season and explodes >=18w stepping out of season + binds SS manual cube
+  let gUnclr = createIbpGame({ scenarioId: 'fashion_weather_delay' });
+  const unclrWos = [];
+  let maxStepOutWos = 0;
+  let ssManualBinds = 0;
+  while (!gUnclr.finished) {
+    const m = gUnclr.monthIndex;
+    const dec = { ...getDefaultMonthDecision(gUnclr), salesWeightPct: 75, autoDebias: false, tailCutPct: 0, skuClearancePct: 0, markdownAction: 'hold' };
+    const prev = previewMonthPlan(gUnclr, dec);
+    const endWos = prev.decisionContext.situation.projectedEndWosWeeks;
+    unclrWos.push(endWos);
+    if (m === 4 || m === 5 || m === 9 || m === 10 || m === 11) {
+      maxStepOutWos = Math.max(maxStepOutWos, endWos);
+    }
+    if (m >= 6 && prev.fashionTelemetry.fashionFlow.manualSpaceUtilPct >= 100) {
+      ssManualBinds += 1;
+    }
+    gUnclr = commitIbpMonth(gUnclr, dec).game;
+  }
+  const avgUnclrWos = unclrWos.reduce((a, b) => a + b, 0) / unclrWos.length;
+  assert.ok(avgUnclrWos >= 12.0, `Expected uncleared portfolio avg WOS >= 12w, got ${avgUnclrWos.toFixed(2)}w`);
+  assert.ok(maxStepOutWos >= 18.0, `Expected uncleared season step-out cover explosion >= 18w, got ${maxStepOutWos.toFixed(2)}w`);
+  assert.ok(ssManualBinds >= 4, `Expected uncleared AW carryover non-movers to bind SS Manual Overflow cube in >=4 SS months, got ${ssManualBinds}`);
+  assert.ok(gUnclr.review.conservation.residual < 1e-6);
+
+  // 3. Pre-Sold cross-dock (~1.2w dwell) vs Sold-from-Stock WOS split: Sold-from-Stock WOS > Blended WOS in drop months, and Pre-Sold share collapses at Jan/Jul step-out
+  let gSplit = createIbpGame({ scenarioId: 'fashion_balanced' });
+  const sepPrev = previewMonthPlan(commitIbpMonth(gSplit, getDefaultMonthDecision(gSplit)).game, getDefaultMonthDecision(gSplit));
+  assert.ok(sepPrev.decisionContext.fashion.preSoldSharePct >= 34, `Expected >=34% Pre-Sold share in Sep AW drop wave, got ${sepPrev.decisionContext.fashion.preSoldSharePct}%`);
+  assert.ok(
+    sepPrev.decisionContext.fashion.soldFromStockEndWosWeeks > sepPrev.decisionContext.situation.projectedEndWosWeeks,
+    `Expected Sold-from-Stock WOS (${sepPrev.decisionContext.fashion.soldFromStockEndWosWeeks}w) > Blended WOS (${sepPrev.decisionContext.situation.projectedEndWosWeeks}w) during pre-order drop window`,
+  );
+  for (let m = 0; m < 5; m += 1) gSplit = commitIbpMonth(gSplit, getDefaultMonthDecision(gSplit)).game;
+  const janPrev = previewMonthPlan(gSplit, getDefaultMonthDecision(gSplit));
+  assert.ok(janPrev.decisionContext.fashion.preSoldSharePct <= 14, `Expected <=14% Pre-Sold share at Jan AW step-out, got ${janPrev.decisionContext.fashion.preSoldSharePct}%`);
 });

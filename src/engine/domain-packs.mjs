@@ -29,23 +29,95 @@ export const FASHION_SEASONALITY_WEIGHTS = frz([
 export const FASHION_ANNUAL_BASE_UNITS = 600_000;
 export const FASHION_BASE_SKU_COUNT = 100_000;
 
+export const FASHION_PRESOLD_MONTH_MULTS = frz([
+  1.12, 1.20, 1.16, 0.95, 0.52, 0.30,
+  1.14, 1.20, 1.12, 0.92, 0.54, 0.30,
+]);
+
+export const FASHION_PRESOLD_DWELL_WEEKS = 1.2;
+
 export const FASHION_FAMILIES = frz([
   frz({
     id: 'core', name: 'Core / Denim House', share: 0.42, aspEur: 36, cogsEur: 14.4,
     vol: 0.12, markdownLoss: 0.25, speedMix: '60% NOOS · 35% Main · 5% Express',
-    archetype: 'noos', pickTouchMult: 1.22, waveConcentration: 0.72, targetCoverMonths: 4.5, shortLabel: 'NOOS',
+    archetype: 'noos', pickTouchMult: 1.22, waveConcentration: 0.72,
+    preSoldBaseShare: 0.18, stockBackedCoverWeeks: 13.5,
+    targetCoverWeeks: 11.3, targetCoverMonths: 2.61, shortLabel: 'NOOS',
   }),
   frz({
     id: 'seasonal', name: 'Wholesale / Main House', share: 0.35, aspEur: 48, cogsEur: 18.2,
     vol: 0.24, markdownLoss: 0.55, speedMix: '25% NOOS · 65% Main · 10% Express',
-    archetype: 'assortment', pickTouchMult: 0.90, waveConcentration: 1.32, targetCoverMonths: 0.8, shortLabel: 'Assortment',
+    archetype: 'assortment', pickTouchMult: 0.90, waveConcentration: 1.32,
+    preSoldBaseShare: 0.54, stockBackedCoverWeeks: 14.8,
+    targetCoverWeeks: 7.5, targetCoverMonths: 1.73, shortLabel: 'Assortment',
   }),
   frz({
     id: 'hero', name: 'Fast-Trend House', share: 0.23, aspEur: 56, cogsEur: 19.6,
     vol: 0.38, markdownLoss: 0.68, speedMix: '15% NOOS · 45% Main · 40% Express',
-    archetype: 'express', pickTouchMult: 1.05, waveConcentration: 1.10, targetCoverMonths: 1.2, shortLabel: 'Express',
+    archetype: 'express', pickTouchMult: 1.05, waveConcentration: 1.10,
+    preSoldBaseShare: 0.26, stockBackedCoverWeeks: 7.2,
+    targetCoverWeeks: 5.6, targetCoverMonths: 1.29, shortLabel: 'Express',
   }),
 ]);
+
+export const FASHION_BASE_TARGET_SELLABLE_WEEKS = Math.round(
+  FASHION_FAMILIES.reduce((s, f) => s + f.share * f.targetCoverWeeks, 0) * 100,
+) / 100;
+
+export const FASHION_BASE_STOCK_BACKED_WEEKS = Math.round(
+  (FASHION_FAMILIES.reduce((s, f) => s + f.share * (1 - f.preSoldBaseShare) * f.stockBackedCoverWeeks, 0)
+    / FASHION_FAMILIES.reduce((s, f) => s + f.share * (1 - f.preSoldBaseShare), 0)) * 100,
+) / 100;
+
+export const DOMAIN_COVER_POLICIES = frz({
+  consumer_goods: frz({
+    domainId: 'consumer_goods',
+    initOnHandMonths: 0.72,
+    initNonMoverUnits: 0,
+    baseTargetSellableWeeks: 3.4,
+    tailFragmentationExtraWeeks: 0,
+    minHealthyWos: 2.2,
+    bestInClassMaxWos: 3.6,
+    maxHealthyWos: 4.8,
+    explosionWos: 6.5,
+    airNeedAvailWos: 3.8,
+    airGuardAvailWos: 4.0,
+    airWasteAvailWos: 4.2,
+    gateCapUnits: 22_000,
+    gateCapLabel: '22k',
+    healthyCarryUnits: 22_000,
+    botMarkdownOnHandUnits: 42_000,
+    overhangWarnUnits: 4_000,
+    wcCapEur: 2_350_000,
+    wcCapLabel: '€2.35M',
+    healthyBandLabel: '2.2–4.8w',
+  }),
+  fashion_house: frz({
+    domainId: 'fashion_house',
+    initOnHandMonths: 3.10,
+    initNonMoverUnits: 22_000,
+    preSoldDwellWeeks: FASHION_PRESOLD_DWELL_WEEKS,
+    baseStockBackedWeeks: FASHION_BASE_STOCK_BACKED_WEEKS,
+    tailFragStockBackedWeeks: 4.8,
+    baseTargetSellableWeeks: FASHION_BASE_TARGET_SELLABLE_WEEKS,
+    tailFragmentationExtraWeeks: 3.1,
+    minHealthyWos: 7.0,
+    bestInClassMaxWos: 10.4,
+    maxHealthyWos: 14.2,
+    explosionWos: 16.5,
+    airNeedAvailWos: 8.0,
+    airGuardAvailWos: 9.5,
+    airWasteAvailWos: 10.0,
+    gateCapUnits: 140_000,
+    gateCapLabel: '140k',
+    healthyCarryUnits: 92_000,
+    botMarkdownOnHandUnits: 132_000,
+    overhangWarnUnits: 6_000,
+    wcCapEur: 3_950_000,
+    wcCapLabel: '€3.95M',
+    healthyBandLabel: '8–14w (8–10w best-in-class)',
+  }),
+});
 
 export const FASHION_HUBS = frz([
   frz({ id: 'north', name: 'Automated Hub', capUnits: 52_000 }),
@@ -248,4 +320,9 @@ export function getDomainPack(idOrDomain) {
 export function getDomainWeightedCogs(idOrDomain = 'consumer_goods') {
   const fams = getDomainPack(idOrDomain).families;
   return Math.round(fams.reduce((s, f) => s + f.share * f.cogsEur, 0) * 100) / 100;
+}
+
+export function getDomainCoverPolicy(idOrDomain = 'consumer_goods') {
+  const key = idOrDomain === 'fashion_house' || isFashionScenario(idOrDomain) ? 'fashion_house' : 'consumer_goods';
+  return DOMAIN_COVER_POLICIES[key];
 }

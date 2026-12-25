@@ -369,11 +369,11 @@ test('v12.0: Fashion Jan (m=5) gate, radar windows (m=3..5) & fence pricing alig
   assert.match(p3.decisionContext.situation.horizon.windowCallout, /Nov–Jan AW Close/);
   g = commitIbpMonth(g, getDefaultMonthDecision(g)).game;
   const p4 = previewMonthPlan(g, getDefaultMonthDecision(g));
-  assert.match(p4.decisionContext.situation.horizon.windowCallout, /Jan 22k|Dec Close/);
+  assert.match(p4.decisionContext.situation.horizon.windowCallout, /Jan 140k|Dec Close/);
   g = commitIbpMonth(g, { ...getDefaultMonthDecision(g), airChasePct: 16, salesWeightPct: 90 }).game;
   const p5Hold = previewMonthPlan(g, { ...getDefaultMonthDecision(g), markdownAction: 'hold' });
   const p5Targ = previewMonthPlan(g, { ...getDefaultMonthDecision(g), markdownAction: 'targeted' });
-  assert.match(p5Hold.decisionContext.situation.horizon.windowCallout, /Jan 22k Seasonal Gate/);
+  assert.match(p5Hold.decisionContext.situation.horizon.windowCallout, /Jan 140k Seasonal Gate/);
   assert.equal(p5Hold.decisionContext.situation.decOverhangUnits, p5Hold.projectedMetrics.liquidatedUnits);
   const targEval = p5Hold.decisionContext.markdownEvaluations.find((e) => e.id === 'targeted');
   assert.equal(targEval.ebtDeltaVsHoldEur, p5Targ.projectedMetrics.ebtEur - p5Hold.projectedMetrics.ebtEur);

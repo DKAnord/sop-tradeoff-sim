@@ -69,11 +69,12 @@ ChainCraft pairs its executive S&OP loop with transparent, simulation-verified f
 
 ---
 
-## Multi-Brand Fashion House IBP Mode & Workshop Label Packs (v11)
+## Multi-Brand Fashion House IBP Mode & Workshop Label Packs (v11–v12.3)
 
-Switch between the baseline **Consumer Goods** model and **Multi-Brand Fashion House** right from the Begin Game launchpad (keeping Consumer Goods untouched):
+Switch between the baseline **Consumer Goods** model (`2.2–4.8w` DC End Cover, `22k` Dec gate) and **Multi-Brand Fashion House** right from the Begin Game launchpad (keeping Consumer Goods untouched):
 
 - **Fiscal Calendar & Assortment Scale:** `Aug–Jul` fiscal year with dual **Autumn/Winter (AW)** and **Spring/Summer (SS)** peaks, **`100,000` SKUs** following a **`90/10` Pareto tail**, and **3 autonomous brand houses** (*Core Denim*, *Main Wholesale*, and *Fast-Trend*).
+- **Pre-Sold Orderbook vs. Sold-from-Stock Cover Physics:** Separates **Pre-Sold forward wholesale drops** (`~1.2w` cross-dock staging dwell, `36–40%` share in `Sep–Oct` / `Mar` drop waves collapsing to `~10%` at `Jan` / `Jul` season step-outs) from **Sold-from-Stock** fulfillment (`NOOS` replenishment, B2B in-season at-once reorders, D2C e-com, and retail). Models realistic apparel cover bands (`7.0–10.4w` Best-in-Class Integrated IBP, `10.5–14.2w` Multi-Brand Portfolio, `140,000 u` seasonal continuity gate, and `18–26w+` step-out cover explosion when broken-size seasonal tails are not cleared timely).
 - **Automated Hub vs. Manual Overflow Physics:** Proactive pre-staging into the Manual Overflow Site runs at **`4.0×`** unit handling cost, whereas reactive overflow triggered inside an Automated Hub wave bind incurs an extra **`1.5×` double-handling penalty (`6.0×` effective auto cost)**.
 - **SS Non-Mover Storage & Weather Cliff:** Unsold AW stock rolls into SS non-mover racking that eats manual overflow capacity, while weather shifts and late-arrival cliffs create sudden markdown pressure unless cleared early (`0% / 15% / 30% / 50%` proactive clearance).
 - **High-Margin Speed Illusion:** Stage 6 contrasts **Brand Face-Value Gross Margin** (~62%) against **True All-In IBP Net Margin** after express air freight, Scope 3 carbon charges, reactive overflow double-handling, and end-of-season clearance leakage.

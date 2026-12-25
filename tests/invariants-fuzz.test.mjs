@@ -15,7 +15,7 @@ import { ALL_SCENARIOS, SHOCK_DECK, getShockForMonth } from '../src/engine/shock
 import { evaluateSupplyConstraints } from '../src/engine/supply-network.mjs';
 import { simulateCounterfactualMonth } from '../src/engine/turn-attribution.mjs';
 
-const STALE_CG_IN_FASHION_RE = /North Hub|Central Hub|VP Retail & Wholesale|Core Essentials|Hero Launches|\/ 1,200|1,200 unpruned|Dec 22k Cap|Oct–Dec|Black Friday/i;
+const STALE_CG_IN_FASHION_RE = /North Hub|Central Hub|VP Retail & Wholesale|Core Essentials|Hero Launches|\/ 1,200|1,200 unpruned|Dec 22k Cap|22k cap|2\.2–4\.8w|€2\.35M|Oct–Dec|Black Friday/i;
 
 function assertFiniteTree(val, label, seen = new Set()) {
   if (typeof val === 'number') {
@@ -180,6 +180,8 @@ test('Invariant 4: universal conservation, bridge, bounds, parity, liquidation &
 
       if (isFashion) {
         assert.ok(!STALE_CG_IN_FASHION_RE.test(prev.decisionContext.situation.horizon.windowCallout), `Fashion leak window m=${m}`);
+        assert.ok(!STALE_CG_IN_FASHION_RE.test(JSON.stringify(prev.decisionContext.cards || {})), `Fashion leak cards m=${m}`);
+        assert.ok(!STALE_CG_IN_FASHION_RE.test(JSON.stringify(prev.decisionContext.situation || {})), `Fashion leak situation m=${m}`);
         assert.ok(!STALE_CG_IN_FASHION_RE.test(JSON.stringify(prev.consensus.proposals || [])), `Fashion leak proposals m=${m}`);
       }
 
