@@ -163,7 +163,7 @@ export function renderLaunchMenu(rootEl, opts = {}) {
     const act = sc.id === activeSc?.id;
     const savedBadge = sessions?.getBadge?.(sc.id, null) || '';
     const oddsTag = getScenarioTag(sc);
-    const diffCls = sc.difficulty === 'Expert' ? 'badge-risk' : sc.difficulty === 'Hard' ? 'badge-warn' : 'badge-neutral';
+    const diffCls = sc.difficulty === 'Expert' ? 'badge-cobalt' : sc.difficulty === 'Hard' ? 'badge-warn' : 'badge-neutral';
     return `<article class="launch-scenario-card${act ? ' is-selected' : ''}">
       <button type="button" class="launch-scenario-btn" data-launch-scenario="${escapeHtml(sc.id)}" data-scenario="${escapeHtml(sc.id)}" aria-pressed="${act}">
         <div class="lever-top">
@@ -184,9 +184,9 @@ export function renderLaunchMenu(rootEl, opts = {}) {
 
   const scenarioSectionHtml = showScenarioSetup
     ? `<section class="launch-section" aria-label="Scenario and seed setup">
-        <div class="lever-top" style="flex-wrap:wrap;gap:6px">
-          <h2 class="card-title" style="font-size:0.96rem">2. Scenario &amp; Seed</h2>
-          <span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <div class="launch-section-head">
+          <h2 class="launch-section-title">2. Scenario &amp; Seed</h2>
+          <span class="launch-section-tools">
             <button type="button" class="btn btn-sm" data-open-glossary="setup">? What do these terms mean?</button>
             <span class="mp-label-sub">${selectedMode === 'solo' ? 'Applies directly to your 12-month run' : 'Carries straight into the room lobby'}</span>
           </span>
@@ -200,14 +200,13 @@ export function renderLaunchMenu(rootEl, opts = {}) {
           <span id="launch-seed-error" class="field-error" role="alert"${seedError ? '' : ' hidden'}>${escapeHtml(seedError)}</span>
         </div>
       </section>`
-    : `<section class="launch-section card-subtle" aria-label="Sandbox note">
-        <p style="font-size:0.84rem;color:var(--ink-secondary);line-height:1.45">Pareto Trade-Off Sandbox explores steady-state economics across 4 shock presets, CO₂e pricing, and capacity frontiers independently of 12-month seeds.</p>
+    : `<section class="launch-section launch-section-note" aria-label="Sandbox note">
+        <p class="launch-sandbox-note">Pareto Trade-Off Sandbox explores steady-state economics across 4 shock presets, CO₂e pricing, and capacity frontiers independently of 12-month seeds.</p>
       </section>`;
 
   rootEl.innerHTML = `<div class="launch-shell">
-    <header class="section-header">
+    <header class="section-header launch-header">
       <div class="section-title-group">
-        <span class="mp-eyebrow">12-Month Enterprise IBP Simulation</span>
         <h1 class="page-title">Begin Game · Mission Setup</h1>
         <p class="page-lead">Choose a play style, scenario, and deterministic seed — defaults are pre-selected for a 1-tap start.</p>
       </div>
@@ -215,7 +214,7 @@ export function renderLaunchMenu(rootEl, opts = {}) {
     ${resumeBannerHtml}
     ${domainBarHtml}
     <section class="launch-section" aria-label="Play style selector">
-      <h2 class="card-title" style="font-size:0.96rem">1. Play Style</h2>
+      <h2 class="launch-section-title">1. Play Style</h2>
       <div class="launch-mode-grid">${modeCardsHtml}</div>
       ${soloDepthHtml}
     </section>

@@ -545,16 +545,16 @@ export function buildCompactMissionStripHtml(ui, scenarios, { mpLock = null, adv
     ? `<div class="mc-session-notice" id="gm-session-notice" role="status" aria-live="polite"><span>${escapeHtml(ui.sessionNotice)}</span><button type="button" class="mc-notice-dismiss" id="gm-notice-dismiss" aria-label="Dismiss notice">×</button></div>`
     : '';
   const hintsOn = typeof document !== 'undefined' && document.documentElement?.classList?.contains('has-plain-hints');
-  const helpControls = `<button type="button" class="btn btn-sm${hintsOn ? ' is-active' : ''}" id="gm-toggle-hints" aria-pressed="${Boolean(hintsOn)}" title="Toggle inline plain-English hints"><span class="hints-lbl">${hintsOn ? 'Hints: On' : 'Hints: Off'}</span></button><button type="button" class="btn btn-sm" data-open-glossary="horizon" title="Open Plain-English Terms &amp; Timing Guide">? Terms</button>`;
+  const helpControls = `<button type="button" class="btn btn-sm${hintsOn ? ' is-active' : ''}" id="gm-toggle-hints" aria-pressed="${Boolean(hintsOn)}" title="Toggle inline plain-English hints"><span class="hints-lbl">${hintsOn ? 'Hints: On' : 'Hints: Off'}</span></button>`;
   const rightAction = mpLock
     ? `<span class="badge badge-neutral mp-mono" title="Locked to Live Room ${escapeHtml(mpLock.roomCode)} (Seed ${escapeHtml(String(mpLock.seed ?? ui?.seed ?? ''))})">ROOM ${escapeHtml(mpLock.roomCode)}</span>`
     : `<button type="button" class="btn btn-sm" id="gm-share-challenge" title="Copy shareable #challenge= link for this scenario and seed">Share Seed</button>${helpControls}<button type="button" class="btn btn-sm" id="gm-open-menu" title="Open Game Menu to switch mode, scenario, or seed">${iconSvg('sliders', 14)} <span>Game Menu</span></button>`;
   return `<div class="mission-strip" role="region" aria-label="Active mission status">
-    <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0">
+    <div class="mission-strip-status">
       <span class="badge badge-cobalt">${escapeHtml(scName)}</span>
       <span class="badge badge-neutral tabular">Seed #${escapeHtml(String(ui?.seed ?? ''))}</span>
       ${radarPill}${lastChip}${advPill}
     </div>
-    <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0">${rightAction}</div>
+    <div class="mission-strip-actions">${rightAction}</div>
   </div>${noticeHtml}`;
 }

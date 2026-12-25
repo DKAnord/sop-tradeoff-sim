@@ -224,6 +224,14 @@ input[type="range"]::-webkit-slider-thumb {
 input[type="range"]::-moz-range-track { height: 6px; border-radius: var(--radius-pill); background: var(--border-strong); }
 input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--primary); border: 2px solid var(--surface); }
 
+input[type="range"]:focus-visible { outline: none; box-shadow: none; }
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--cobalt-soft), 0 0 0 2px var(--focus-ring);
+}
+input[type="range"]:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px var(--cobalt-soft), 0 0 0 2px var(--focus-ring);
+}
+
 .field-input,
 .field-select {
   min-height: 38px;
@@ -234,6 +242,12 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
   color: var(--ink);
   font-size: 0.82rem;
   font-variant-numeric: tabular-nums;
+}
+.field-input:focus-visible,
+.field-select:focus-visible {
+  outline: none;
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px var(--cobalt-soft);
 }
 .field-input.is-invalid { border-color: var(--crimson); box-shadow: 0 0 0 2px var(--crimson-soft); }
 .field-error { font-size: 0.8rem; color: var(--crimson-ink); font-weight: 600; }

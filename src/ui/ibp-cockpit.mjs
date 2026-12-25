@@ -366,7 +366,7 @@ export function createIbpCockpit(rootEl, {
       <div id="mp-arena-host" hidden></div>
       <div class="section-header">
         <div class="section-title-group"><h1 class="page-title">${escapeHtml(g.scenario.name)} — ${mName} (Month ${g.monthIndex + 1} / 12)</h1><p class="page-lead">Make 4 executive IBP calls against rolling horizon cover and race the Shadow OR Bot, or open all 6 stages anytime.</p></div>
-        <div style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap"><button type="button" class="btn expand-cta" id="exec-go-deeper"${depthLocked ? ' disabled hidden title="Room locked to Executive Simple Only"' : ''}>${iconSvg('layers', 15)} Go Deeper: 6-Stage IBP ${iconSvg('chevronDown', 15)}</button></div>
+        <div class="exec-go-deeper-wrap"><button type="button" class="btn expand-cta" id="exec-go-deeper"${depthLocked ? ' disabled hidden title="Room locked to Executive Simple Only"' : ''}>${iconSvg('layers', 15)} Go Deeper: 6-Stage IBP ${iconSvg('chevronDown', 15)}</button></div>
       </div>
       ${buildCompactMissionStripHtml(ui, ALL_SCENARIOS, { mpLock: mpHooks?.getMetaLock?.() || null, advPill })}
       ${buildMonthTrackHtml(g)}

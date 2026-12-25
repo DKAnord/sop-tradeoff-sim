@@ -351,12 +351,16 @@
 }
 
 @media (max-width: 639px) {
-  .topbar-inner { padding: 6px 10px; gap: 6px; }
+  .topbar-inner { padding: 5px 10px; gap: 4px 6px; }
   .topbar-actions { gap: 4px; }
-  .topbar .icon-btn { min-height: 40px; min-width: 40px; padding: 0 8px; font-size: 0.78rem; }
+  .topbar .icon-btn { min-height: 34px; min-width: 34px; padding: 0 8px; font-size: 0.76rem; }
   .topbar-nav-group { flex-wrap: wrap; gap: 4px; }
   .mode-switch, .depth-switch { flex: 1 1 100%; width: 100%; padding: 2px; }
-  .mode-switch .mode-btn, .depth-switch .depth-btn { min-height: 44px; min-width: 44px; padding: 6px 8px; font-size: 0.8rem; }
+  .mode-switch .mode-btn, .depth-switch .depth-btn { min-height: 32px; height: 32px; min-width: 0; padding: 0 8px; font-size: 0.78rem; }
+  .app-main { padding: 8px 12px 28px; }
+  .mode-panel { gap: 6px; }
+  .page-title { font-size: 1.18rem; line-height: 1.2; }
+  .page-lead { font-size: 0.8rem; line-height: 1.35; }
 }
 
 @media (max-width: 440px) {
@@ -364,9 +368,10 @@
   .brand { gap: 6px; }
   .brand-name { font-size: 0.92rem; }
   .brand-sub, .theme-label { display: none; }
-  .topbar-inner { padding: 6px 8px; gap: 4px; }
+  .topbar-inner { padding: 5px 8px; gap: 4px; }
   .topbar-actions { gap: 4px; }
-  .topbar .icon-btn { min-height: 38px; min-width: 36px; padding: 0 7px; font-size: 0.74rem; gap: 4px; }
+  .topbar .icon-btn { min-height: 34px; min-width: 34px; padding: 0 7px; font-size: 0.74rem; gap: 4px; }
   .topbar .mp-open-btn svg { display: none; }
-  .page-title { font-size: 1.28rem; }
+  .mode-switch .mode-btn, .depth-switch .depth-btn { min-height: 31px; height: 31px; font-size: 0.76rem; }
+  .page-title { font-size: 1.12rem; }
 }
