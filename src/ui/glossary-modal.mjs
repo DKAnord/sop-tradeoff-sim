@@ -186,7 +186,10 @@ export function renderGlossaryModal(hostEl, {
   });
 
   if (initialTermId) {
-    const target = hostEl.querySelector(`[data-glossary-term="${initialTermId}"]`);
+    const safeId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(String(initialTermId))
+      : String(initialTermId).replace(/[^a-zA-Z0-9_-]/g, '');
+    const target = safeId ? hostEl.querySelector(`[data-glossary-term="${safeId}"]`) : null;
     if (target) {
       target.classList.add('is-highlighted');
       target.scrollIntoView({ block: 'center' });
@@ -291,6 +294,19 @@ export function attachTermExplainer(getContext) {
       ctx.onExplainTerm?.(termEl, termEl.dataset.term);
     }
   };
+  const onKeyDown = (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const termEl = e.target?.closest?.('[data-term][role="button"]');
+    if (!termEl || termEl.tagName === 'BUTTON' || !termEl.dataset.term) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const ctx = getContext?.() || {};
+    ctx.onExplainTerm?.(termEl, termEl.dataset.term);
+  };
   document.addEventListener('click', onClick);
-  return () => document.removeEventListener('click', onClick);
+  document.addEventListener('keydown', onKeyDown);
+  return () => {
+    document.removeEventListener('click', onClick);
+    document.removeEventListener('keydown', onKeyDown);
+  };
 }

@@ -32,6 +32,8 @@ import {
 import { cloneActor } from '../src/engine/ibp-helpers.mjs';
 import { FASHION_SCENARIOS } from '../src/engine/domain-packs.mjs';
 import { SCENARIOS, getShockForMonth } from '../src/engine/shocks.mjs';
+import { buildScenarioRunSchedule } from '../src/engine/probabilistic-run.mjs';
+import { runExecutiveDebate } from '../src/engine/finance-bridge.mjs';
 import { attributeTurnDecisions, simulateCounterfactualMonth } from '../src/engine/turn-attribution.mjs';
 import { createSessionStore } from '../src/ui/run-sessions.mjs';
 
@@ -229,9 +231,46 @@ test('glossary-data exports complete plain-English terms, domain filtering & cad
   assert.ok(fhTerms.some((t) => t.id === 'auto_hub'));
   assert.ok(fhTerms.some((t) => t.id === 'clearance_gate'));
   assert.ok(fhTerms.some((t) => t.id === 'tail_exit_pace'));
+  for (const id of ['free_cash_flow', 'garment_cube', 'noos_assortment', 'eta_sawtooth', 'wholesale_realization']) {
+    assert.equal(getGlossaryTerm(id, 'fashion_house')?.id, id, `Expected v12.1 glossary term ${id}`);
+  }
   assert.equal(getGlossaryTerm('wos', 'fashion_house')?.id, 'wos');
   assert.equal(getGlossaryTerm('nonexistent_term'), null);
   for (const t of GLOSSARY_TERMS) {
     assert.ok(t.title && t.plainEnglish && t.ruleOfThumb && t.timing, `Incomplete glossary entry ${t.id}`);
   }
+});
+
+test('v12.2 review regressions: Face-vs-All-In reconciliation, reconciled nonMover flow, sawtooth guards & cashEur delta', () => {
+  // 1. Face-vs-All-In reconciles to €0 and preview fashionFlow matches projectedMetrics nonMoverEndUnits
+  let g = createIbpGame({ scenarioId: 'fashion_balanced', seed: 2027 });
+  const dec0 = { ...getDefaultMonthDecision(g), proactiveOffloadPct: 15, skuClearancePct: 15 };
+  const prev = previewMonthPlan(g, dec0);
+  const pm = prev.projectedMetrics;
+  const face = pm.faceVsAllIn;
+  assert.equal(prev.fashionTelemetry.fashionFlow.nonMoverEndUnits, pm.nonMoverEndUnits);
+  assert.equal(prev.fashionTelemetry.fashionFlow.nonMoverStorageFeeEur, pm.nonMoverStorageFeeEur);
+  assert.equal(face.faceGrossMarginEur - face.totalLeakageEur - pm.fixedOpexEur, face.allInNetEur);
+  assert.equal(face.netInvoicedRevenueEur, pm.revenueEur);
+
+  // 2. Shock-booked offload boost (+12%) does not trigger short-notice ramp fee
+  const noRamp = evaluateFashionFlow({
+    monthIdx: 2, totalDemandUnits: 60_000, proactiveOffloadPct: 27, priorProactiveOffloadPct: 10, shockOffloadBoostPct: 12,
+  });
+  assert.equal(noRamp.shortNoticeRampFeeEur, 0);
+
+  // 3. eta_sawtooth_slip never rolls on M11 (month index 11 has no M+1)
+  const sc = FASHION_SCENARIOS[0];
+  for (let seed = 10_000; seed < 10_060; seed += 1) {
+    const sched = buildScenarioRunSchedule(sc, seed);
+    assert.notEqual(sched.shocksByMonth?.[11], 'eta_sawtooth_slip');
+  }
+
+  // 4. Null freeCashFlowEur does not trigger fake CFO cash-burn penalty & evaluateIbpGame exposes deltas.cashEur
+  const debateNull = runExecutiveDebate({ planMetrics: { ebtEur: 400_000, freeCashFlowEur: null, wcDeltaEur: null }, domainId: 'fashion_house' });
+  const debateUndef = runExecutiveDebate({ planMetrics: { ebtEur: 400_000 }, domainId: 'fashion_house' });
+  assert.equal(debateNull.personas[0].score, debateUndef.personas[0].score);
+  const committed = commitIbpMonth(g, dec0).game;
+  const rev = evaluateIbpGame(committed);
+  assert.equal(rev.deltas.cashEur, rev.player.cashEur - rev.bot.cashEur);
 });

@@ -63,6 +63,7 @@ export function renderCustomerStage(host, ctx) {
       constrainedSupplyUnits: totals.allocatedUnits ?? (ca.tiers || []).reduce((s, t) => s + (t.allocatedUnits || 0), 0),
       policy: 'pocket_margin_lp',
       portfolioMeta: preview.portfolio,
+      domainId: ctx.game?.domainId || 'consumer_goods',
     })
     : null;
   const lpUpsideEur = Math.round(lpBench?.totals?.policyAdvantageEur ?? 0);
@@ -70,7 +71,7 @@ export function renderCustomerStage(host, ctx) {
     ? (lpUpsideEur > 0 ? 'badge-warn' : 'badge-neutral')
     : (advEur > 0 ? 'badge-good' : advEur < 0 ? 'badge-risk' : 'badge-cobalt');
   const advBadgeText = activePolicy === 'fair_share'
-    ? (lpUpsideEur > 0 ? `Fair Share vs. Fair Share: €0 · LP Upside ${formatSignedEur(lpUpsideEur)}` : 'Fair Share vs. Fair Share: €0')
+    ? (lpUpsideEur > 0 ? `Fair Share Baseline · LP Upside ${formatSignedEur(lpUpsideEur)}` : 'Fair Share Baseline: €0')
     : `${activePolicyLabel} vs. Fair Share: ${formatSignedEur(advEur)}`;
   const custTrustDelta = Number(totals.trustDelta ?? 0);
   const basePrios = defaultPrioritiesMap();

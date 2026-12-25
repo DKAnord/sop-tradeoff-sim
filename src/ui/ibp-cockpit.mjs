@@ -44,28 +44,33 @@ const LOCK_SEL = '.exec-controls-grid input, .exec-controls-grid button, #exec-s
 
 export function createIbpCockpit(rootEl, {
   onDepthChange, onFinishedChange, onLaunchMenuChange, onPackChange,
-  skipLaunchMenu = false, onOpenSandbox, onOpenLobbyFromLaunch,
+  skipLaunchMenu = false, initialChallenge = null, onOpenSandbox, onOpenLobbyFromLaunch,
 } = {}) {
   void IBP_RESEARCH_NOTES; void getResearchNote;
   const hashPack = typeof window !== 'undefined' ? decodeLabelPackHash(window.location.href) : null;
   const initLabelPack = hashPack ? (saveLabelPack(hashPack) || hashPack) : loadSavedLabelPack();
   const sessions = createSessionStore(ALL_SCENARIOS);
+  const chSc = initialChallenge ? ALL_SCENARIOS.find((s) => s.id === initialChallenge.scenarioId) : null;
+  const chSeed = chSc ? parseValidSeed(initialChallenge.seed) : null;
+  const hasInitChallenge = Boolean(chSc && chSeed !== null);
   const savedActiveId = sessions.getActiveScenarioId();
-  const savedSlot = savedActiveId ? sessions.load(savedActiveId) : null;
-  const fallbackSc = ALL_SCENARIOS.find((s) => s.id === savedActiveId) || ALL_SCENARIOS[0];
-  const initSeed = savedSlot?.seed ?? rollFreshRunSeed(fallbackSc.defaultSeed);
-  const initGame = savedSlot?.game || createIbpGame({ scenarioId: fallbackSc.id, seed: initSeed });
-  const initScenarioId = savedSlot?.scenarioId || fallbackSc.id;
+  const savedSlot = !hasInitChallenge && savedActiveId ? sessions.load(savedActiveId) : null;
+  const fallbackSc = chSc || ALL_SCENARIOS.find((s) => s.id === savedActiveId) || ALL_SCENARIOS[0];
+  const initSeed = hasInitChallenge ? chSeed : (savedSlot?.seed ?? rollFreshRunSeed(fallbackSc.defaultSeed));
+  const initGame = hasInitChallenge ? createIbpGame({ scenarioId: chSc.id, seed: chSeed }) : (savedSlot?.game || createIbpGame({ scenarioId: fallbackSc.id, seed: initSeed }));
+  const initScenarioId = hasInitChallenge ? chSc.id : (savedSlot?.scenarioId || fallbackSc.id);
+  const initDepth = hasInitChallenge ? (initialChallenge.depth === 'deep' ? 'deep' : 'simple') : (savedSlot?.depth === 'deep' ? 'deep' : 'simple');
   const ui = {
     scenarioId: initScenarioId, seed: initSeed, seedError: '',
     game: initGame, decision: { ...getDefaultMonthDecision(initGame), ...(savedSlot?.decision || {}) },
-    adoptedPackageId: savedSlot?.adoptedPackageId || null, depth: savedSlot?.depth === 'deep' ? 'deep' : 'simple',
+    adoptedPackageId: savedSlot?.adoptedPackageId || null, depth: initDepth,
     stage: savedSlot?.stage || 1, stage2Horizon: 'lag1', stage2KpiLens: 'units', stage6KpiLens: 'units',
     dirty: Boolean(savedSlot), showResearch: false,
     selectedNodeId: savedSlot?.selectedNodeId || null, lastMonthResult: savedSlot?.lastMonthResult || null,
     showMonthClose: false, inspectMonthIdx: null, isHistoricalModal: false,
-    skipRecaps: readSkipRecapsPref(), confirmAction: null, sessionNotice: '',
-    showLaunchMenu: !skipLaunchMenu, launchMode: 'solo', launchDepth: 'simple',
+    skipRecaps: readSkipRecapsPref(), confirmAction: null,
+    sessionNotice: hasInitChallenge ? `Shared challenge loaded: ${chSc.name} · Seed #${chSeed}.` : '',
+    showLaunchMenu: hasInitChallenge ? false : !skipLaunchMenu, launchMode: 'solo', launchDepth: initDepth,
     launchDomainId: isFashionScenario(initScenarioId) ? 'fashion_house' : 'consumer_goods',
     launchScenarioId: initScenarioId, launchSeed: initSeed, launchSeedError: '',
     activeLabelPack: initLabelPack || null,
@@ -133,7 +138,7 @@ export function createIbpCockpit(rootEl, {
     ui.showResearch = typeof forceOpen === 'boolean' ? forceOpen : !ui.showResearch;
     const drawer = rootEl.querySelector('#exec-research-drawer'), btn = rootEl.querySelector('#exec-toggle-research');
     if (drawer) drawer.hidden = !ui.showResearch;
-    if (btn) { btn.setAttribute('aria-expanded', String(ui.showResearch)); btn.textContent = `IBP Research ${ui.showResearch ? '▴' : '▾'}`; }
+    if (btn) { btn.setAttribute('aria-expanded', String(ui.showResearch)); btn.textContent = `Research ${ui.showResearch ? '▴' : '▾'}`; }
     if (ui.showResearch && drawer) drawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
@@ -343,7 +348,7 @@ export function createIbpCockpit(rootEl, {
       shockWrap.querySelectorAll('[data-shock-opt]').forEach((btn) => btn.addEventListener('click', () => { if (!isTurnLocked()) { ui.decision.shockOptionId = btn.dataset.shockOpt; markDirty(); updateExecDynamic(); } }));
     }
     const graphEl = rootEl.querySelector('#exec-mini-graph');
-    if (graphEl) renderSupplyGraph(graphEl, c.graph, { compact: true, domainId: ui.game.domainId, labelPack: ui.activeLabelPack, selectedNodeId: ui.selectedNodeId, onNodeSelect: (id) => { ui.selectedNodeId = id; snapshotActive(); } });
+    if (graphEl) renderSupplyGraph(graphEl, c.graph, { compact: true, domainId: ui.game.domainId, labelPack: ui.activeLabelPack, resolvedFillPct: p.projectedMetrics?.serviceLevelPct, selectedNodeId: ui.selectedNodeId, onNodeSelect: (id) => { ui.selectedNodeId = id; snapshotActive(); } });
     const scoreEl = rootEl.querySelector('#exec-scoreboard');
     if (scoreEl) scoreEl.innerHTML = buildScoreboardRows(ui.game, p);
     if (isTurnLocked()) lockTurnInputs();
@@ -507,6 +512,18 @@ export function createIbpCockpit(rootEl, {
   render();
   return {
     setDepth, openLaunchMenu, openPackModal, getLabelPack: () => ui.activeLabelPack,
+    isModalOpen: () => Boolean(ui.showMonthClose),
+    loadChallenge: (ch) => {
+      if (!ch || isMpActive()) return false;
+      const targetSc = ALL_SCENARIOS.find((s) => s.id === ch.scenarioId);
+      const targetSeed = parseValidSeed(ch.seed);
+      if (!targetSc || targetSeed === null) return false;
+      if (!ui.showLaunchMenu && ui.scenarioId === targetSc.id && ui.seed === targetSeed) return false;
+      snapshotActive();
+      ui.depth = ch.depth === 'deep' ? 'deep' : 'simple';
+      startRun(targetSc.id, targetSeed, { clearSaved: false, notice: `Shared challenge loaded: ${targetSc.name} · Seed #${targetSeed}.` });
+      return true;
+    },
     getDepth: () => ui.depth, attachMultiplayer: (hooks) => { mpHooks = hooks; }, getHandles: () => ({ rootEl, ui }),
     syncTheme: (theme) => { ui.cardTheme = theme === 'dark' ? 'dark' : 'light'; if (ui.game.finished) render(); },
     getRunInfo: () => ({ scenarioId: ui.scenarioId, launchScenarioId: ui.showLaunchMenu ? ui.launchScenarioId : ui.scenarioId, seed: ui.seed, monthIndex: ui.game.monthIndex, finished: Boolean(ui.game.finished), game: ui.game, decision: ui.decision }),

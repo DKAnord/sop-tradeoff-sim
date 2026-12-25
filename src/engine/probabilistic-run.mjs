@@ -99,7 +99,7 @@ function monthShockAffinity(shockId, m) {
   if (shockId === 'aw_wholesale_wave') return m >= 1 && m <= 4 ? 1.50 : 0.45;
   if (shockId === 'ss_cold_spring') return m >= 6 && m <= 9 ? 1.55 : 0.35;
   if (shockId === 'fashion_scope3_audit') return m <= 5 ? 1.25 : 0.90;
-  if (shockId === 'eta_sawtooth_slip') return (m >= 1 && m <= 3) || (m >= 6 && m <= 8) ? 1.45 : 0.70;
+  if (shockId === 'eta_sawtooth_slip') return m === 11 ? 0 : ((m >= 1 && m <= 3) || (m >= 6 && m <= 8) ? 1.45 : 0.70);
   return m <= 8 ? 1.20 : 0.90;
 }
 

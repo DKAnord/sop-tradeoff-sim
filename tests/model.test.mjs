@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_LEVERS,
+  MODEL,
   SEASONALITY,
   simulateSeason,
   freightEmissionsPerUnit,
@@ -112,4 +113,20 @@ test('sales optimism bias inflates working capital while autoDebias restores eff
   assert.ok(debiased.kpis.peakWorkingCapitalEur < biased.kpis.peakWorkingCapitalEur);
   assert.ok(Math.abs(debiased.kpis.effectiveSalesBiasPct) < Math.abs(biased.kpis.effectiveSalesBiasPct));
   assert.ok(biased.conservation.residual < 1e-5);
+});
+
+test('Sandbox real cash flow tracks EBT minus delta working capital every month', () => {
+  const res = simulateSeason(DEFAULT_LEVERS, { seed: 2026 });
+  assert.equal(res.monthly.length, 12);
+  let prevCash = MODEL.initialCashEur;
+  let prevWc = res.monthly[0].workingCapitalEur - res.monthly[0].wcDeltaEur;
+  for (const row of res.monthly) {
+    assert.ok(Number.isFinite(row.wcDeltaEur), 'wcDeltaEur must be finite');
+    assert.ok(Number.isFinite(row.freeCashFlowEur), 'freeCashFlowEur must be finite');
+    assert.ok(Math.abs(row.wcDeltaEur - (row.workingCapitalEur - prevWc)) <= 2);
+    assert.ok(Math.abs(row.freeCashFlowEur - (row.ebtEur - row.wcDeltaEur)) <= 2);
+    assert.ok(Math.abs(row.cashEur - (prevCash + row.freeCashFlowEur)) <= 2);
+    prevCash = row.cashEur;
+    prevWc = row.workingCapitalEur;
+  }
 });

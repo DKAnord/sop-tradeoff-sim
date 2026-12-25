@@ -16,6 +16,7 @@ import { renderVintageFvaChart } from './charts.mjs';
 import { renderScoreCardCanvas, downloadScoreCardPng } from './scorecard.mjs';
 import { buildMpChampionshipPodiumHtml } from './mp-hud.mjs';
 import { buildRoleplayYearDebriefHtml } from './roleplay-reveal.mjs';
+import { buildChallengeUrl } from './run-sessions.mjs';
 
 export function syncReviewMpPodium(
   container,
@@ -91,6 +92,130 @@ function buildDriverChipsHtml(row, fallbackAttr = null) {
   return `<div class="dec-driver-chips">${chips.join('')}</div>`;
 }
 
+function formatDriverPlain(drv) {
+  if (!drv || typeof drv !== 'object') return '';
+  const impact = Number.isFinite(Number(drv.ebtImpactEur)) ? Math.round(Number(drv.ebtImpactEur)) : 0;
+  return `${drv.lever || drv.id || 'Driver'} (${impact >= 0 ? '+' : ''}${impact})`;
+}
+
+function escapeCsvCell(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  let text = String(value).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (/^[=+\-@]/.test(text)) text = `'${text}`;
+  if (/[",\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
+}
+
+function slugifyName(raw) {
+  return String(raw || 'run').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'run';
+}
+
+/** Build structured zero-PII Boardroom Review & DEC-01..12 JSON payload. */
+export function buildBoardroomReviewJson(gameState) {
+  const r = gameState?.review || {};
+  const domainId = gameState?.domainId || r.domainId || 'consumer_goods';
+  const scenarioId = gameState?.scenario?.id || r.scenarioId || 'balanced_year';
+  const monthlyLog = Array.isArray(gameState?.human?.monthlyLog) ? gameState.human.monthlyLog : (r.monthlyLog || []);
+  const decLog = Array.isArray(r.decisionLog) ? r.decisionLog : (gameState?.human?.decisionLog || []);
+  const decisions = decLog.map((row, idx) => {
+    const mIdx = Number.isInteger(row.monthIdx) ? row.monthIdx : idx;
+    const mRow = monthlyLog[mIdx] || {};
+    const attr = gameState?.monthResults?.[mIdx]?.attribution || null;
+    const pos = row.topPositive || attr?.topPositive || null;
+    const neg = row.topNegative || attr?.topNegative || null;
+    return {
+      id: row.id || `DEC-${String(mIdx + 1).padStart(2, '0')}`,
+      monthIdx: mIdx,
+      month: row.month || mRow.month || '',
+      modelId: row.modelId || 'ensemble',
+      modelName: humanizeModelId(row.modelId),
+      salesWeightPct: Math.round(Number(row.salesWeightPct ?? 0)),
+      autoDebias: Boolean(row.autoDebias),
+      opsResponseId: row.opsResponseId || 'none',
+      projectedEbtEur: Math.round(Number(row.projectedEbtEur ?? 0)),
+      realizedEbtEur: Math.round(Number(row.realizedEbtEur ?? mRow.ebtEur ?? 0)),
+      deltaEbtEur: Math.round(Number(row.deltaEbtEur ?? 0)),
+      projectedFillPct: Number(Number(row.projectedFillPct ?? 0).toFixed(1)),
+      realizedFillPct: Number(Number(row.realizedFillPct ?? mRow.serviceLevelPct ?? 0).toFixed(1)),
+      co2Tonnes: Number(Number(mRow.co2Tonnes ?? 0).toFixed(2)),
+      peakHubUtilPct: Number(Number(mRow.peakHubUtilPct ?? 0).toFixed(1)),
+      churnTaxEur: Math.round(Number(mRow.churnTaxEur ?? 0)),
+      slaChargebackEur: Math.round(Number(mRow.slaChargebackEur ?? 0)),
+      activeSkuCount: Math.round(Number(mRow.activeSkuCount ?? 0)),
+      tailCutPct: Math.round(Number(mRow.tailCutPct ?? 0)),
+      customerPolicy: mRow.customerPolicy || 'fair_share',
+      status: row.status || 'ON_TARGET',
+      topPositive: formatDriverPlain(pos),
+      topNegative: formatDriverPlain(neg),
+      note: String(row.note || ''),
+    };
+  });
+  return {
+    schemaVersion: 'chaincraft.boardroom-review.v1',
+    domainId,
+    scenarioId,
+    scenarioName: r.scenarioName || gameState?.scenario?.name || scenarioId,
+    seed: Number(r.seed ?? gameState?.seed ?? 2026),
+    rank: r.rank || '',
+    rankLabel: r.rankLabel || '',
+    archetype: r.archetype || '',
+    conservationResidualUnits: Number(r.conservation?.residual ?? 0),
+    summary: {
+      player: r.player || null,
+      bot: r.bot || null,
+      deltas: r.deltas || null,
+    },
+    decisions,
+  };
+}
+
+/** Build RFC 4180 CSV export for Closed-Loop Decision Post-Mortem (DEC-01..12). */
+export function buildDecisionLogCsv(gameState) {
+  const payload = buildBoardroomReviewJson(gameState);
+  const columns = [
+    ['id', (d) => d.id],
+    ['month', (d) => d.month],
+    ['scenario_id', () => payload.scenarioId],
+    ['domain_id', () => payload.domainId],
+    ['seed', () => payload.seed],
+    ['model_id', (d) => d.modelId],
+    ['sales_weight_pct', (d) => d.salesWeightPct],
+    ['auto_debias', (d) => d.autoDebias],
+    ['ops_response_id', (d) => d.opsResponseId],
+    ['plan_ebt_eur', (d) => d.projectedEbtEur],
+    ['actual_ebt_eur', (d) => d.realizedEbtEur],
+    ['delta_ebt_eur', (d) => d.deltaEbtEur],
+    ['plan_fill_pct', (d) => d.projectedFillPct],
+    ['actual_fill_pct', (d) => d.realizedFillPct],
+    ['co2_tonnes', (d) => d.co2Tonnes],
+    ['peak_hub_util_pct', (d) => d.peakHubUtilPct],
+    ['churn_tax_eur', (d) => d.churnTaxEur],
+    ['sla_chargeback_eur', (d) => d.slaChargebackEur],
+    ['tail_cut_pct', (d) => d.tailCutPct],
+    ['customer_policy', (d) => d.customerPolicy],
+    ['status', (d) => d.status],
+    ['top_positive', (d) => d.topPositive],
+    ['top_negative', (d) => d.topNegative],
+    ['note', (d) => d.note],
+  ];
+  const header = columns.map(([name]) => name).join(',');
+  const lines = payload.decisions.map((row) => columns.map(([, getter]) => escapeCsvCell(getter(row))).join(','));
+  return [header, ...lines].join('\n');
+}
+
+function downloadTextFile(filename, content, mimeType) {
+  if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL?.createObjectURL !== 'function') return;
+  const blob = new Blob([content], { type: mimeType });
+  const href = URL.createObjectURL(blob);
+  const link = Object.assign(document.createElement('a'), { href, download: filename });
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 250);
+}
+
 /**
  * Render complete Boardroom End-of-Year Review after Month 12 sign-off.
  */
@@ -159,6 +284,7 @@ export function renderBoardroomReview(
       </div>
       <div class="preset-row">
         ${rpActionsHtml}
+        <button type="button" class="btn" id="rev-share-challenge" title="Copy zero-backend #challenge= scenario &amp; seed link">Share Challenge Link</button>
         <button type="button" class="btn" id="rev-new-run"${mpLockAttr}>${iconSvg('spark', 15)} New Run (Fresh Odds)</button>
         <button type="button" class="btn" id="rev-replay"${mpLockAttr}>${iconSvg('reset', 15)} Replay Same Seed</button>
         <button type="button" class="btn btn-primary" id="rev-switch"${mpLockAttr}>${iconSvg('play', 15)} Next Scenario</button>
@@ -179,7 +305,7 @@ export function renderBoardroomReview(
           <div style="font-size:0.8rem;color:var(--ink-muted);font-weight:700;letter-spacing:0.04em">BALANCED SCORE</div>
           <div class="kpi-value">${p.balancedScore.toFixed(1)} <span style="font-size:0.86rem;color:var(--ink-muted);font-weight:600">/ ${b.balancedScore.toFixed(1)} OR</span></div>
           <div class="card-subtitle">${escapeHtml(r.rankLabel)} · Balance Δ ${cons.residual < 1e-4 ? '0.00' : cons.residual.toFixed(2)} u</div>
-          ${Number.isFinite(p.cashEur) ? `<div class="card-subtitle tabular" style="margin-top:2px">Real Cash (EBT − ΔWC): <strong>${formatCompactEur(p.cashEur, 2)}</strong></div>` : ''}
+          ${Number.isFinite(p.cashEur) ? `<div class="card-subtitle tabular" style="margin-top:2px">Ending Cash (Open + EBT − ΔWC): <strong>${formatCompactEur(p.cashEur, 2)}</strong></div>` : ''}
         </div>
       </div>
 
@@ -198,7 +324,7 @@ export function renderBoardroomReview(
                 <tr><td>Annual EBT</td><td><strong>${formatCompactEur(p.ebtEur, 2)}</strong></td><td>${formatCompactEur(b.ebtEur, 2)}</td><td>${formatSignedEur(d.ebtEur)}</td></tr>
                 <tr><td>EBT Margin</td><td>${formatPct(p.ebtMarginPct, 1)}</td><td>${formatPct(b.ebtMarginPct, 1)}</td><td>${formatSignedPp(d.ebtMarginPct, 1)}</td></tr>
                 <tr><td>Peak Working Capital</td><td>${formatCompactEur(p.peakWorkingCapitalEur, 2)}</td><td>${formatCompactEur(b.peakWorkingCapitalEur, 2)}</td><td>${formatSignedEur(d.peakWorkingCapitalEur)}</td></tr>
-                ${Number.isFinite(p.cashEur) ? `<tr><td>Real Cash (EBT − ΔWC)</td><td><strong>${formatCompactEur(p.cashEur, 2)}</strong></td><td>${Number.isFinite(b.cashEur) ? formatCompactEur(b.cashEur, 2) : '—'}</td><td>${Number.isFinite(d.cashEur) ? formatSignedEur(d.cashEur) : (Number.isFinite(b.cashEur) ? formatSignedEur(p.cashEur - b.cashEur) : '—')}</td></tr>` : ''}
+                ${Number.isFinite(p.cashEur) ? `<tr><td>Ending Cash (Open + EBT − ΔWC)</td><td><strong>${formatCompactEur(p.cashEur, 2)}</strong></td><td>${Number.isFinite(b.cashEur) ? formatCompactEur(b.cashEur, 2) : '—'}</td><td>${Number.isFinite(d.cashEur) ? formatSignedEur(d.cashEur) : (Number.isFinite(b.cashEur) ? formatSignedEur(p.cashEur - b.cashEur) : '—')}</td></tr>` : ''}
                 <tr><td>Service Level (Fill)</td><td>${formatPct(p.serviceLevelPct, 1)}</td><td>${formatPct(b.serviceLevelPct, 1)}</td><td>${formatSignedPp(d.serviceLevelPct, 1)}</td></tr>
                 <tr><td>Customer OTIF Chargebacks</td><td>${fmtSlaVal(pSla)}</td><td>${fmtSlaVal(bSla)}</td><td>${formatSignedEur(dSla)}</td></tr>
                 <tr><td>Net CTS Advantage (vs. Fair Share)</td><td>${formatSignedEur(pCtsAdv)}</td><td>${formatSignedEur(bCtsAdv)}</td><td>${formatSignedEur(dCtsAdv)}</td></tr>
@@ -219,7 +345,7 @@ export function renderBoardroomReview(
               <div class="insight-card"><strong>${idx + 1}.</strong> ${escapeHtml(note)}</div>`).join('')}
           </div>
           <details class="ibp-research-drawer" style="margin-top:10px">
-            <summary>Academic &amp; Practitioner IBP Grounding (6 Primers)</summary>
+            <summary>Academic &amp; Practitioner IBP Grounding (${Object.keys(IBP_RESEARCH_NOTES || {}).length} Primers)</summary>
             <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
               ${Object.values(IBP_RESEARCH_NOTES || {}).map((n) => `<div class="ibp-research-card"><strong>${escapeHtml(n.shortTitle)} <span class="mp-label-sub">(${escapeHtml(n.citation)})</span></strong><span>${escapeHtml(n.summary)} <strong>Practice:</strong> ${escapeHtml(n.implication)}</span></div>`).join('')}
             </div>
@@ -278,9 +404,13 @@ export function renderBoardroomReview(
     </div>
 
     <div class="card">
-      <div class="card-head">
+      <div class="card-head" style="flex-wrap:wrap;gap:8px">
         <h2 class="card-title">${iconSvg('layers', 17)} Closed-Loop Decision Post-Mortem (DEC-01..12)</h2>
-        <span class="badge badge-neutral">${r.decisionLog.length} logged cycles${canInspect ? ' · Click any row to inspect month recap' : ''}</span>
+        <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span class="badge badge-neutral">${r.decisionLog.length} logged cycles${canInspect ? ' · Click any row to inspect month recap' : ''}</span>
+          <button type="button" class="btn btn-sm" id="rev-export-csv" title="Download DEC-01..12 post-mortem table as CSV">${iconSvg('download', 14)} Export CSV</button>
+          <button type="button" class="btn btn-sm" id="rev-export-json" title="Download full Boardroom Review &amp; DEC-01..12 summary as JSON">${iconSvg('download', 14)} Export JSON</button>
+        </div>
       </div>
       <div class="table-scroll">
         <table class="data-table" id="rev-dec-table">
@@ -340,6 +470,31 @@ export function renderBoardroomReview(
 
   container.querySelector('#rev-download').addEventListener('click', () => {
     downloadScoreCardPng(canvas, r.scenarioName);
+  });
+  const baseSlug = `chaincraft-${slugifyName(gameState.scenario?.id || r.scenarioName)}-seed-${r.seed}`;
+  container.querySelector('#rev-export-csv')?.addEventListener('click', () => {
+    downloadTextFile(`${baseSlug}-dec01-12.csv`, buildDecisionLogCsv(gameState), 'text/csv;charset=utf-8');
+  });
+  container.querySelector('#rev-export-json')?.addEventListener('click', () => {
+    downloadTextFile(`${baseSlug}-review.json`, JSON.stringify(buildBoardroomReviewJson(gameState), null, 2), 'application/json;charset=utf-8');
+  });
+  container.querySelector('#rev-share-challenge')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    const baseHref = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
+    const shareUrl = buildChallengeUrl(baseHref, { scenarioId: gameState.scenario?.id || r.scenarioId || r.scenarioName, seed: r.seed });
+    if (!shareUrl) return;
+    try {
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        const parsed = new URL(shareUrl);
+        window.history.replaceState(null, '', `${parsed.pathname}${parsed.search}${parsed.hash}`);
+      }
+      globalThis.navigator?.clipboard?.writeText?.(shareUrl)?.catch?.(() => {});
+    } catch { /* ignore clipboard unavailability */ }
+    if (btn) {
+      const prev = btn.textContent;
+      btn.textContent = 'Challenge Link Copied!';
+      setTimeout(() => { if (btn.isConnected) btn.textContent = prev; }, 1800);
+    }
   });
   container.querySelector('#rp-review-room-btn')?.addEventListener('click', () => onMpOpenRoom?.());
   container.querySelector('#rp-review-exit')?.addEventListener('click', () => onRpExit?.());

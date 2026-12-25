@@ -13,11 +13,13 @@ import { evaluateFashionFlow } from './fashion-physics.mjs';
 import { FAMILY_DRIVERS, MODEL_IDS } from './forecast-models.mjs';
 import { MARKDOWN_ACTIONS, computeMonthPnl, computeSupplyWindow, sumFamilyUnits } from './game-eval.mjs';
 import { DEMAND_REGIME_IDS, POLICY_MATURITY_IDS } from './inventory-science.mjs';
-import { NPI_GATES, PREPACK_MODES, SKU_REINTRO_MAX_PCT_PER_MO, TAIL_EXIT_PACES } from './portfolio-engine.mjs';
+import { NPI_GATES, PREPACK_MODES, TAIL_EXIT_PACES } from './portfolio-engine.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 import { getShockForMonth } from './shocks.mjs';
 import { PUSHBACK_IDS, evaluateSupplyConstraints } from './supply-network.mjs';
 import { createVintageTracker } from './vintage-fva.mjs';
+
+export { pickBotDecision } from './bot-planner.mjs';
 
 export function createActor(scenario, onHandTotal, domainId = 'consumer_goods') {
   const isFashion = domainId === 'fashion_house';
@@ -153,35 +155,6 @@ export function appendHistoryRow(historyByFamily, { monthIdx, monthName, actualR
       promo, macro, priceIdx: 1.0 - promo * 0.06,
     }],
   ]));
-}
-
-export function pickBotDecision(game, actor, shock, domainId = null) {
-  const isFashion = (domainId || game?.domainId) === 'fashion_house';
-  const shockOpt = shock
-    ? [...shock.options].sort((a, b) =>
-      ((b.effects.cashDeltaEur || 0) - (b.effects.leadTimeDelta || 0) * 18_000)
-      - ((a.effects.cashDeltaEur || 0) - (a.effects.leadTimeDelta || 0) * 18_000))[0]
-    : null;
-  return {
-    modelId: 'ensemble', salesWeightPct: 38, familyWeights: {}, autoDebias: true,
-    auditedIds: ['sales_vp', 'ecom_lead', 'ka_dir'], opsResponseId: 'rebalance_smooth',
-    airChasePct: actor.carbonPriceEur >= 115 ? 2 : actor.leadTimeDays >= 46 ? 8 : 4,
-    hubShiftPct: 5, pullForwardPct: 14,
-    markdownAction: ((isFashion ? (game.monthIndex === 5 || game.monthIndex === 11) : game.monthIndex === 11) && sumFamilyUnits(actor.onHandByFamily) > 42_000) ? 'targeted' : 'hold',
-    shockOptionId: shockOpt?.id || null,
-    tailExitPace: 'phased_2m',
-    tailCutPct: isFashion
-      ? Math.max(24, Math.max(0, (actor.plannedTailCutPct ?? actor.committedTailCutPct ?? 0) - SKU_REINTRO_MAX_PCT_PER_MO))
-      : Math.max(14, Math.max(0, (actor.plannedTailCutPct ?? actor.committedTailCutPct ?? 0) - SKU_REINTRO_MAX_PCT_PER_MO)),
-    npiGate: shock ? 'phased_focus' : 'full_launch',
-    prepackRatio: 'balanced_packs', customerPolicy: 'pocket_margin_lp',
-    ...(isFashion ? {
-      proactiveOffloadPct: game.monthIndex <= 3 ? 25 : 0,
-      skuClearancePct: (actor.nonMoverUnits || 0) > 10_000
-        || ((game.monthIndex === 4 || game.monthIndex === 5 || game.monthIndex === 10 || game.monthIndex === 11) && (actor.nonMoverUnits || 0) > 4_000)
-        ? 30 : (actor.nonMoverUnits || 0) > 6_000 ? 15 : 0,
-    } : {}),
-  };
 }
 
 export function buildSignals(seed) {
@@ -423,6 +396,7 @@ export function evaluateResolvedSupplyPnl({
         wholesaleShare: 0.35, proactiveOffloadPct: effOffloadPct, skuClearancePct: decision.skuClearancePct,
         tailCutPct: portfolio?.tailCutPct || 0, nonMoverStartUnits: actor?.nonMoverUnits || 0, effLeadDays: lead,
         priorProactiveOffloadPct: monthIdx > 0 ? (actor?.lastProactiveOffloadPct ?? null) : null,
+        shockOffloadBoostPct: Math.max(0, Number(shockFx?.proactiveOffloadBoostPct) || 0),
         shock: shockObj, weatherProfile, demandByFamily: realDem,
       })))
     : null;
@@ -431,7 +405,13 @@ export function evaluateResolvedSupplyPnl({
     actor, monthIdx, demandByFamily: realDem, shockFx, decision, constraints,
     isDec: isSeasonalGate, portfolio, multiConstraints, customerAllocation, domainId, fashionFlow: effFashionFlow,
   });
-  return { multiConstraints, customerAllocation, projectedMetrics, fashionFlow: effFashionFlow };
+  const reconciledFlow = effFashionFlow ? {
+    ...effFashionFlow,
+    nonMoverEndUnits: projectedMetrics.nonMoverEndUnits ?? effFashionFlow.nonMoverEndUnits,
+    nonMoverStorageFeeEur: projectedMetrics.nonMoverStorageFeeEur ?? effFashionFlow.nonMoverStorageFeeEur,
+    manualSpaceUtilPct: round((((projectedMetrics.nonMoverEndUnits ?? effFashionFlow.nonMoverEndUnits) + Math.round(effFashionFlow.proactiveOffloadUnits * 0.35 + effFashionFlow.reactiveOverflowUnits * 0.45)) / Math.max(1, effFashionFlow.manualStorageCap)) * 100, 1),
+  } : null;
+  return { multiConstraints, customerAllocation, projectedMetrics, fashionFlow: reconciledFlow };
 }
 
 /** Coupled Stage 4 + Stage 5 + Stage 6 physical & financial evaluation */

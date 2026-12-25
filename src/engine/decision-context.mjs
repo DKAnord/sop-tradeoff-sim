@@ -193,12 +193,15 @@ export function buildDecisionContext(game, preview = null, decision = null) {
   const props = preview.salesInputs?.proposals || [];
   const ecom = props.find((p) => p.stakeholderId === 'ecom_lead'), vp = props.find((p) => p.stakeholderId === 'sales_vp'), ka = props.find((p) => p.stakeholderId === 'ka_dir');
   const askDeltaPct = round(Number(preview.salesInputs?.aggregateDeltaPct ?? 0), 1);
+  const vpHistBias = isFashion ? '+14.0%' : '+12.5%', ecomHistFva = isFashion ? '+3.2pp' : '+3.6pp', kaHistBias = isFashion ? '-5.0%' : '-6.5%';
+  const vpFamLbl = isFashion ? 'Fast-Trend' : 'Hero';
+  const hubPairLbl = isFashion ? 'Auto/Manual Hub' : 'North/Central DC';
   const commercialTone = cons.biasSeverity === 'red' ? 'risk' : (cons.biasSeverity === 'amber' || (!dec.autoDebias && dec.salesWeightPct >= 50)) ? 'warn' : 'good';
   const commercialBrief = {
     headline: cons.hasBiasOffsetMasking
       ? `Sales ${fmtSignedPct(askDeltaPct, 1)} (Masking Alert · ${dec.autoDebias ? 'Debiased' : 'Debias OFF'})`
       : `Sales Ask ${fmtSignedPct(askDeltaPct, 1)} vs Stat · ${dec.autoDebias ? `Debiased (-${fmtK(cons.trimmedUnits)} u)` : `Raw ${dec.salesWeightPct}% wt`}`,
-    detail: `D2C ${fmtSignedPct(ecom?.deltaPct ?? 0, 1)} (+3.6pp FVA, ${ecom?.evidenceQuality || 'strong'}) · Retail VP ${fmtSignedPct(vp?.deltaPct ?? 0, 1)} (+12.5% chronic bias) · Key Accts ${fmtSignedPct(ka?.deltaPct ?? 0, 1)} (-6.5% sandbagging). ${cons.fvaRiskNote}`,
+    detail: `D2C ${fmtSignedPct(ecom?.deltaPct ?? 0, 1)} (${ecomHistFva} FVA, ${ecom?.evidenceQuality || 'strong'}) · ${isFashion ? 'Brand VP' : 'Retail VP'} ${fmtSignedPct(vp?.deltaPct ?? 0, 1)} (${vpHistBias} chronic bias) · Key Accts ${fmtSignedPct(ka?.deltaPct ?? 0, 1)} (${kaHistBias} sandbagging). ${cons.fvaRiskNote}`,
     askDeltaPct, tone: commercialTone,
   };
 
@@ -209,7 +212,7 @@ export function buildDecisionContext(game, preview = null, decision = null) {
     headline: topBtl && (topBtl.isBinding || topBtl.status === 'amber')
       ? `${topBtl.shortLabel} ${Math.round(topBtl.utilPct)}% (€${shadowPriceEur.toFixed(2)}/u) · ${effLeadDays}d Ocean`
       : `Balanced (${Math.round(c.peakHubUtilPct)}% DC / ${Math.round(c.factoryUtilPct)}% Mill) · ${effLeadDays}d Ocean`,
-    detail: `North/Central DC ${Math.round(c.northHubUtilPct)}%/${Math.round(c.centralHubUtilPct)}% · Mill ${Math.round(c.factoryUtilPct)}% · Transit ${effLeadDays}d · Frozen M+0 churn ${fmtEurShort(churnTaxEur)}.`,
+    detail: `${hubPairLbl} ${Math.round(c.northHubUtilPct)}%/${Math.round(c.centralHubUtilPct)}% · Mill ${Math.round(c.factoryUtilPct)}% · Transit ${effLeadDays}d · Frozen M+0 churn ${fmtEurShort(churnTaxEur)}.`,
     utilPct, shadowPriceEur,
     tone: (preview.multiConstraints?.bindingCount > 0 || c.pushbackSeverity === 'red') ? 'risk' : (c.pushbackSeverity === 'amber' || shadowPriceEur > 0) ? 'warn' : 'good',
   };
@@ -287,8 +290,8 @@ export function buildDecisionContext(game, preview = null, decision = null) {
     demand: {
       id: 'demand', stage: 3, noteId: 'fva_debiasing', tone: commercialTone,
       badge: dec.autoDebias ? `${(preview.selectedModel.effectiveWapePct ?? preview.selectedModel.wapePct).toFixed(1)}% WAPE · Debiased` : `Sales ${fmtSignedPct(askDeltaPct, 1)} · Raw Blend`,
-      liveContext: `Sales asks ${fmtSignedPct(askDeltaPct, 1)} vs ${mdlShort} (D2C ${fmtSignedPct(ecom?.deltaPct ?? 0, 1)} high-FVA signal; Retail VP ${fmtSignedPct(vp?.deltaPct ?? 0, 1)} bias${dec.autoDebias ? `, -${fmtK(cons.trimmedUnits)} u trimmed` : ''}).`,
-      ruleOfThumb: 'Blend 35–45% commercial weight with Auto-Debias ON to capture D2C signal without buying +12.5% Hero hype.',
+      liveContext: `Sales asks ${fmtSignedPct(askDeltaPct, 1)} vs ${mdlShort} (D2C ${fmtSignedPct(ecom?.deltaPct ?? 0, 1)} high-FVA signal; ${isFashion ? 'Brand VP' : 'Retail VP'} ${fmtSignedPct(vp?.deltaPct ?? 0, 1)} bias${dec.autoDebias ? `, -${fmtK(cons.trimmedUnits)} u trimmed` : ''}).`,
+      ruleOfThumb: `Blend 35–45% commercial weight with Auto-Debias ON to capture D2C signal without buying ${vpHistBias} ${vpFamLbl} hype.`,
     },
     air_mode: {
       id: 'air_mode', stage: 4, noteId: 'tailored_base_surge',
@@ -296,7 +299,7 @@ export function buildDecisionContext(game, preview = null, decision = null) {
       badge: dec.airChasePct === 0 ? `0% Air · Ocean Base (${availableWosWeeks.toFixed(1)}w avail)` : `${dec.airChasePct}% Air (${fmtK(c.totalAirUnits)} u · ${pm.co2Tonnes.toFixed(1)}t CO₂e)`,
       liveContext: wastingAir ? `${availableWosWeeks.toFixed(1)}w available cover already serves 100% demand — ${dec.airChasePct}% air burns €5.50/u + ETS CO₂e for 0 extra sales.`
         : dec.airChasePct === 0 && !needsAir ? `${availableWosWeeks.toFixed(1)}w available cover serves 100% demand on €0.85/u ocean base load (€0 air expedite waste).`
-          : pm.stockoutUnits > 0 && dec.airChasePct < 8 ? `Cover tight (${availableWosWeeks.toFixed(1)}w, ${fmtK(pm.stockoutUnits)} u short) — an 8–14% air bridge rescues sales across ${effLeadDays}d transit.`
+          : pm.stockoutUnits > 0 && dec.airChasePct < 8 ? `Shortfall (${fmtK(pm.stockoutUnits)} u short, ${availableWosWeeks.toFixed(1)}w avail / ${projectedEndWosWeeks.toFixed(1)}w end) — an 8–14% air bridge rescues sales across ${effLeadDays}d transit.`
             : `${dec.airChasePct}% air bridge (${fmtK(c.totalAirUnits)} u) buffers ${effLeadDays}d ocean transit at ${pm.co2Tonnes.toFixed(1)} / 82t CO₂e.`,
       ruleOfThumb: 'Hold 0% Air-Chase when available cover >= 4.0w with 0 stockouts; surge 8–16% air only for shortages or >=44d transit.',
     },
@@ -375,6 +378,7 @@ export function buildDecisionContext(game, preview = null, decision = null) {
   } : undefined;
 
   return {
+    domainId: game?.domainId || 'consumer_goods',
     monthIdx: m, monthLabel,
     situation: { wosWeeks, availableWosWeeks, projectedEndWosWeeks, coverStatus, coverBadge, coverSummary, decOverhangUnits, timeFence, horizon, commercialBrief, supplyBrief, financeBrief, fourNumbers },
     cards, markdownEvaluations, baselineOpsPosture, roleContextBySeat,

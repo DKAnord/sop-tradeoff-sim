@@ -241,6 +241,7 @@ export function simulateSeason(leverInput = {}, options = {}) {
   const initialOnHand = onHand;
 
   let cash = MODEL.initialCashEur;
+  let prevWorkingCapital = (initialOnHand + initialPipeline) * MODEL.unitCostEur * adv.dsoWcMult;
   let totalDemand = 0, totalFullPriceSales = 0, totalMarkdownSales = 0, totalLiquidated = 0;
   let totalStockouts = 0, totalOrderedOcean = 0, totalOrderedAir = 0, totalRevenue = 0;
   let totalCogs = 0, totalFreight = 0, totalCarbonCost = 0, totalHolding = 0;
@@ -378,7 +379,10 @@ export function simulateSeason(leverInput = {}, options = {}) {
     const fixedOpex = MODEL.fixedOpexMonthlyEur - adv.monthlyComplexitySavedEur + adv.monthlyMaterialRetainerEur;
 
     const monthEbt = revenue - cogs - freightCost - carbonCost - holdingCost - stockoutPenalty - liquidationLoss - fixedOpex;
-    cash += monthEbt;
+    const wcDeltaEur = workingCapital - prevWorkingCapital;
+    const freeCashFlowEur = monthEbt - wcDeltaEur;
+    cash += freeCashFlowEur;
+    prevWorkingCapital = workingCapital;
     onHand = endOnHand;
     backlog = nextBacklog;
 
@@ -398,6 +402,7 @@ export function simulateSeason(leverInput = {}, options = {}) {
         oceanOrder: Math.round(oceanOrder), airOrder: Math.round(airOrder), arrivalsOcean: Math.round(arrivalsOcean),
         endOnHand: Math.round(endOnHand), endPipeline: Math.round(endPipeline),
         hubUtilPct: Number(hubUtilPct.toFixed(1)), workingCapitalEur: Math.round(workingCapital),
+        wcDeltaEur: Math.round(wcDeltaEur), freeCashFlowEur: Math.round(freeCashFlowEur),
         ebtEur: Math.round(monthEbt), cashEur: Math.round(cash), co2Tonnes: Number((monthCo2Kg / 1000).toFixed(2)),
       });
     }

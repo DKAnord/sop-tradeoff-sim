@@ -25,6 +25,10 @@ const NEARSHORE_FEE_EUR = 2.6;
 const AIR_FEE_EUR = 5.5;
 
 const statusFromUtil = (pct, amberAt = 90, redAt = 100) => (pct >= redAt ? 'red' : pct >= amberAt ? 'amber' : 'ok');
+const fmtInt = (val) => {
+  const n = Math.round(Number(val) || 0);
+  return `${n < 0 ? '-' : ''}${String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+};
 
 function sumFamilyMap(map, fallback = 0) {
   if (!map || typeof map !== 'object') return Math.max(0, Number(fallback) || 0);
@@ -32,8 +36,9 @@ function sumFamilyMap(map, fallback = 0) {
   return s > 0 ? s : Math.max(0, Number(fallback) || 0);
 }
 
-function calcCo2Tonnes(ocean, air, nearshore, leadTimeDays, airEmissionScale = 1.0, instantAirUnits = 0) {
-  const detour = 1 + Math.max(0, leadTimeDays - 35) * 0.0175;
+function calcCo2Tonnes(ocean, air, nearshore, leadTimeDays, airEmissionScale = 1.0, instantAirUnits = 0, oceanDistanceDelta = 0) {
+  const distKm = Math.max(0, Number(oceanDistanceDelta) || 0);
+  const detour = distKm > 0 ? 1 + distKm / 18_500 : 1 + Math.max(0, leadTimeDays - 35) * 0.0175;
   const kg = ocean * GLEC_FACTORS.oceanKgPerUnit * detour
     + (air + instantAirUnits) * GLEC_FACTORS.airKgPerUnit * airEmissionScale
     + nearshore * GLEC_FACTORS.nearshoreKgPerUnit;
@@ -46,6 +51,7 @@ function buildCoreFlow({
   nearshoreShare, extraAirUnits, overtimeFlex, overflow3pl, rationShare, equalizeHubs = false, instantAirUnits = 0,
   backlogUnits = 0, policyMaturity = 'default', monthIdx = 0, horizonRmseUnits = 0,
   domainId = 'consumer_goods', proactiveOffloadPct = 0, baseConstrainedCap = null,
+  minOceanOrderPct = 0, oceanDistanceDelta = 0,
 }) {
   const isFashion = domainId === 'fashion_house';
   const pack = isFashion ? getDomainPack('fashion_house') : null;
@@ -85,11 +91,19 @@ function buildCoreFlow({
   } else {
     invGap = clamp(effectiveDemand * 0.16 - onHand * 0.18, 0, 18_000);
   }
-  const rawOrder = Math.max(4_000, effectiveDemand * smoothFactor + invGap + effBacklog);
+  const effMinOceanPct = clamp(Number(minOceanOrderPct) || 0, 0, 150);
+  const effOceanDistDelta = clamp(Number(oceanDistanceDelta) || 0, 0, 20_000);
+  const oceanDistanceKm = 18_500 + effOceanDistDelta;
+  const voyagePipeBuffer = effOceanDistDelta > 0 ? Math.round(effectiveDemand * (effOceanDistDelta / 18_500) * 0.12) : 0;
+  const baseRawOrder = Math.max(4_000, effectiveDemand * smoothFactor + invGap + effBacklog + voyagePipeBuffer);
 
-  const airUnits = Math.round(rawOrder * (clamp(airChasePct, 0, 40) / 100) + extraAirUnits);
-  const nearshoreUnits = Math.round(rawOrder * nearshoreShare);
-  const oceanUnits = Math.max(0, Math.round(rawOrder - airUnits - nearshoreUnits * 0.65));
+  const airUnits = Math.round(baseRawOrder * (clamp(airChasePct, 0, 40) / 100) + extraAirUnits);
+  const nearshoreUnits = Math.round(baseRawOrder * nearshoreShare);
+  const baseOceanUnits = Math.max(0, Math.round(baseRawOrder - airUnits - nearshoreUnits * 0.65));
+  const moqFloorUnits = effMinOceanPct > 0 ? Math.round(effectiveDemand * (effMinOceanPct / 100)) : 0;
+  const oceanUnits = Math.max(baseOceanUnits, moqFloorUnits);
+  const moqSurplusUnits = Math.max(0, oceanUnits - baseOceanUnits);
+  const rawOrder = baseRawOrder + moqSurplusUnits;
   const asiaAirOut = Math.round(airUnits * 0.72);
   const factoryLoad = oceanUnits + asiaAirOut + Math.round(Math.max(0, Number(instantAirUnits) || 0) * 0.72) + Math.round(nearshoreUnits * 0.35);
 
@@ -99,7 +113,7 @@ function buildCoreFlow({
   const overtimeUnits = Math.max(0, Math.round(factoryLoad - regCap));
   const factoryCapShortfall = Math.max(0, Math.round(factoryLoad - effFactoryCap));
 
-  const totalReceipts = effectiveDemand * 0.94 + Math.max(0, invGap * 0.85);
+  const totalReceipts = effectiveDemand * 0.94 + Math.max(0, invGap * 0.85) + moqSurplusUnits * 0.35;
   const hubLoadTotal = Math.round(onHand * 0.42 + totalReceipts * smoothFactor);
   const eqNorth = northCap / Math.max(1, northCap + centralCap);
   const manualNorth = clamp(
@@ -132,6 +146,8 @@ function buildCoreFlow({
   return {
     regCap, otCap, effFactoryCap, northCap, centralCap, demand, effectiveDemand, rawOrder: Math.round(rawOrder),
     oceanUnits, airUnits, instantAirUnits, totalAirUnits: airUnits + instantAirUnits, nearshoreUnits,
+    minOceanOrderPct: effMinOceanPct, moqFloorUnits, moqSurplusUnits,
+    oceanDistanceDelta: effOceanDistDelta, oceanDistanceKm,
     factoryLoad: Math.round(factoryLoad), factoryUtilPct, factoryEffUtilPct, overtimeFlex, overflow3pl,
     overtimeUnits, factoryCapShortfall, northLoad, centralLoad, northHubUtilPct, centralHubUtilPct,
     peakHubUtilPct, rawOverflow, overflowUnits, absorbed3plUnits, constrainedSupplyUnits,
@@ -145,7 +161,7 @@ function buildGraph(flow, { airChasePct, leadTimeDays, hasShock, airEmissionScal
   const factorySt = flow.factoryCapShortfall > 0 ? 'red' : flow.factoryLoad > flow.regCap ? 'amber' : statusFromUtil(flow.factoryUtilPct, 94, 105);
   const nearSt = flow.nearshoreUnits > 12_000 ? 'amber' : 'ok';
   const airSt = flow.totalAirUnits >= 10_000 || airChasePct >= 20 ? 'red' : flow.totalAirUnits >= 5_500 || airChasePct >= 12 ? 'amber' : 'ok';
-  const oceanSt = leadTimeDays >= 48 ? 'red' : leadTimeDays >= 40 ? 'amber' : 'ok';
+  const oceanSt = leadTimeDays >= 48 || flow.oceanDistanceDelta >= 6_000 ? 'red' : leadTimeDays >= 40 || flow.oceanDistanceDelta >= 3_000 ? 'amber' : 'ok';
   const fillRatio = clamp(flow.constrainedSupplyUnits / Math.max(1, flow.demand), 0.5, 1.0);
   const hubSum = Math.max(1, flow.northLoad + flow.centralLoad);
   const northCapLabel = flow.overflow3pl && flow.northLoad > flow.northCap ? `${Math.round(flow.northCap / 1000)}k+3PL` : `${Math.round(flow.northCap / 1000)}k`;
@@ -161,9 +177,9 @@ function buildGraph(flow, { airChasePct, leadTimeDays, hasShock, airEmissionScal
       metric: `${Math.round(flow.factoryLoad / 1000)}k / ${millCapLabel}`,
       utilPct: flow.overtimeFlex ? flow.factoryEffUtilPct : flow.factoryUtilPct, status: factorySt,
       causalNote: factorySt === 'red'
-        ? `Exceeds cap by ${flow.factoryCapShortfall.toLocaleString('en-US')} units; triggers overtime or delivery slip.`
+        ? `Exceeds cap by ${fmtInt(flow.factoryCapShortfall)} units; triggers overtime or delivery slip.`
         : flow.overtimeUnits > 0 && flow.overtimeFlex
-          ? `Running ${flow.overtimeUnits.toLocaleString('en-US')} overtime units within approved OT cap.`
+          ? `Running ${fmtInt(flow.overtimeUnits)} overtime units within approved OT cap.`
           : factorySt === 'amber' ? 'Approaching regular factory cap; pull-forward or nearshore flex recommended.'
             : 'Tier-1 mill operating comfortably within regular shift capacity.',
     },
@@ -177,9 +193,11 @@ function buildGraph(flow, { airChasePct, leadTimeDays, hasShock, airEmissionScal
       id: 'ocean_lane', tier: 2, label: 'Ocean Container Lane', metricKind: 'util',
       metric: `${Math.round(leadTimeDays)}d · ${Math.round(flow.oceanUnits / 1000)}k u`,
       utilPct: round(clamp((flow.oceanUnits / flow.regCap) * 100, 0, 140), 1), status: oceanSt,
-      causalNote: oceanSt !== 'ok'
-        ? `Extended ${Math.round(leadTimeDays)}d ocean transit inflates pipeline capital and voyage CO₂e.`
-        : `Low-carbon base lane (${GLEC_FACTORS.oceanKgPerUnit} kg CO₂e/u baseline).`,
+      causalNote: flow.oceanDistanceDelta > 0
+        ? `Cape detour (+${fmtInt(flow.oceanDistanceDelta)} km, ${fmtInt(flow.oceanDistanceKm)} km voyage · ${Math.round(leadTimeDays)}d) inflates pipeline capital and ocean CO₂e.`
+        : oceanSt !== 'ok'
+          ? `Extended ${Math.round(leadTimeDays)}d ocean transit inflates pipeline capital and voyage CO₂e.`
+          : `Low-carbon base lane (${GLEC_FACTORS.oceanKgPerUnit} kg CO₂e/u baseline).`,
     },
     {
       id: 'air_lane', tier: 2, label: 'Air-Chase Express', metricKind: 'util',
@@ -198,7 +216,7 @@ function buildGraph(flow, { airChasePct, leadTimeDays, hasShock, airEmissionScal
       metric: `${Math.round(flow.northLoad / 1000)}k / ${northCapLabel}`,
       utilPct: flow.northHubUtilPct, status: northSt,
       causalNote: flow.overflow3pl && flow.northLoad > flow.northCap
-        ? `Overflow absorbed by temporary 3PL pallets (${Math.round(flow.northLoad - flow.northCap).toLocaleString('en-US')} u).`
+        ? `Overflow absorbed by temporary 3PL pallets (${fmtInt(flow.northLoad - flow.northCap)} u).`
         : northSt === 'red' ? `Exceeds cap (${Math.round(flow.northCap / 1000)}k); shift volume to ${manualHubName} or book 3PL overflow.`
           : northSt === 'amber' ? 'High seasonal pallet density — monitor receiving dock throughput.'
             : hasShock ? 'Absorbing active shock flow within available dock headroom.' : `Healthy storage buffer across ${autoHubName}.`,
@@ -208,7 +226,7 @@ function buildGraph(flow, { airChasePct, leadTimeDays, hasShock, airEmissionScal
       metric: `${Math.round(flow.centralLoad / 1000)}k / ${centralCapLabel}`,
       utilPct: flow.centralHubUtilPct, status: centralSt,
       causalNote: flow.overflow3pl && flow.centralLoad > flow.centralCap
-        ? `Overflow absorbed by temporary 3PL pallets (${Math.round(flow.centralLoad - flow.centralCap).toLocaleString('en-US')} u).`
+        ? `Overflow absorbed by temporary 3PL pallets (${fmtInt(flow.centralLoad - flow.centralCap)} u).`
         : centralSt === 'red' ? `Pallet cap (${Math.round(flow.centralCap / 1000)}k) breached — pull peak volume forward or expand 3PL.`
           : `Receives rebalanced transfers to relieve ${autoHubName} congestion.`,
     },
@@ -242,7 +260,7 @@ function buildGraph(flow, { airChasePct, leadTimeDays, hasShock, airEmissionScal
       utilPct: chFillPct, status: st,
       causalNote: st !== 'ok'
         ? ch.id === 'wholesale' && chRation > 0
-          ? `Wholesale rationed by ${Math.round(chRation).toLocaleString('en-US')} u (${chFillPct}% fill) to defend hubs and D2C margin.`
+          ? `Wholesale rationed by ${fmtInt(chRation)} u (${chFillPct}% fill) to defend hubs and D2C margin.`
           : `Allocation shortfall (${chFillPct}% fill) risks SLA penalties.`
         : `Receiving ${Math.round(ch.share * 100)}% channel mix at ${ch.marginMult.toFixed(2)}× margin index.`,
     });
@@ -253,13 +271,14 @@ function buildGraph(flow, { airChasePct, leadTimeDays, hasShock, airEmissionScal
   return { nodes, edges };
 }
 
-function buildPushbackOptions(baseFlow, args, baseCo2) {
+function buildPushbackOptions(baseFlow, args, baseCo2, onlyId = null) {
   const {
     demand, onHand, airChasePct, hubShiftPct, pullForwardPct, factoryCapMult, hubCapMult,
     factoryCapReliefMult = 1.0, palletCapReliefMult = 1.0,
     leadTimeDays, carbonPriceEur, airEmissionScale, instantAirUnits,
     backlogUnits = 0, policyMaturity = 'default', monthIdx = 0, horizonRmseUnits = 0,
     domainId = 'consumer_goods', proactiveOffloadPct = 0,
+    minOceanOrderPct = 0, oceanDistanceDelta = 0,
   } = args;
   const baseFill = Math.min(100, (baseFlow.constrainedSupplyUnits / Math.max(1, demand)) * 100);
   const specs = [
@@ -303,7 +322,8 @@ function buildPushbackOptions(baseFlow, args, baseCo2) {
     },
   ];
 
-  return specs.map((sp) => {
+  const activeSpecs = onlyId ? specs.filter((sp) => sp.id === onlyId) : specs;
+  return activeSpecs.map((sp) => {
     const f = buildCoreFlow({
       demand, onHand, airChasePct,
       hubShiftPct: hubShiftPct + sp.hubShiftDelta, pullForwardPct: pullForwardPct + sp.pullForwardDelta,
@@ -312,10 +332,10 @@ function buildPushbackOptions(baseFlow, args, baseCo2) {
       overtimeFlex: sp.overtimeFlex, overflow3pl: sp.overflow3pl, rationShare: sp.rationShare,
       equalizeHubs: Boolean(sp.equalizeHubs), instantAirUnits,
       backlogUnits, policyMaturity, monthIdx, horizonRmseUnits,
-      domainId, proactiveOffloadPct,
+      domainId, proactiveOffloadPct, minOceanOrderPct, oceanDistanceDelta,
       baseConstrainedCap: sp.rationShare > 0 ? baseFlow.constrainedSupplyUnits : null,
     });
-    const co2DeltaTonnes = round(calcCo2Tonnes(f.oceanUnits, f.airUnits, f.nearshoreUnits, leadTimeDays, airEmissionScale, instantAirUnits) - baseCo2, 1);
+    const co2DeltaTonnes = round(calcCo2Tonnes(f.oceanUnits, f.airUnits, f.nearshoreUnits, leadTimeDays, airEmissionScale, instantAirUnits, oceanDistanceDelta) - baseCo2, 1);
     const rawCost = sp.costFn(f);
     const ebtDeltaEur = Math.round(-(rawCost + (sp.rationShare > 0 ? Math.max(0, baseFlow.constrainedSupplyUnits - f.constrainedSupplyUnits) * 14 : 0) + co2DeltaTonnes * carbonPriceEur));
     const fillRateDeltaPp = round(Math.min(100, (f.constrainedSupplyUnits / Math.max(1, demand)) * 100) - baseFill, 1);
@@ -332,15 +352,44 @@ function buildPushbackOptions(baseFlow, args, baseCo2) {
 /**
  * Evaluate 4-tier supply constraints, utilization, Late-Churn tax, CO₂e, and Ops pushback.
  */
+function countNodeSeverities(flow, airChasePct, leadTimeDays) {
+  const northSt = flow.overflow3pl && flow.northHubUtilPct >= 100 ? 'amber' : statusFromUtil(flow.northHubUtilPct, 90, 100);
+  const centralSt = flow.overflow3pl && flow.centralHubUtilPct >= 100 ? 'amber' : statusFromUtil(flow.centralHubUtilPct, 90, 100);
+  const factorySt = flow.factoryCapShortfall > 0 ? 'red' : flow.factoryLoad > flow.regCap ? 'amber' : statusFromUtil(flow.factoryUtilPct, 94, 105);
+  const nearSt = flow.nearshoreUnits > 12_000 ? 'amber' : 'ok';
+  const airSt = flow.totalAirUnits >= 10_000 || airChasePct >= 20 ? 'red' : flow.totalAirUnits >= 5_500 || airChasePct >= 12 ? 'amber' : 'ok';
+  const oceanSt = leadTimeDays >= 48 || flow.oceanDistanceDelta >= 6_000 ? 'red' : leadTimeDays >= 40 || flow.oceanDistanceDelta >= 3_000 ? 'amber' : 'ok';
+  let red = 0, amber = 0;
+  for (const st of [northSt, centralSt, factorySt, nearSt, airSt, oceanSt]) {
+    if (st === 'red') red += 1;
+    else if (st === 'amber') amber += 1;
+  }
+  const fillRatio = clamp(flow.constrainedSupplyUnits / Math.max(1, flow.demand), 0.5, 1.0);
+  const rationedUnits = Math.max(0, flow.demand - flow.effectiveDemand);
+  for (const ch of CHANNELS) {
+    const chDem = flow.demand * ch.share;
+    const chRation = ch.id === 'wholesale' ? rationedUnits : 0;
+    const chFillRatio = ch.id === 'wholesale' && chRation > 0
+      ? clamp(Math.min(fillRatio, 1 - chRation / Math.max(1, chDem)), 0.5, 1.0)
+      : fillRatio;
+    const chFillPct = round(clamp(chFillRatio * 100, 0, 100), 0);
+    if (chFillPct < 89) red += 1;
+    else if (chFillPct < 95) amber += 1;
+  }
+  return { bottleneckCount: red, tightCount: amber };
+}
+
 export function evaluateSupplyConstraints({
   consensusByFamily = null, totalConsensusUnits = 50_000, onHandByFamily = null, pipeline = null,
   leadTimeDays = 34, airChasePct = 6, hubShiftPct = 0, pullForwardPct = 0,
   carbonPriceEur = 85, airEmissionScale = 1.0, instantAirUnits = 0,
   shock = null, frozenCommitmentUnits = 0, prevLag1Total = null, prevLag2Total = null,
   useVintageChurn = false, vintageConsensusUnits = null, opsResponseId = null, skipPushbackOptions = false,
+  skipGraph = false,
   portfolioMeta = null,
   backlogUnits = 0, policyMaturity = 'default', monthIdx = 0, horizonRmseUnits = 0,
   domainId = 'consumer_goods', proactiveOffloadPct = 0, labelPack = null,
+  minOceanOrderPct = null, oceanDistanceDelta = null,
 } = {}) {
   const isFashion = domainId === 'fashion_house';
   const pack = isFashion ? getDomainPack('fashion_house') : null;
@@ -362,6 +411,8 @@ export function evaluateSupplyConstraints({
   const effPull = clamp(Number(pullForwardPct ?? 0), 0, 30);
   const effAirScale = clamp(Number(airEmissionScale ?? 1.0), 0.5, 1.5);
   const effInstantAir = Math.max(0, Math.round(Number(instantAirUnits) || 0));
+  const effMinOceanPct = clamp(Number(minOceanOrderPct ?? shock?.minOceanOrderPct ?? 0) || 0, 0, 150);
+  const effOceanDistDelta = clamp(Number(oceanDistanceDelta ?? shock?.oceanDistanceDelta ?? 0) || 0, 0, 20_000);
   const sciArgs = {
     backlogUnits: Math.max(0, Number(backlogUnits) || 0),
     policyMaturity: policyMaturity || 'default',
@@ -369,6 +420,8 @@ export function evaluateSupplyConstraints({
     horizonRmseUnits: Math.max(0, Number(horizonRmseUnits) || 0),
     domainId: isFashion ? 'fashion_house' : 'consumer_goods',
     proactiveOffloadPct: effOffload,
+    minOceanOrderPct: effMinOceanPct,
+    oceanDistanceDelta: effOceanDistDelta,
   };
 
   const baseFlow = buildCoreFlow({
@@ -377,7 +430,7 @@ export function evaluateSupplyConstraints({
     nearshoreShare: 0.08, extraAirUnits: 0, overtimeFlex: false, overflow3pl: false, rationShare: 0,
     instantAirUnits: effInstantAir, ...sciArgs,
   });
-  const baseCo2 = calcCo2Tonnes(baseFlow.oceanUnits, baseFlow.airUnits, baseFlow.nearshoreUnits, effLead, effAirScale, effInstantAir);
+  const baseCo2 = calcCo2Tonnes(baseFlow.oceanUnits, baseFlow.airUnits, baseFlow.nearshoreUnits, effLead, effAirScale, effInstantAir, effOceanDistDelta);
   const pbArgs = {
     demand, onHand, airChasePct: effAirPct, hubShiftPct: effShift, pullForwardPct: effPull,
     factoryCapMult, hubCapMult, factoryCapReliefMult, palletCapReliefMult,
@@ -387,16 +440,24 @@ export function evaluateSupplyConstraints({
   const pushbackOptions = skipPushbackOptions ? [] : buildPushbackOptions(baseFlow, pbArgs, baseCo2);
 
   const pushbackReasons = [];
-  if (baseFlow.northHubUtilPct >= 100) pushbackReasons.push(`${autoHubName} at ${baseFlow.northHubUtilPct.toFixed(0)}% (+${Math.max(0, baseFlow.northLoad - baseFlow.northCap).toLocaleString('en-US')} overflow units).`);
+  if (baseFlow.northHubUtilPct >= 100) pushbackReasons.push(`${autoHubName} at ${baseFlow.northHubUtilPct.toFixed(0)}% (+${fmtInt(Math.max(0, baseFlow.northLoad - baseFlow.northCap))} overflow units).`);
   else if (baseFlow.northHubUtilPct >= 90) pushbackReasons.push(`${autoHubName} running tight at ${baseFlow.northHubUtilPct.toFixed(0)}% pallet capacity.`);
   if (baseFlow.centralHubUtilPct >= 100) pushbackReasons.push(`${manualHubName} at ${baseFlow.centralHubUtilPct.toFixed(0)}% capacity.`);
-  if (baseFlow.factoryUtilPct >= 105) pushbackReasons.push(`Asia Tier-1 Mill at ${baseFlow.factoryUtilPct.toFixed(0)}% (${baseFlow.overtimeUnits.toLocaleString('en-US')} overtime units).`);
+  if (baseFlow.factoryUtilPct >= 105) pushbackReasons.push(`Asia Tier-1 Mill at ${baseFlow.factoryUtilPct.toFixed(0)}% (${fmtInt(baseFlow.overtimeUnits)} overtime units).`);
   else if (baseFlow.factoryUtilPct >= 94) pushbackReasons.push(`Asia Tier-1 Mill nearing regular shift cap (${baseFlow.factoryUtilPct.toFixed(0)}%).`);
-  if (effLead >= 48) pushbackReasons.push(`Ocean transit extended to ${Math.round(effLead)}d (congestion/detour bottleneck).`);
+  if (baseFlow.moqSurplusUnits > 0) pushbackReasons.push(`Supplier ${Math.round(effMinOceanPct)}% MOQ floor locks +${fmtInt(baseFlow.moqSurplusUnits)} surplus ocean units.`);
+  if (effLead >= 48 || effOceanDistDelta >= 4_000) {
+    pushbackReasons.push(effOceanDistDelta > 0
+      ? `Ocean transit extended to ${Math.round(effLead)}d (+${fmtInt(effOceanDistDelta)} km detour).`
+      : `Ocean transit extended to ${Math.round(effLead)}d (congestion/detour bottleneck).`);
+  }
   if (shock && (factoryCapMult < 0.98 || hubCapMult < 0.98)) pushbackReasons.push(`${shock.title || 'Active shock'} tightens effective capacity.`);
 
-  const selList = pushbackOptions.length ? pushbackOptions : buildPushbackOptions(baseFlow, pbArgs, baseCo2);
-  const sel = opsResponseId ? selList.find((o) => o.id === opsResponseId) : null;
+  const sel = !opsResponseId
+    ? null
+    : (pushbackOptions.length
+      ? pushbackOptions.find((o) => o.id === opsResponseId)
+      : buildPushbackOptions(baseFlow, pbArgs, baseCo2, opsResponseId)[0]) || null;
   const selRation = sel ? (sel.effects.rationShare || 0) : 0;
   const effFlow = sel
     ? buildCoreFlow({
@@ -411,20 +472,22 @@ export function evaluateSupplyConstraints({
     })
     : baseFlow;
 
-  const graph = buildGraph(effFlow, {
+  const graph = skipGraph ? null : buildGraph(effFlow, {
     airChasePct: effAirPct, leadTimeDays: effLead, hasShock: Boolean(shock),
     airEmissionScale: effAirScale, autoHubName, manualHubName,
   });
-  const hubs = [
+  const hubs = skipGraph ? [] : [
     { id: hubsCfg[0].id, name: autoHubName, capUnits: effFlow.northCap, loadUnits: effFlow.northLoad, utilPct: effFlow.northHubUtilPct },
     { id: hubsCfg[1].id, name: manualHubName, capUnits: effFlow.centralCap, loadUnits: effFlow.centralLoad, utilPct: effFlow.centralHubUtilPct },
   ];
-  const bottleneckCount = graph.nodes.filter((n) => n.status === 'red').length;
-  const tightCount = graph.nodes.filter((n) => n.status === 'amber').length;
+  const sevCounts = graph
+    ? { bottleneckCount: graph.nodes.filter((n) => n.status === 'red').length, tightCount: graph.nodes.filter((n) => n.status === 'amber').length }
+    : countNodeSeverities(effFlow, effAirPct, effLead);
+  const { bottleneckCount, tightCount } = sevCounts;
   const pushbackSeverity = bottleneckCount > 0 || baseFlow.peakHubUtilPct >= 100 || baseFlow.factoryUtilPct >= 105 ? 'red'
     : tightCount > 0 || baseFlow.peakHubUtilPct >= 90 || baseFlow.factoryUtilPct >= 94 || pushbackReasons.length > 0 ? 'amber' : 'none';
 
-  const co2Tonnes = calcCo2Tonnes(effFlow.oceanUnits, effFlow.airUnits, effFlow.nearshoreUnits, effLead, effAirScale, effInstantAir);
+  const co2Tonnes = calcCo2Tonnes(effFlow.oceanUnits, effFlow.airUnits, effFlow.nearshoreUnits, effLead, effAirScale, effInstantAir, effOceanDistDelta);
   const co2PerUnitKg = round((co2Tonnes * 1000) / Math.max(1, effFlow.oceanUnits + effFlow.totalAirUnits + effFlow.nearshoreUnits), 2);
 
   const frozen = Math.max(0, Number(frozenCommitmentUnits) || 0);
@@ -444,6 +507,8 @@ export function evaluateSupplyConstraints({
     mitigatedPeakHubUtilPct: effFlow.peakHubUtilPct, rawPeakHubUtilPct: baseFlow.peakHubUtilPct,
     overtimeUnits: effFlow.overtimeUnits, overflowUnits: effFlow.overflowUnits,
     absorbed3plUnits: effFlow.absorbed3plUnits, oceanUnits: effFlow.oceanUnits,
+    minOceanOrderPct: effFlow.minOceanOrderPct, moqFloorUnits: effFlow.moqFloorUnits, moqSurplusUnits: effFlow.moqSurplusUnits,
+    oceanDistanceDelta: effFlow.oceanDistanceDelta, oceanDistanceKm: effFlow.oceanDistanceKm,
     airUnits: effFlow.airUnits, instantAirUnits: effInstantAir,
     totalAirUnits: effFlow.totalAirUnits, nearshoreUnits: effFlow.nearshoreUnits,
     airEmissionScale: effAirScale, plannedOrderUnits: effFlow.rawOrder, rawOrder: effFlow.rawOrder,

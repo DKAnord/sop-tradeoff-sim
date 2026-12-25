@@ -8,6 +8,11 @@ import { getDomainPack, resolveDomainId } from './domain-packs.mjs';
 import { resolvePackLabel } from './label-pack.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 
+const fmtInt = (val) => {
+  const n = Math.round(Number(val) || 0);
+  return `${n < 0 ? '-' : ''}${String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+};
+
 const RATIONALES = Object.freeze({
   sales_vp: Object.freeze({
     strong: 'Confirmed flagship end-cap placements signed with two tier-1 retail chains.',
@@ -327,7 +332,7 @@ export function computeConsensusDemand({
       : 'Statistical baseline adopted (0% Sales weight — verify strong D2C evidence isn’t ignored).';
   } else if (unDebiasedOptimismUnits > totalStatUnits * 0.025) {
     const heroLbl = isFashion ? resolvePackLabel(labelPack, 'brands.hero', famMap.hero.name) : 'Hero';
-    fvaRiskNote = `Un-debiased optimism inflates ${heroLbl}/channel plan by +${Math.round(unDebiasedOptimismUnits).toLocaleString('en-US')} units above market signal; markdown risk elevated.`;
+    fvaRiskNote = `Un-debiased optimism inflates ${heroLbl}/channel plan by +${fmtInt(unDebiasedOptimismUnits)} units above market signal; markdown risk elevated.`;
   } else if (hasBiasOffsetMasking) {
     const rawWf = famMap[worstBiasFamilyId]?.name || worstBiasFamilyId;
     const wf = isFashion ? resolvePackLabel(labelPack, `brands.${worstBiasFamilyId}`, rawWf) : rawWf;
@@ -336,7 +341,7 @@ export function computeConsensusDemand({
     fvaRiskNote = 'Plan sits meaningfully below market signal — verify D2C uplift wasn’t zeroed out.';
   } else if (autoDebias) {
     fvaRiskNote = totalClippedUnits >= totalStatUnits * 0.005
-      ? `Auto-debiasing trimmed ${Math.round(totalClippedUnits).toLocaleString('en-US')} biased units while preserving evidence-backed D2C momentum.`
+      ? `Auto-debiasing trimmed ${fmtInt(totalClippedUnits)} biased units while preserving evidence-backed D2C momentum.`
       : 'Auto-debiasing active — minor net offset across families at current commercial weight.';
   }
 
@@ -350,7 +355,7 @@ export function computeConsensusDemand({
     && Math.abs(totalConsensusUnits - resolvedBudgetUnits) < Math.abs(totalStatUnits - resolvedBudgetUnits) * 0.75
     && Math.abs(biasWarningPct) >= 2.5;
   const enforcingBiasNote = enforcingBiasDetected
-    ? `Enforcing Bias alert: consensus (${Math.round(totalConsensusUnits).toLocaleString('en-US')} u) bends toward the ${resolvedBudgetUnits.toLocaleString('en-US')} u budget target while diverging ${biasWarningPct >= 0 ? '+' : ''}${biasWarningPct.toFixed(1)}% from market signal. Enable Blind Consensus to separate forecast from target.`
+    ? `Enforcing Bias alert: consensus (${fmtInt(totalConsensusUnits)} u) bends toward the ${fmtInt(resolvedBudgetUnits)} u budget target while diverging ${biasWarningPct >= 0 ? '+' : ''}${biasWarningPct.toFixed(1)}% from market signal. Enable Blind Consensus to separate forecast from target.`
     : '';
 
   return {

@@ -1,34 +1,41 @@
-# LinkedIn Launch Draft — ChainCraft
+# LinkedIn Launch Draft — ChainCraft (v12.2)
 
-Every enterprise planning deck promises "end-to-end visibility" and "consensus alignment." Then a Red Sea reroute stretches ocean transit, Tier-2 specialty materials tighten, regional hubs hit 104% capacity, and Sales insists the forecast needs another +18% upside — right as Key Accounts threaten 95% OTIF SLA chargebacks.
+Every enterprise planning deck promises "end-to-end visibility" and "one-number consensus." Then a Red Sea reroute stretches ocean transit +16 days (+6,500 km), Tier-1 suppliers enforce a 110% MOQ floor, hubs breach 100% wave capacity, and commercial leads pitch +18% upside — right as Key Accounts enforce 95% OTIF SLA chargebacks and Finance flags negative Free Cash Flow (`EBT − ΔWC`) despite positive accounting profit.
 
-I built **ChainCraft — Enterprise IBP Control Tower** to make those trade-offs interactive, honest, and playable directly in the browser.
+I built **ChainCraft — Enterprise IBP Control Tower** to make those cross-functional trade-offs interactive, mathematically honest, and playable directly in the browser.
 
-**Live demo (zero login, zero backend, 100% offline):** https://dkanord.github.io/sop-tradeoff-sim/
+**Live demo (zero login, zero CDN, 100% browser-first):** https://dkanord.github.io/sop-tradeoff-sim/  
+**Open-source repo:** https://github.com/DKAnord/sop-tradeoff-sim
 
-The design philosophy is **simple on top, enterprise-deep underneath**:
-- **1-Screen Executive Simple Mode (default):** Four crisp monthly calls above the fold — Stat vs. Sales Consensus, Air-Chase expedite %, Ops Pushback response, and Pricing/Markdown stance — with a live mini supply graph and a Shadow OR Optimizer Bot racing you on the exact same seeded demand.
-- **Month-End Actuals Reveal:** After each commit, an animated closing recap reveals *"Who was right: Stat vs. Sales?"* alongside rolled-up EBT / Fill Rate / CO₂e / Trust KPIs, binding bottleneck & SLA callouts, and a live YTD EBT race sparkline vs. the OR Bot (with a fast-play skip toggle).
-- **Full 6-Stage Enterprise IBP Workbench (one click away):**
-  1. **Portfolio & SKU Rationalization** — Prune a `1,200`-SKU 80/20 assortment tail (`0–35%` cut) with substitution halo physics, gate NPI Hero Capsule drops, and set Master-Carton Pre-Pack standardization.
-  2. **Statistical Model Fit Arena** — Compare 5 mathematical models (Seasonal Naive, Holt-Winters ETS, Damped Trend, Driver-Regressed ML, Inverse-WAPE Ensemble) with a P10–P50–P90 fan chart.
-  3. **Sales Consensus & Bias Audit** — Audit stakeholder proposals to uncover evidence quality, unmask opposing family biases, and apply Auto-Debias.
-  4. **5-Constraint Shadow-Price Tower & Supply Graph** — Inspect interactive Suppliers, Freight Lanes, Regional Hubs, and Channels alongside simultaneous LP shadow prices across Tier-2 Material Quota, Factory Line Hours, DC Pallet Slots, Pick-Pack Wave Labor, and Working Capital / Carbon covenants.
-  5. **Customer Selection & Cost-to-Serve (CTS) Allocation** — Compare Gross-to-Pocket margin (net of pick-pack, returns, last-mile, and DSO carry) across D2C E-Com, Strategic Key Accounts (95% OTIF SLA), Specialty Boutiques (90% SLA), and Off-Price Distributors under 4 allocation rules or custom priority weights.
-  6. **Zero-Plug PVM Bridge, C-Suite Debate & MBR Sign-Off** — Exact `Residual: €0.00` variance waterfall, CFO/CSCO/CCO/CSO stances, 3 Pareto-ranked Pre-S&OP packages, Vintage Sailing FVA vs. Late-Churn tax, and `DEC-01..12` closed-loop sign-off — ending with a downloadable `1200×675` PNG Score Card.
+### What's inside ChainCraft v12.2
 
-Built in pure zero-dependency ESM JavaScript, inline SVG, and Canvas2D, verified by automated unit tests and zero-CDN checks.
+- **Begin Game Mission Setup Launchpad:** Boot directly into **Solo Control Tower**, **5-Seat Functional Role-Play**, **Live Head-to-Head Arena**, or the **Pareto Trade-Off Sandbox** — with deterministic `#challenge=` seed links and client-side `#pack=` workshop label overlays (`localStorage` only, zero server storage).
+- **Dual Industry Domains on One Physics Core:**
+  - **Consumer Goods (`Jan–Dec`):** `1,200`-SKU `80/20` catalog across *Core Essentials*, *Seasonal*, and *Hero Launches* feeding *North* & *Central* regional DCs.
+  - **Multi-Brand Fashion House (`Aug–Jul` FY):** `100,000`-SKU `90/10` tail across 3 brand houses (*NOOS / Replenishment* pick intensity vs. *Wholesale Assortment* drop waves), **Automated Hub** wave-speed caps vs. **Manual Overflow Site** (`4.0×` proactive staging vs. `6.0×` reactive double-handling), seasonal AW/SS garment cube (`14→22 pcs/pallet`), Port→WH **ETA Sawtooth** arrival slips, `-4.5%` wholesale gross-to-net invoice realization, and a Stage 6 **Brand Face-Value GM vs. True All-In Enterprise Net** illusion check.
+- **5-Seat Functional Role-Play (`Decoupled Planning → Integrated IBP`):** Split all enterprise levers across 5 disjoint seats (*Assortment*, *Commercial*, *Supply Ops*, *Logistics*, *Customer & CTS*) — solo alongside 4 AI VPs or live across devices. Experience **Act I (Decoupled Planning / Silo Fog)** before unlocking **Act II (Integrated IBP Control Tower)**, backed by a Month-End **5-Seat Shapley Enterprise EBT Ripple** breakdown.
+- **Live Multiplayer Seed Arena & QR Rooms:** Host or join real-time **Sync Turn-by-Turn** or **Free-Pace Race** rooms (`?room=XXXXXX` + native inline SVG QR codes) powered by a Cloudflare Durable Object WebSocket relay with automatic offline `BroadcastChannel` multi-tab fallback.
+- **Simple on Top, 6-Stage Deep Underneath:** Start on a **1-Screen Executive Cockpit** above the fold (racing a 1-step lookahead **Shadow OR Optimizer Bot** on identical seeded shocks), or expand the full **6-Stage IBP Workbench**:
+  1. *Portfolio & SKU Rationalization* (Pareto tail pruning, exit-pace write-offs, NPI gates & master-carton pre-packs)
+  2. *Statistical Model Fit Arena* (5 models + `P10–P50–P90` non-additive fan chart)
+  3. *Sales Consensus & Bias Audit* (4-Number Separation, Blind Consensus Guard & Auto-Debias)
+  4. *4-Tier Supply Graph & 5-Constraint Shadow-Price Tower* (`€/u` bottleneck duals across Tier-2 Materials, Factory Hours, Pallet Cube, Pick-Pack Labor & WC/Carbon covenants)
+  5. *Customer Selection & Cost-to-Serve (CTS) Allocation* (exact 1D piecewise-linear Pocket-Margin & 95% OTIF SLA knapsack LP)
+  6. *Zero-Plug PVM Bridge, Real Cash Flow (`EBT − ΔWC`) & C-Suite MBR Sign-Off* (`Residual: €0.00` waterfall, `DEC-01..12` CSV/JSON audit export & local `1200×675` PNG Score Card)
+- **Empirical Forecast, FVA & Inventory Science (*Vandeput 2020; 2021; 2023; Gilliland 2010*):** Gross-margin-weighted `Score% = MAE% + |Bias%|` (exposing the MAPE trap and unit-vs-`€` bias sign flips), cumulative risk-horizon (`L+R`) ranking reversals, Censored ERP Sales stockout spirals, B2C Lost-Sales vs. B2B Backorder order jumps, `L1–L3` inventory policy maturity + VN2 replay, and Vintage Sailing FVA vs. Late-Churn accountability.
 
-When supply falls 18% short and Key Accounts carry €11.50/unit OTIF penalties, do you prune the SKU tail, switch to master-carton pre-packs, or ration D2C first?
+Built in pure zero-dependency ESM JavaScript, semantic HTML/CSS, inline SVG, and Canvas2D — verified by 165+ automated conservation, zero-plug bridge, counterfactual parity, and invariant fuzzer checks.
 
-#SupplyChain #IBP #SOP #OperationsResearch #DemandPlanning #CostToServe #Logistics #Sustainability #OpenSource
+When peak capacity binds and a 62% face-margin brand wave collides with 95% Key-Account OTIF SLAs and working-capital drag, which lever moves first at your S&OP table?
+
+#SupplyChain #IBP #SOP #OperationsResearch #DemandPlanning #InventoryOptimization #CostToServe #Logistics #OpenSource
 
 ---
 
-## 25-Second Screen-Recording Script
+## 30-Second Screen-Recording Script
 
-- **0:00–0:04:** Boot on **1-Screen Executive (Simple)** cockpit in Light mode. Drag the **Stat ↔ Sales Consensus** slider up to show the live Bias warning pill & Trust readout react while `#exec-commit` stays cleanly above the fold.
-- **0:04–0:09:** Click **Go Deeper: 6-Stage IBP ▾**. On **Stage 1 (Portfolio & SKU)**, slide **Long-Tail SKU Cut** into the `14%–16%` optimal zone on the 80/20 Pareto curve and select **Phased Top-Doors Drop**.
-- **0:09–0:14:** Step through **Stage 2 (Statistical Fit)** & **Stage 3 (Sales Consensus)** → click **Audit Evidence** and toggle **Auto-Debias**; open **Stage 4 (Constraints & Ops)** to show the 4-tier Supply Graph + **5-Constraint Shadow-Price Tower** (`€/u` badges).
-- **0:14–0:19:** Open **Stage 5 (Customer & CTS)** → switch from *Pro-Rata Fair Share* to *Pocket-Margin & SLA LP* as the Gross-to-Pocket Margin & 95% OTIF SLA chart clears Key Account chargebacks.
-- **0:19–0:25:** Step to **Stage 6 (PVM & MBR)** → show `Residual: €0.00` on the **Zero-Plug PVM Bridge**, click **Sign Off & Commit**, reveal the animated **Month-End Closing Modal**, and cut to the **Boardroom Review** `1200×675` Score Card in Dark mode.
+- **0:00–0:05 (Launchpad & Domain Switch):** Open **Begin Game · Mission Setup**, toggle **Consumer Goods ↔ Multi-Brand Fashion House** (`FY Aug–Jul · 100k SKUs`), show the 4 play modes (*Solo*, *5-Seat Role-Play*, *Live Arena*, *Pareto Sandbox*), and launch **Executive (Simple)** mode.
+- **0:05–0:11 (Executive Cockpit & Fashion Flow):** Adjust **Stat ↔ Sales Consensus** (with **Auto-Debias** ON) and **Wholesale Proactive Offload (`25%`)** while the 4-tier Mini Supply Network, `Wave %` / `Cube %` telemetry, and `Sign Off & Commit` stay above the fold.
+- **0:11–0:18 (Deep 6-Stage IBP & Vandeput Science):** Click **Go Deeper: 6-Stage IBP** → show **Stage 1** `90/10` SKU tail pruning, **Stage 2** Cumulative Risk-Horizon (`L+R`) & Value-Weighted `Score%`, **Stage 4** 5-Constraint Shadow-Price Tower, and **Stage 5** Pocket-Margin & 95% OTIF SLA LP.
+- **0:18–0:24 (Stage 6 Zero-Plug Bridge & Face-vs-All-In):** Open **Stage 6** to highlight `Residual: €0.00` on the **Zero-Plug PVM Bridge**, Real Free Cash Flow (`EBT − ΔWC`), and the **Brand Face-Value GM vs. True All-In Enterprise Net** card; commit the month to trigger the animated **Month-End Actuals Reveal**.
+- **0:24–0:30 (5-Seat Role-Play & Boardroom Score Card):** Cut to **5-Seat Role-Play** flipping from *Act I (Decoupled Planning)* to *Act II (Integrated IBP Control Tower)* with the **Live Arena QR Modal**, ending on the **Boardroom Review** `1200×675` Score Card + `Export CSV / JSON` & `Share Challenge Link`.

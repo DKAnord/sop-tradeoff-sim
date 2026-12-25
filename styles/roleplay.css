@@ -119,6 +119,12 @@ button.rp-strip-card:hover { border-color: var(--primary); background: var(--sur
 }
 .rp-strip-state.is-locked { background: var(--primary-soft); border-color: var(--primary-border); color: var(--primary-ink); }
 .rp-strip-state.is-plan { background: var(--cobalt-soft); border-color: var(--cobalt-border); color: var(--cobalt-ink); }
+@media (min-width: 981px) and (max-width: 1180px) {
+  .rp-seats-strip { gap: 4px; }
+  .rp-strip-card { padding: 4px 6px; gap: 4px; }
+  .rp-strip-name { gap: 4px; font-size: 0.76rem; }
+  .rp-strip-state { padding: 1px 5px; font-size: 0.72rem; }
+}
 
 .rp-shock-note {
   display: flex; align-items: center; gap: 7px; padding: 6px 10px; border-radius: var(--radius-sm);

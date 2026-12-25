@@ -65,11 +65,12 @@ export function buildHorizonContextStripHtml(dctx, { researchOpen = false, inclu
   const comm = sit.commercialBrief || {};
   const sup = sit.supplyBrief || {};
   const tf = sit.timeFence || {};
-  const availHint = `Avail ${fmtWos(sit.availableWosWeeks)}w${(sit.decOverhangUnits || 0) > 0 ? ` · +${formatCompactUnits(sit.decOverhangUnits)}u Q4` : ''}`;
+  const gateTag = dctx?.domainId === 'fashion_house' ? ((dctx?.monthIdx ?? 0) <= 5 ? 'AW Gate' : 'SS Gate') : 'Q4';
+  const availHint = `Avail ${fmtWos(sit.availableWosWeeks)}w${(sit.decOverhangUnits || 0) > 0 ? ` · +${formatCompactUnits(sit.decOverhangUnits)}u ${gateTag}` : ''}`;
   const leadHint = hor.effLeadDays ? `${Math.round(hor.effLeadDays)}d ocean` : '';
   const supTitle = [sup.detail, tf.frozenLabel, tf.slushyLabel, tf.liquidLabel].filter(Boolean).join(' · ');
   const resBtn = includeResearchBtn
-    ? `<button type="button" class="research-pill-btn" id="exec-toggle-research" aria-expanded="${Boolean(researchOpen)}" aria-controls="exec-research-drawer">IBP Research ${researchOpen ? '▴' : '▾'}</button>`
+    ? `<button type="button" class="research-pill-btn" id="exec-toggle-research" aria-expanded="${Boolean(researchOpen)}" aria-controls="exec-research-drawer">Research ${researchOpen ? '▴' : '▾'}</button>`
     : '';
   const coverCls = sit.coverStatus === 'heavy' && (sit.decOverhangUnits || 0) > 4_000 ? 'is-risk' : `is-${sit.coverStatus || 'healthy'}`;
 
@@ -254,11 +255,12 @@ function resolveStageCardAndNote(stageNum, dctx) {
   if (stageNum === 3) { const c = cards.demand || {}; return { badge: c.badge || 'Consensus & FVA', tone: c.tone, liveContext: c.liveContext, ruleOfThumb: c.ruleOfThumb, note: getResearchNote(c.noteId || 'fva_debiasing'), extraNote: null }; }
   if (stageNum === 4) {
     const ops = cards.ops_stance || {}, air = cards.air_mode || {};
+    const joinClean = (a, b) => [a, b].filter(Boolean).map((s) => String(s).replace(/\.\s*$/, '')).join(' · ');
     return {
       badge: [ops.badge, sit.coverBadge].filter(Boolean).join(' · ') || 'Supply & Mode Stance',
       tone: ops.tone === 'risk' || air.tone === 'risk' ? 'risk' : (ops.tone || air.tone),
-      liveContext: [ops.liveContext, air.liveContext].filter(Boolean).join(' · '),
-      ruleOfThumb: [ops.ruleOfThumb, air.ruleOfThumb].filter(Boolean).join(' · '),
+      liveContext: joinClean(ops.liveContext, air.liveContext),
+      ruleOfThumb: joinClean(ops.ruleOfThumb, air.ruleOfThumb),
       note: getResearchNote(ops.noteId || 'time_fences_bullwhip'), extraNote: getResearchNote(air.noteId || 'tailored_base_surge'),
     };
   }

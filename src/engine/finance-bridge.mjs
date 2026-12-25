@@ -205,9 +205,11 @@ export function runExecutiveDebate({
   const greenCap = 82;
   const greenWarn = 74;
 
-  const hasFcf = Number.isFinite(Number(planMetrics.freeCashFlowEur));
-  const fcfEur = hasFcf ? cleanMoney(planMetrics.freeCashFlowEur) : null;
-  const wcDeltaEur = Number.isFinite(Number(planMetrics.wcDeltaEur)) ? cleanMoney(planMetrics.wcDeltaEur) : 0;
+  const rawFcf = planMetrics.freeCashFlowEur;
+  const hasFcf = rawFcf !== null && rawFcf !== undefined && rawFcf !== '' && Number.isFinite(Number(rawFcf));
+  const fcfEur = hasFcf ? cleanMoney(rawFcf) : null;
+  const rawWcD = planMetrics.wcDeltaEur;
+  const wcDeltaEur = rawWcD !== null && rawWcD !== undefined && rawWcD !== '' && Number.isFinite(Number(rawWcD)) ? cleanMoney(rawWcD) : 0;
   const wcDragPenalty = (hasFcf && fcfEur < 0 ? 18 + Math.min(24, Math.abs(fcfEur) / 20_000) : 0)
     + (wcDeltaEur > 220_000 ? Math.min(18, (wcDeltaEur - 220_000) / 25_000) : 0);
   const cfoScore = Math.round(clamp(74 + gapEur / 12_000 - churnTax / 14_000 - Math.max(0, biasPct - 4) * 2.2 - wcDragPenalty, 22, 98));

@@ -207,8 +207,8 @@ export function buildFashionExecBarHtml(preview, decision = {}, labelPack = null
 
   return `<div class="fashion-exec-bar" role="region" aria-label="Fashion house season and flow controls">
     <span class="badge ${seasonTag === 'AW' ? 'badge-cobalt' : 'badge-warn'} fex-badge term-tap" data-term="season_weather" role="button" tabindex="0" title="Tap to explain season &amp; weather tag">${escapeHtml(seasonTag)} · ${escapeHtml(shortWeatherTag(weather))}</span>
-    <span class="fex-stat tabular ${autoCls} term-tap" data-term="auto_hub" role="button" tabindex="0" title="Automated Hub wave speed utilization — tap to explain">${escapeHtml(autoLbl)} ${formatPct(flow.autoWaveUtilPct, 0)}</span>
-    <span class="fex-stat tabular ${manCls} term-tap" data-term="manual_hub" role="button" tabindex="0" title="Manual Overflow Site non-mover storage — tap to explain">${escapeHtml(manLbl)} ${formatPct(flow.manualSpaceUtilPct, 0)} (${formatCompactUnits(flow.nonMoverEndUnits)} nm)</span>
+    <span class="fex-stat tabular ${autoCls} term-tap" data-term="auto_hub" role="button" tabindex="0" title="${escapeHtml(autoLbl)} wave speed utilization (incl. wholesale drop surge) — tap to explain">Wave ${formatPct(flow.autoWaveUtilPct, 0)}</span>
+    <span class="fex-stat tabular ${manCls} term-tap" data-term="manual_hub" role="button" tabindex="0" title="${escapeHtml(manLbl)} non-mover storage cube — tap to explain">Cube ${formatPct(flow.manualSpaceUtilPct, 0)} (${formatCompactUnits(flow.nonMoverEndUnits)} nm)</span>
     <div class="fex-group" role="group" aria-label="Wholesale proactive offload">
       <span class="fex-lbl term-tap" data-term="proactive_offload" role="button" tabindex="0" title="Tap to explain proactive offload">Offload</span>${offloadPills}
     </div>
@@ -252,8 +252,8 @@ export function buildFashionOverflowCardHtml(preview, decision = {}, labelPack =
         <p class="card-subtitle">Proactively pre-stage wholesale drops at <strong>4.0×</strong> (€2.20/u) to avoid reactive <strong>1.5×</strong> double-handling (€3.30/u, <strong>6.0×</strong> auto).</p>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end">
-        ${cubeLabel ? `<span class="badge badge-cobalt tabular" title="Seasonal garment cube (inbound→outbound pcs/carton &amp; pcs/pallet)">${escapeHtml(cubeLabel)}</span>` : ''}
-        ${workloadLabel ? `<span class="badge badge-neutral tabular" title="NOOS replenishment vs Assortment wholesale drop pick intensity">${escapeHtml(workloadLabel)}</span>` : ''}
+        ${cubeLabel ? `<span class="badge badge-cobalt tabular term-tap" data-term="garment_cube" role="button" tabindex="0" title="Seasonal garment cube (inbound→outbound pcs/carton &amp; pcs/pallet) — tap to explain">${escapeHtml(cubeLabel)}</span>` : ''}
+        ${workloadLabel ? `<span class="badge badge-neutral tabular term-tap" data-term="noos_assortment" role="button" tabindex="0" title="NOOS replenishment vs Assortment wholesale drop pick intensity — tap to explain">${escapeHtml(workloadLabel)}</span>` : ''}
         <span class="badge ${modeMeta.cls}">${escapeHtml(modeMeta.txt)}</span>
       </div>
     </div>
@@ -307,7 +307,7 @@ export function buildFashionMarginIllusionHtml(preview, labelPack = null) {
   ];
   const gapPp = (face.faceGrossMarginPct - face.allInNetPct).toFixed(1);
   const pm = data?.projectedMetrics || {};
-  const totalGrossRev = Number(pm.grossWholesaleRevenueEur ?? 0);
+  const totalGrossRev = Number(face.grossRevenueEur ?? pm.grossWholesaleRevenueEur ?? 0);
   const wsSliceGross = Number(face.grossWholesaleRevenueEur ?? 0);
   const haircutWs = Number(face.wholesaleRealizationHaircutEur ?? pm.wholesaleRealizationHaircutEur ?? 0);
   const netInvoiced = Number(face.netInvoicedRevenueEur ?? pm.revenueEur ?? 0);
@@ -316,23 +316,27 @@ export function buildFashionMarginIllusionHtml(preview, labelPack = null) {
   const wsHaircutPctTxt = (wsSliceGross > 0 && Number.isFinite(haircutWs))
     ? ((haircutWs / wsSliceGross) * 100).toFixed(1)
     : '4.5';
+  if (haircutWs > 0) leakItems.push(['WS Realization', haircutWs]);
+  const otherLeak = Number(face.otherLeakageEur || 0);
+  if (Math.abs(otherLeak) >= 500) leakItems.push([otherLeak >= 0 ? 'Stockout / SLA / Ops' : 'CTS / Complexity Net', otherLeak]);
+  const dispLeakage = Number.isFinite(Number(face.totalLeakageEur)) ? Number(face.totalLeakageEur) : Number(face.hiddenLeakageEur || 0);
 
   return `<section class="card fashion-margin-illusion${face.illusionAlert ? ' is-alert' : ''}" aria-label="Face gross margin vs all-in net margin">
     <div class="card-head">
       <div>
         <h3 class="card-title">${iconSvg('scale', 16)} Brand Face-Value GM vs. All-In ${escapeHtml(orgLbl)} IBP Net</h3>
-        <p class="card-subtitle">Exposes hidden logistics, overflow, carbon, storage, and clearance leakage behind headline brand margins.</p>
+        <p class="card-subtitle">Exposes hidden logistics, overflow, realization, storage, and clearance leakage behind headline brand margins.</p>
       </div>
       <span class="badge ${face.illusionAlert ? 'badge-risk' : 'badge-good'} tabular">${face.illusionAlert ? 'Illusion Alert' : 'Aligned'} · ${gapPp} pp gap</span>
     </div>
     ${face.illusionAlert ? `<div class="fmi-ribbon" role="alert">${iconSvg('alert', 14)} <span>${escapeHtml(face.illusionHeadline)}</span></div>` : ''}
     ${hasRealization ? `<div class="mp-label-sub tabular" style="margin-bottom:8px;padding:6px 10px;border-radius:var(--radius-sm);background:var(--bg-muted);border:1px solid var(--border);display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between">
-      <span><strong>Gross Wholesale → Net Invoiced:</strong> ${formatCompactEur(displayGross, 2)} → <strong>${formatCompactEur(netInvoiced, 2)}</strong></span>
-      <span class="badge badge-warn tabular">−${escapeHtml(wsHaircutPctTxt)}% WS realization (−${formatEur(Math.abs(haircutWs))})</span>
+      <span><strong>Gross Revenue → Net Invoiced:</strong> ${formatCompactEur(displayGross, 2)} → <strong>${formatCompactEur(netInvoiced, 2)}</strong></span>
+      <span class="badge badge-warn tabular term-tap" data-term="wholesale_realization" role="button" tabindex="0" title="Tap to explain wholesale net realization haircut">−${escapeHtml(wsHaircutPctTxt)}% WS realization (−${formatEur(Math.abs(haircutWs))})</span>
     </div>` : ''}
     <div class="fmi-compare">
       <div class="fmi-kpi"><span class="mp-label">Brand Face-Value GM</span><strong class="tabular">${formatPct(face.faceGrossMarginPct, 1)}</strong><span class="mp-label-sub tabular">${formatCompactEur(face.faceGrossMarginEur, 2)}</span></div>
-      <div class="fmi-kpi is-leak"><span class="mp-label">Hidden Cost-to-Serve Leakage</span><strong class="tabular">-${formatCompactEur(face.hiddenLeakageEur, 2)}</strong><span class="mp-label-sub">before fixed opex</span></div>
+      <div class="fmi-kpi is-leak"><span class="mp-label">Total Cost-to-Serve &amp; Realization Leakage</span><strong class="tabular">-${formatCompactEur(dispLeakage, 2)}</strong><span class="mp-label-sub">before €740k fixed opex</span></div>
       <div class="fmi-kpi is-net"><span class="mp-label">True All-In Enterprise Net</span><strong class="tabular">${formatPct(face.allInNetPct, 1)}</strong><span class="mp-label-sub tabular">${formatCompactEur(face.allInNetEur, 2)}</span></div>
     </div>
     <div class="fmi-leaks">${leakItems.map(([k, v]) => `<div class="fmi-leak-chip"><span>${escapeHtml(k)}</span><strong class="tabular">${formatCompactEur(v || 0, 1)}</strong></div>`).join('')}</div>

@@ -9,12 +9,24 @@ import { parseMultiplayerUrl } from '../engine/mp-client.mjs';
 import { createSandboxView } from './sandbox-view.mjs';
 import { createIbpCockpit } from './ibp-cockpit.mjs';
 import { createMpController } from './mp-controller.mjs';
+import { decodeChallengeUrl } from './run-sessions.mjs';
 import {
   applyHintsClass, attachTermExplainer, dismissTermPopover,
   readHintsPref, renderGlossaryModal, saveHintsPref, showTermPopover,
 } from './glossary-modal.mjs';
 
 const THEME_KEY = 'chaincraft-theme';
+
+export function shouldSuppressGlobalHotkey(e, { doc = globalThis.document, modalOpen = false } = {}) {
+  if (!e || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return true;
+  const tag = String(e.target?.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return true;
+  if (modalOpen) return true;
+  if (doc?.querySelector?.('[role="dialog"]:not([hidden]), [aria-modal="true"]:not([hidden]), #mc-modal-host .mc-backdrop')) {
+    return true;
+  }
+  return false;
+}
 
 function loadTheme() {
   try {
@@ -76,9 +88,10 @@ function boot() {
   }
 
   const hasRoomCodeParam = Boolean(parseMultiplayerUrl(window.location.href).roomCode);
+  const initialChallenge = !hasRoomCodeParam ? decodeChallengeUrl(window.location.href) : null;
   let currentMode = 'game';
-  let currentDepth = 'simple';
-  let isLaunchMenuOpen = !hasRoomCodeParam;
+  let currentDepth = initialChallenge?.depth === 'deep' ? 'deep' : 'simple';
+  let isLaunchMenuOpen = !hasRoomCodeParam && !initialChallenge;
   let isGameFinished = false;
   let isDepthLockedSimple = false;
   let isRoleplayActive = false;
@@ -159,9 +172,7 @@ function boot() {
   }));
 
   window.addEventListener('keydown', (e) => {
-    const tag = (e.target?.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (document.querySelector('[role="dialog"]')) return;
+    if (shouldSuppressGlobalHotkey(e, { doc: document, modalOpen: Boolean(cockpit?.isModalOpen?.()) })) return;
     if (e.key === '1') setMode('game');
     else if (e.key === '2') setMode('sandbox');
     else if (e.key === 'g' || e.key === 'G') openGlossary('all', null);
@@ -174,7 +185,8 @@ function boot() {
   });
 
   cockpit = createIbpCockpit(gamePanel, {
-    skipLaunchMenu: hasRoomCodeParam,
+    skipLaunchMenu: hasRoomCodeParam || Boolean(initialChallenge),
+    initialChallenge,
     onDepthChange: syncDepthButtons,
     onPackChange: syncBrandSub,
     onLaunchMenuChange: (open) => {
@@ -204,10 +216,18 @@ function boot() {
       syncDepthVisibility();
     },
   });
+  window.addEventListener('hashchange', () => {
+    const nextChallenge = decodeChallengeUrl(window.location.href);
+    if (nextChallenge && cockpit?.loadChallenge?.(nextChallenge)) {
+      setMode('game', { scroll: true });
+    }
+  });
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', boot);
-} else {
-  boot();
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
 }

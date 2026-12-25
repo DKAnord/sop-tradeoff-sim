@@ -4,8 +4,9 @@
  * probabilistic runs vs deterministic seed replays, and wires clickable closed-month recaps.
  */
 
+import { isFashionScenario } from '../engine/domain-packs.mjs';
 import { MONTH_NAMES } from '../engine/ibp-cycle.mjs';
-import { getShockForMonth, rollFreshRunSeed } from '../engine/shocks.mjs';
+import { ALL_SCENARIOS, getShockForMonth, rollFreshRunSeed } from '../engine/shocks.mjs';
 import { summarizeVintageMetrics } from '../engine/vintage-fva.mjs';
 import { iconSvg } from './icons.mjs';
 import { escapeHtml, formatCompactEur, formatPct, formatTons } from './format.mjs';
@@ -153,6 +154,126 @@ export const parseValidSeed = (raw) => {
   return Number.isSafeInteger(n) && n >= 1 && n <= 99999 ? n : null;
 };
 
+const MAX_CHALLENGE_LEN = 1024;
+
+function toBase64Url(str) {
+  const bytes = new TextEncoder().encode(str);
+  let b64;
+  if (typeof globalThis.btoa === 'function') {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    b64 = globalThis.btoa(bin);
+  } else {
+    b64 = Buffer.from(bytes).toString('base64');
+  }
+  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(b64url) {
+  if (typeof b64url !== 'string' || !b64url || b64url.length > MAX_CHALLENGE_LEN || !/^[A-Za-z0-9\-_]+$/.test(b64url)) {
+    return null;
+  }
+  const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (b64url.length % 4)) % 4);
+  try {
+    let bytes;
+    if (typeof globalThis.atob === 'function') {
+      const bin = globalThis.atob(b64);
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    } else {
+      bytes = Buffer.from(b64, 'base64');
+    }
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function resolveChallengeScenario(rawId) {
+  const clean = String(rawId ?? '').trim();
+  if (!clean) return null;
+  return ALL_SCENARIOS.find((s) => s.id === clean || s.shortId === clean) || null;
+}
+
+/** Encode a validated `{ scenarioId, seed, depth }` challenge into `#challenge=<base64url>`. */
+export function encodeChallengeHash({ scenarioId, seed, depth = 'simple' } = {}) {
+  const sc = resolveChallengeScenario(scenarioId);
+  const cleanSeed = parseValidSeed(seed);
+  if (!sc || cleanSeed === null) return '';
+  const payload = {
+    scenarioId: sc.id,
+    seed: cleanSeed,
+    ...(depth === 'deep' ? { depth: 'deep' } : {}),
+  };
+  const encoded = toBase64Url(JSON.stringify(payload));
+  return encoded.length <= MAX_CHALLENGE_LEN ? `#challenge=${encoded}` : '';
+}
+
+/** Decode `#challenge=<base64url>` (or `?scenario=&seed=` fallback) from a URL or hash string. */
+export function decodeChallengeUrl(hrefOrHash) {
+  const raw = String(hrefOrHash ?? '').trim();
+  if (!raw) return null;
+  const hashIdx = raw.indexOf('#');
+  const fragment = hashIdx >= 0 ? raw.slice(hashIdx + 1) : (raw.startsWith('challenge=') || raw.includes('&challenge=') ? raw : '');
+  const searchPart = (hashIdx >= 0 ? raw.slice(0, hashIdx) : raw);
+  try {
+    const params = searchPart.includes('://') || searchPart.startsWith('/')
+      ? new URL(searchPart, 'http://localhost').searchParams
+      : (searchPart.includes('?')
+        ? new URLSearchParams(searchPart.slice(searchPart.indexOf('?') + 1))
+        : (searchPart.includes('=') && !fragment ? new URLSearchParams(searchPart) : null));
+    if (params?.get('room')) return null;
+
+    const hashToken = fragment.match(/(?:^|&)challenge=([^&]+)/)?.[1] || '';
+    if (hashToken) {
+      const json = fromBase64Url(hashToken);
+      if (!json) return null;
+      const parsed = JSON.parse(json);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      const sc = resolveChallengeScenario(parsed.scenarioId ?? parsed.s);
+      const cleanSeed = parseValidSeed(parsed.seed ?? parsed.d);
+      if (!sc || cleanSeed === null) return null;
+      const rawDepth = parsed.depth ?? parsed.k;
+      return Object.freeze({
+        scenarioId: sc.id,
+        scenarioName: sc.name,
+        domainId: isFashionScenario(sc.id) ? 'fashion_house' : 'consumer_goods',
+        seed: cleanSeed,
+        depth: rawDepth === 'deep' ? 'deep' : 'simple',
+      });
+    }
+
+    if (params) {
+      const sc = resolveChallengeScenario(params.get('scenario'));
+      const cleanSeed = parseValidSeed(params.get('seed'));
+      if (sc && cleanSeed !== null) {
+        return Object.freeze({
+          scenarioId: sc.id,
+          scenarioName: sc.name,
+          domainId: isFashionScenario(sc.id) ? 'fashion_house' : 'consumer_goods',
+          seed: cleanSeed,
+          depth: params.get('depth') === 'deep' ? 'deep' : 'simple',
+        });
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** Build a full shareable `#challenge=<base64url>` URL, preserving any valid `#pack=` overlay. */
+export function buildChallengeUrl(baseHref, { scenarioId, seed, depth = 'simple' } = {}) {
+  const chHash = encodeChallengeHash({ scenarioId, seed, depth });
+  if (!chHash) return '';
+  const url = new URL(String(baseHref || 'http://localhost/'), 'http://localhost/');
+  for (const key of ['room', 'relay', 'scenario', 'seed', 'depth']) url.searchParams.delete(key);
+  const existingPack = (url.hash || '').replace(/^#/, '').match(/(?:^|&)pack=([A-Za-z0-9\-_]+)/)?.[1] || '';
+  const chToken = chHash.slice('#challenge='.length);
+  url.hash = existingPack ? `pack=${existingPack}&challenge=${chToken}` : `challenge=${chToken}`;
+  return url.toString();
+}
+
 /**
  * Return ordered closed-month results (synthesizing legacy localStorage slots if needed).
  */
@@ -185,7 +306,7 @@ export function resolveClosedMonthResults(game, lastMonthResult = null) {
       const dec = dLog[m] || { id: pRow.decId || `DEC-${String(m + 1).padStart(2, '0')}`, status: pRow.status || 'ON_TARGET', note: '' };
       byIdx.set(m, {
         monthIdx: m, monthLabel: mNames[m], player: pRow, bot: bRow, decisionPostMortem: dec,
-        vintageSummary: game?.human?.vintage ? summarizeVintageMetrics(game.human.vintage) : null,
+        vintageSummary: game?.human?.vintage ? summarizeVintageMetrics(game.human.vintage, game.domainId || 'consumer_goods') : null,
         salesTotal: pRow.consensusTotal, planEbtEur: dec.projectedEbtEur ?? pRow.ebtEur,
         ebtDeltaVsPlanEur: dec.deltaEbtEur ?? 0, ebtDeltaVsBotEur: pRow.ebtEur - bRow.ebtEur,
         stockoutUnits: 0, liquidatedUnits: 0, trustBefore: pRow.trust ?? 72,
@@ -331,6 +452,24 @@ export function bindMetaBarEvents(rootEl, ui, {
     if (hasMidRunProgress() && ui.confirmAction !== 'restart') { armConfirm('restart'); return; }
     startRun(ui.scenarioId, ui.seed);
   });
+  rootEl.querySelector('#gm-share-challenge')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    const baseHref = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
+    const shareUrl = buildChallengeUrl(baseHref, { scenarioId: ui.scenarioId, seed: ui.seed, depth: ui.depth });
+    if (!shareUrl) return;
+    try {
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        const parsed = new URL(shareUrl);
+        window.history.replaceState(null, '', `${parsed.pathname}${parsed.search}${parsed.hash}`);
+      }
+      globalThis.navigator?.clipboard?.writeText?.(shareUrl)?.catch?.(() => {});
+    } catch { /* ignore clipboard errors in restricted contexts */ }
+    if (btn) {
+      const prevTxt = btn.textContent;
+      btn.textContent = 'Copied!';
+      setTimeout(() => { if (btn.isConnected) btn.textContent = prevTxt; }, 1600);
+    }
+  });
   rootEl.querySelector('#mc-reopen-last')?.addEventListener('click', onReopenLast);
   rootEl.querySelector('#gm-notice-dismiss')?.addEventListener('click', () => {
     ui.sessionNotice = '';
@@ -409,7 +548,7 @@ export function buildCompactMissionStripHtml(ui, scenarios, { mpLock = null, adv
   const helpControls = `<button type="button" class="btn btn-sm${hintsOn ? ' is-active' : ''}" id="gm-toggle-hints" aria-pressed="${Boolean(hintsOn)}" title="Toggle inline plain-English hints"><span class="hints-lbl">${hintsOn ? 'Hints: On' : 'Hints: Off'}</span></button><button type="button" class="btn btn-sm" data-open-glossary="horizon" title="Open Plain-English Terms &amp; Timing Guide">? Terms</button>`;
   const rightAction = mpLock
     ? `<span class="badge badge-neutral mp-mono" title="Locked to Live Room ${escapeHtml(mpLock.roomCode)} (Seed ${escapeHtml(String(mpLock.seed ?? ui?.seed ?? ''))})">ROOM ${escapeHtml(mpLock.roomCode)}</span>`
-    : `${helpControls}<button type="button" class="btn btn-sm" id="gm-open-menu" title="Open Game Menu to switch mode, scenario, or seed">${iconSvg('sliders', 14)} <span>Game Menu</span></button>`;
+    : `<button type="button" class="btn btn-sm" id="gm-share-challenge" title="Copy shareable #challenge= link for this scenario and seed">Share Seed</button>${helpControls}<button type="button" class="btn btn-sm" id="gm-open-menu" title="Open Game Menu to switch mode, scenario, or seed">${iconSvg('sliders', 14)} <span>Game Menu</span></button>`;
   return `<div class="mission-strip" role="region" aria-label="Active mission status">
     <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0">
       <span class="badge badge-cobalt">${escapeHtml(scName)}</span>

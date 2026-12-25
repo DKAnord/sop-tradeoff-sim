@@ -286,8 +286,9 @@ export function computeMonthPnl({
 
   const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur
     - stockoutPenaltyEur - liquidationLossEur - churnAndOpsEur - portfolioCtsNetCostEur - FIXED_OPEX_EUR;
-  const prevWcEur = Number.isFinite(Number(actor.prevWorkingCapitalEur))
-    ? Number(actor.prevWorkingCapitalEur)
+  const rawPrevWc = actor.prevWorkingCapitalEur;
+  const prevWcEur = rawPrevWc !== null && rawPrevWc !== undefined && rawPrevWc !== '' && Number.isFinite(Number(rawPrevWc))
+    ? Number(rawPrevWc)
     : workingCapitalEur;
   const wcDeltaEur = Math.round(workingCapitalEur - prevWcEur);
   const freeCashFlowEur = Math.round(ebtEur - wcDeltaEur);
@@ -296,6 +297,7 @@ export function computeMonthPnl({
   const co2PerUnitKg = round((co2Tonnes * 1000) / Math.max(1, orderTotal + win.instantAir), 2);
   const ebtMarginPct = revenueEur > 0 ? (ebtEur / revenueEur) * 100 : 0;
 
+  const otherLeakageEur = stockoutPenaltyEur + churnAndOpsEur + (portfolioCtsNetCostEur - fashionLogDeltaEur - tailExitWriteOffEur);
   const fashionExtras = isFashion ? {
     manualOverflowCostEur,
     proactiveOffloadCostEur: Math.round(fashionFlow.proactiveOffloadCostEur || 0),
@@ -306,6 +308,7 @@ export function computeMonthPnl({
     forcedLiquidatedUnits: Math.round(forcedLiquidated),
     faceVsAllIn: computeFaceVsAllInMargin({
       revenueEur: grossWholesaleRevenueEur, wholesaleShare: WHOLESALE_SHARE,
+      wholesaleRealizationHaircutEur, otherLeakageEur,
       cogsEur, freightEur, carbonCostEur,
       manualOverflowCostEur,
       nonMoverStorageFeeEur,

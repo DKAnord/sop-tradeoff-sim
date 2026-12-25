@@ -41,7 +41,9 @@ const mkNeg = (id, lever, stage, ebtImpactEur, title, metricChip, detail, isMiss
   id, lever, title, ebtImpactEur: Math.round(ebtImpactEur), metricChip, detail, isMissedOpportunity: Boolean(isMissed), stage, ...(stageHint ? { stageHint } : {}), ...(extra || {}),
 });
 const allocOrFastFair = (totalDemandUnits, constrainedSupplyUnits, policy, customPriorities, portfolioMeta, domainId = 'consumer_goods') => (
-  policy === 'fair_share' && constrainedSupplyUnits >= totalDemandUnits ? FAIR_NO_SHORTAGE : allocateCustomerSupply({ totalDemandUnits, constrainedSupplyUnits, policy, customPriorities, portfolioMeta, domainId })
+  Math.round(Number(constrainedSupplyUnits) || 0) >= Math.round(Number(totalDemandUnits) || 0)
+    ? (policy === 'fair_share' ? FAIR_NO_SHORTAGE : { ...FAIR_NO_SHORTAGE, policy })
+    : allocateCustomerSupply({ totalDemandUnits, constrainedSupplyUnits, policy, customPriorities, portfolioMeta, domainId })
 );
 
 function evalForecastFit(predByFam, actualByFam, fams = FAMILIES) {
@@ -60,8 +62,10 @@ function computeShockCarryoverEur(s, monthIdx, maxLeadDays, maxOptionCarbon) {
   if (rem <= 0) return 0;
   const leadCarry = Math.max(0, maxLeadDays - s.effLead) * Math.min(rem, 4) * 5_800, airSaved = Math.max(0, 1.0 - s.effAirScale);
   const carbonCarry = rem * (Math.max(0, maxOptionCarbon - s.effCarbon) * 52 + airSaved * 24 * s.effCarbon) + airSaved * Math.min(rem, 6) * 55_000;
+  const nextHubProtected = Math.max(0, 1 - Number(s.shockFx?.nextMonthHubCapMult ?? 1.0));
+  const hubCarry = -Math.round(nextHubProtected * 240_000);
   const trim = Math.max(0, Number(s.shockFx?.trimPipelineUnits) || 0);
-  return Math.round(leadCarry + carbonCarry + (monthIdx >= 8 && trim > 0 ? Math.min(trim, Math.max(0, s.realized.endOnHand + s.futureOcean - 48_000)) * 6.5 : 0));
+  return Math.round(leadCarry + carbonCarry + hubCarry + (monthIdx >= 8 && trim > 0 ? Math.min(trim, Math.max(0, s.realized.endOnHand + s.futureOcean - 48_000)) * 6.5 : 0));
 }
 
 /** Pure single-month realized evaluator mirroring advanceActor with zero input mutation. */
@@ -146,7 +150,7 @@ export function simulateCounterfactualMonth(game, monthIdx, actorBefore, arena, 
       frozenCommitmentUnits: actorBefore.frozenCommitmentUnits,
       prevLag1Total: actorBefore.vintageHorizons?.[m]?.lag1 ?? null,
       prevLag2Total: actorBefore.vintageHorizons?.[m]?.lag2 ?? null, useVintageChurn: true, vintageConsensusUnits: dem.baseConsensus.totalConsensusUnits,
-      opsResponseId: decision.opsResponseId, skipPushbackOptions: true, portfolioMeta: dem.portfolio,
+      opsResponseId: decision.opsResponseId, skipPushbackOptions: true, skipGraph: Boolean(cache), portfolioMeta: dem.portfolio,
       backlogUnits: demandRegime === 'lost_sales' ? 0 : (actorBefore.backlogUnits || 0),
       policyMaturity, monthIdx: m, horizonRmseUnits, domainId, proactiveOffloadPct, labelPack: game?.labelPack || null,
     });

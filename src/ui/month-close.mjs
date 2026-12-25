@@ -217,6 +217,12 @@ export function renderMonthCloseModal(
     { el: hostEl.querySelector('#mc-val-trust'), from: trustBefore, to: trustEnd, fmt: (v) => `${Math.round(v)} / 100` },
   ]);
 
+  const getTrapTargets = () => {
+    if (!sheetEl?.querySelectorAll) return [];
+    const nodes = sheetEl.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])');
+    return Array.from(nodes).filter((el) => !el.hidden && !el.closest?.('[hidden]'));
+  };
+
   let closed = false;
   const switchMonth = (targetRes, fallbackPos) => {
     if (closed || !targetRes || typeof onSelectMonth !== 'function') return;
@@ -225,10 +231,36 @@ export function renderMonthCloseModal(
     onSelectMonth(targetIdx, targetRes);
   };
   const onKeyDown = (e) => {
+    if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const focusables = getTrapTargets();
+      if (!focusables.length) {
+        e.preventDefault();
+        sheetEl?.focus?.({ preventScroll: true });
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = hostEl.ownerDocument?.activeElement ?? (typeof document !== 'undefined' ? document.activeElement : null);
+      const inside = active && (sheetEl.contains?.(active) || focusables.includes(active));
+      if (e.shiftKey) {
+        if (!inside || active === first || active === sheetEl) {
+          e.preventDefault();
+          last.focus?.({ preventScroll: true });
+        }
+      } else if (!inside || active === last) {
+        e.preventDefault();
+        first.focus?.({ preventScroll: true });
+      }
+      return;
+    }
     if (e.altKey || e.ctrlKey || e.metaKey) return;
-    if (hasTabs && (e.key === '1' || e.key === '2')) {
-      e.preventDefault(); e.stopPropagation();
-      setTab(e.key === '1' ? 'primary' : 'impact');
+    if (e.key === '1' || e.key === '2') {
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
+      if (hasTabs) setTab(e.key === '1' ? 'primary' : 'impact');
+      return;
+    }
+    if (e.key === 'd' || e.key === 'D' || e.key === 't' || e.key === 'T' || e.key === 'g' || e.key === 'G') {
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
       return;
     }
     if (hasTabs && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target?.closest?.('.mc-view-tabs')) {

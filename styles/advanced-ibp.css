@@ -329,8 +329,16 @@
     min-width: 44px;
   }
 }
-@media (max-width: 1119px) {
+@media (min-width: 981px) and (max-width: 1180px) {
+  .ibp-stepper { gap: 4px; padding: 4px; }
+  .ibp-stepper .ibp-step-btn { padding: 5px 6px; gap: 5px; min-height: 40px; }
+  .ibp-stepper .ibp-step-title { font-size: 0.76rem; }
+  .ibp-stepper .ibp-step-sub { font-size: 0.72rem; }
+}
+@media (max-width: 980px) {
   .ibp-stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 1119px) {
   .cts-policy-grid, .customer-tier-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
