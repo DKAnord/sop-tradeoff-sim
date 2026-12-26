@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startLocalRelayServer } from '../relay/local-ws-relay.mjs';
 import { createMultiplayerClient } from '../src/engine/mp-client.mjs';
+import { createLocalRoomEngine } from '../src/engine/mp-local-bus.mjs';
 
 function connectClient(wsUrl, roomCode) {
   return new Promise((resolve, reject) => {
@@ -351,5 +352,77 @@ test('4-player Role-Play WebSocket & BroadcastChannel client: seats, wire-level 
   await new Promise((r) => setTimeout(r, 15));
   assert.equal(rpReveals.length === 2 && rpReveals[0].seatSubmissions.logistics.patch.hubShiftPct === 18, true);
   cG.leaveRoom(); cH.leaveRoom();
+});
+
+test('Role-Play submit_month guard, superseded socket cleanup, non-bumping disconnect TTL, and monotonic teamSummary', async (t) => {
+  const relay = await startLocalRelayServer();
+  t.after(() => relay.close());
+
+  const host = await connectClient(relay.wsUrl, 'HARD26');
+  const guest1 = await connectClient(relay.wsUrl, 'HARD26');
+  t.after(async () => { await host.close(); await guest1.close(); });
+
+  host.send({
+    type: 'create_room', playerId: 'rp_hard_h1', reconnectToken: 'tok_hard_h1',
+    hostSecret: 'hard_secret_99', name: 'Host', config: { matchType: 'roleplay', seed: 2026 },
+  });
+  await host.nextMsg((m) => m.type === 'room_state');
+  guest1.send({ type: 'join_room', playerId: 'rp_hard_g1', reconnectToken: 'tok_hard_g1', name: 'Guest' });
+  await host.nextMsg((m) => m.type === 'room_state' && m.room.players.length === 2);
+
+  host.send({ type: 'start_game', hostSecret: 'hard_secret_99' });
+  await Promise.all([host.nextMsg((m) => m.type === 'game_started'), guest1.nextMsg((m) => m.type === 'game_started')]);
+
+  // 1) submit_month is ignored in roleplay rooms (no advance, no readyForCurrentMonth, no month_revealed)
+  host.send({ type: 'submit_month', monthIndex: 0, summary: { monthEbtEur: 120_000, cumEbtEur: 120_000 } });
+  await new Promise((r) => setTimeout(r, 25));
+  const roomObj = relay.rooms.get('HARD26');
+  assert.equal(roomObj.currentMonth, 0);
+  assert.equal(roomObj.players.find((p) => p.playerId === 'rp_hard_h1').readyForCurrentMonth, false);
+  assert.equal(host.queue.some((m) => m.type === 'month_revealed'), false);
+
+  // 2) Reconnecting active playerId closes superseded socket while keeping player connected
+  const oldClosed = new Promise((res) => guest1.ws.addEventListener('close', () => res(true), { once: true }));
+  const guest2 = await connectClient(relay.wsUrl, 'HARD26');
+  t.after(() => guest2.close());
+  guest2.send({ type: 'join_room', playerId: 'rp_hard_g1', reconnectToken: 'tok_hard_g1', name: 'GuestRe' });
+  const reState = await guest2.nextMsg((m) => m.type === 'room_state');
+  assert.equal(await oldClosed, true);
+  assert.equal(reState.room.players.find((p) => p.playerId === 'rp_hard_g1').connected, true);
+
+  // 3) Disconnecting a player does not bump room.expiresAtMs
+  const expBefore = roomObj.expiresAtMs;
+  await new Promise((r) => setTimeout(r, 25));
+  await guest2.close();
+  await host.nextMsg((m) => m.type === 'room_state' && m.room.players.find((p) => p.playerId === 'rp_hard_g1').connected === false);
+  assert.equal(roomObj.expiresAtMs, expBefore);
+
+  // 4) submit_role_turn does not regress teamSummary when room.teamSummary.monthIndex > mIdx
+  host.send({ type: 'team_metrics', monthIndex: 2, summary: { cumEbtEur: 500_000, balancedScore: 81 } });
+  await host.nextMsg((m) => m.type === 'room_state' && m.room.teamSummary?.monthIndex === 2);
+  host.send({
+    type: 'submit_role_turn', monthIndex: 0,
+    seatDecisions: { sales: { patch: { salesWeightPct: 40 } } },
+    summary: { cumEbtEur: 100_000, balancedScore: 60 },
+  });
+  const afterSubmit = await host.nextMsg((m) => m.type === 'role_month_revealed' && m.monthIndex === 0);
+  assert.equal(afterSubmit.room.teamSummary.monthIndex, 2);
+  assert.equal(afterSubmit.room.teamSummary.cumEbtEur, 500_000);
+
+  // Mirror checks (1) and (4) on createLocalRoomEngine
+  const dispatch = createLocalRoomEngine('LOCL26', 'loc_sec', { matchType: 'roleplay', seed: 2026 });
+  dispatch('loc_h1', { type: 'create_room', playerId: 'loc_h1', hostSecret: 'loc_sec', name: 'Host' });
+  dispatch('loc_h1', { type: 'start_game', hostSecret: 'loc_sec' });
+  const smRes = dispatch('loc_h1', { type: 'submit_month', monthIndex: 0, summary: { monthEbtEur: 90_000 } });
+  assert.equal(smRes.length, 0);
+  dispatch('loc_h1', { type: 'team_metrics', monthIndex: 2, summary: { cumEbtEur: 500_000 } });
+  const rtRes = dispatch('loc_h1', {
+    type: 'submit_role_turn', monthIndex: 0,
+    seatDecisions: { sales: { patch: { salesWeightPct: 45 } } },
+    summary: { cumEbtEur: 90_000 },
+  });
+  const revEvt = rtRes.find((e) => e.payload?.type === 'role_month_revealed');
+  assert.equal(revEvt.payload.room.teamSummary.monthIndex, 2);
+  assert.equal(revEvt.payload.room.teamSummary.cumEbtEur, 500_000);
 });
 

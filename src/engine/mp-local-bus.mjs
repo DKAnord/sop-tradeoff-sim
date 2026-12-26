@@ -222,7 +222,7 @@ export function createLocalRoomEngine(roomCode, hostSecret, initialConfig) {
       const subs = room.roleSubmissions[mIdx], rawMap = msg.seatDecisions && typeof msg.seatDecisions === 'object' && !Array.isArray(msg.seatDecisions) ? msg.seatDecisions : {};
       const keys = Object.keys(rawMap), targets = keys.length > 0 ? keys.filter((s) => VALID_SEATS.includes(s) && room.seats[s] === senderId) : VALID_SEATS.filter((s) => room.seats[s] === senderId);
       for (const s of targets) { const entry = { ...sanitizeSeatDecision(keys.length > 0 ? rawMap[s] : (room.roleDrafts[s] || {})), playerId: p.playerId, playerName: p.name }; subs[s] = entry; room.roleDrafts[s] = entry; }
-      if (msg.summary && typeof msg.summary === 'object') room.teamSummary = cleanTeam(msg.summary, mIdx);
+      if (msg.summary && typeof msg.summary === 'object' && (!room.teamSummary || mIdx >= room.teamSummary.monthIndex)) room.teamSummary = cleanTeam(msg.summary, mIdx);
       syncRoleplayReady();
       const active = activeHumanSeats();
       if (targets.length === 0 && !(active.length === 0 && senderId === room.hostPlayerId)) return [];
@@ -236,7 +236,7 @@ export function createLocalRoomEngine(roomCode, hostSecret, initialConfig) {
     }
     if (msg.type === 'submit_month') {
       const mIdx = Math.trunc(Number(msg.monthIndex)), s = msg.summary || {};
-      if (!p || room.phase !== 'playing' || !Number.isInteger(mIdx) || mIdx < 0 || mIdx > 11) return [];
+      if (!p || room.phase !== 'playing' || room.config.matchType === 'roleplay' || !Number.isInteger(mIdx) || mIdx < 0 || mIdx > 11) return [];
       const sub = { monthEbtEur: clampNum(s.monthEbtEur), cumEbtEur: clampNum(s.cumEbtEur), serviceLevelPct: clampNum(s.serviceLevelPct, 0, 0, 100), peakWcEur: clampNum(s.peakWcEur), co2Tonnes: clampNum(s.co2Tonnes, 0, 0, 1e9), trust: clampNum(s.trust, 0, 0, 100), balancedScore: clampNum(s.balancedScore, 0, -1000, 1000), status: cleanText(s.status, 32, 'ok'), topPositive: cleanText(s.topPositive, 140), topNegative: cleanText(s.topNegative, 140), rank: cleanText(s.rank, 16), archetype: cleanText(s.archetype, 48), finished: Boolean(s.finished) };
       if (room.config.paceMode === 'sync') {
         if (mIdx !== room.currentMonth || p.readyForCurrentMonth) return [];
