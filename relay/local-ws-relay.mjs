@@ -38,7 +38,7 @@ export async function startLocalRelayServer({ port = 0, host = '127.0.0.1', ttlM
   const getConns = (code) => { if (!connsByRoom.has(code)) connsByRoom.set(code, new Set()); return connsByRoom.get(code); };
   const broadcast = (code, msg) => { for (const c of getConns(code)) sendJson(c, msg); };
   const computeDeadline = (cfg) => ((cfg.paceMode === 'sync' || cfg.matchType === 'roleplay') && cfg.timerSec > 0 ? Date.now() + cfg.timerSec * timerScaleMs : null);
-  const broadcastState = (room) => { scheduleRoomAlarm(room); broadcast(room.roomCode, { type: 'room_state', room: toRoomSnapshot(room) }); };
+  const broadcastState = (room, bumpTtl = true) => { scheduleRoomAlarm(room, bumpTtl); broadcast(room.roomCode, { type: 'room_state', room: toRoomSnapshot(room) }); };
   const emitReveal = (room, evt) => { if (evt) { scheduleRoomAlarm(room); broadcast(room.roomCode, evt); } };
 
   function syncConnectedFlags(room) {
@@ -64,7 +64,7 @@ export async function startLocalRelayServer({ port = 0, host = '127.0.0.1', ttlM
     room.alarmTimer.unref?.();
   }
   function checkSyncReady(room) {
-    const connected = room.phase === 'playing' && room.config.paceMode === 'sync' ? room.players.filter((p) => p.connected) : [];
+    const connected = room.phase === 'playing' && room.config.paceMode === 'sync' && room.config.matchType !== 'roleplay' ? room.players.filter((p) => p.connected) : [];
     return connected.length >= 1 && connected.every((p) => p.readyForCurrentMonth) ? (emitReveal(room, revealSyncMonth(room, room.currentMonth, computeDeadline)), true) : false;
   }
   function checkRoleplayReady(room) {
@@ -87,7 +87,16 @@ export async function startLocalRelayServer({ port = 0, host = '127.0.0.1', ttlM
       room.players.push(player);
     }
     if (typeof msg.hostSecret === 'string' && msg.hostSecret && sha256Hex(msg.hostSecret) === room.hostTokenHash) room.hostPlayerId = playerId;
-    conn.playerId = playerId; syncConnectedFlags(room); return player;
+    conn.playerId = playerId;
+    const roomConns = getConns(room.roomCode);
+    for (const prev of roomConns) {
+      if (prev !== conn && prev.open && prev.playerId === playerId) {
+        roomConns.delete(prev);
+        closeWs(prev, 1000, 'Superseded by reconnect');
+      }
+    }
+    syncConnectedFlags(room);
+    return player;
   }
   function handleMessage(conn, rawBuf) {
     if (rawBuf.length > MAX_MSG_BYTES) { sendErr(conn, 'message_too_large', 'Message exceeds 8192 bytes.'); return; }
@@ -170,7 +179,7 @@ export async function startLocalRelayServer({ port = 0, host = '127.0.0.1', ttlM
     }
     if (msg.type === 'submit_month') {
       const mIdx = Math.trunc(Number(msg.monthIndex));
-      if (!player || room.phase !== 'playing' || !Number.isInteger(mIdx) || mIdx < 0 || mIdx > 11) return;
+      if (!player || room.phase !== 'playing' || room.config.matchType === 'roleplay' || !Number.isInteger(mIdx) || mIdx < 0 || mIdx > 11) return;
       const summary = normalizeSummary(msg.summary);
       if (room.config.paceMode === 'sync') {
         if (mIdx !== room.currentMonth || player.readyForCurrentMonth) return;
@@ -198,7 +207,7 @@ export async function startLocalRelayServer({ port = 0, host = '127.0.0.1', ttlM
       const connected = room.players.filter((p) => p.connected);
       if (connected.length >= 1 && connected.every((p) => p.finished)) room.phase = 'finished';
     }
-    broadcastState(room);
+    broadcastState(room, false);
   }
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');

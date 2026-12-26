@@ -255,7 +255,7 @@ export function applyRoleTurnSubmission(room, player, msg) {
     const entry = { ...sanitizeSeatDecision(src), playerId: player.playerId, playerName: player.name };
     monthSubs[s] = entry; room.roleDrafts[s] = entry;
   }
-  if (msg.summary && typeof msg.summary === 'object') room.teamSummary = normalizeTeamSummary(msg.summary, mIdx);
+  if (msg.summary && typeof msg.summary === 'object' && (!room.teamSummary || mIdx >= room.teamSummary.monthIndex)) room.teamSummary = normalizeTeamSummary(msg.summary, mIdx);
   syncRoleplayReadyFlags(room);
   const active = getActiveHumanSeats(room);
   const shouldReveal = active.length > 0 ? active.every((s) => Boolean(monthSubs[s])) : player.playerId === room.hostPlayerId;
