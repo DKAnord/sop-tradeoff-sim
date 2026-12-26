@@ -261,7 +261,7 @@ test('ENG-6: Q4 Defer Supplier Tail trims pipeline with exact conservation & Red
   for (let m = 0; m < 2; m += 1) gRed = commitIbpMonth(gRed, getDefaultMonthDecision(gRed)).game;
   const pBridge = previewMonthPlan(gRed, { shockOptionId: 'air_bridge', opsResponseId: null });
   const c = pBridge.constraints;
-  const expectedFreight = Math.round(c.oceanUnits * 0.85 + c.totalAirUnits * 4.9 + c.nearshoreUnits * 2.6);
+  const expectedFreight = Math.round(c.oceanUnits * 0.85 + c.totalAirUnits * 6.15 + c.nearshoreUnits * 2.40);
   assert.equal(pBridge.projectedMetrics.freightEur, expectedFreight);
   assert.equal(pBridge.bridge.residualEur, 0);
 });

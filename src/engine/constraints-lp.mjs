@@ -6,6 +6,7 @@
  */
 
 import { DEFAULT_HUBS, FACTORY_OVERTIME_CAP, FACTORY_REGULAR_CAP } from './catalog.mjs';
+import { getDomainLogisticsProfile } from './domain-packs.mjs';
 import { computeFashionCubeMetrics, computeFashionWorkloadMix } from './fashion-physics.mjs';
 import { clamp, round } from './rng.mjs';
 
@@ -87,7 +88,7 @@ export function evaluateMultiConstraints({
   workingCapitalEur = 1_550_000,
   wcCapEur = 2_350_000,
   co2Tonnes = 45,
-  carbonBudgetTonnes = 82,
+  carbonBudgetTonnes = null,
   airEmissionScale = null,
   shock = null,
   domainId = 'consumer_goods',
@@ -95,6 +96,7 @@ export function evaluateMultiConstraints({
   demandByFamily = null,
 } = {}) {
   const isFashion = domainId === 'fashion_house';
+  const logProf = getDomainLogisticsProfile(domainId);
   const cubeMetrics = isFashion ? computeFashionCubeMetrics(monthIdx) : null;
   const workloadMix = isFashion ? computeFashionWorkloadMix(demandByFamily) : null;
   const effUnitsPerPallet = isFashion ? cubeMetrics.pcsPerPallet : UNITS_PER_PALLET;
@@ -167,7 +169,7 @@ export function evaluateMultiConstraints({
   const centralCapUnits = numOr(sf.centralCap, 0) > 0
     ? Number(sf.centralCap) * extraPalletRelief
     : DEFAULT_HUBS[1].capUnits * shockHubMult * palletCapRelief;
-  const basePalletsCap = Math.max(500, (northCapUnits + centralCapUnits) / UNITS_PER_PALLET);
+  const basePalletsCap = Math.max(isFashion ? 60 : 500, (northCapUnits + centralCapUnits) / logProf.designUnitsPerPallet);
   const hasHubLoads = Number.isFinite(Number(sf.northLoad)) && Number.isFinite(Number(sf.centralLoad))
     && (Number(sf.northLoad) + Number(sf.centralLoad)) > 0;
   const combinedHubUnits = hasHubLoads
@@ -182,7 +184,7 @@ export function evaluateMultiConstraints({
   const palletsDriverNote = isFashion
     ? (sf.overflow3pl
       ? `Temporary 3PL overflow pallet lease buffering rack slots (${cubeMetrics.cubeLabel}).`
-      : `Cube-adjusted rack density (${round(combinedPalletUtilPct, 1)}%; peak hub ${round(numOr(sf.peakHubUtilPct, combinedPalletUtilPct), 1)}%) — ${cubeMetrics.cubeLabel} (AW 14 pcs/plt · 24→19 pcs/ctn vs SS 22 pcs/plt · 32→26 pcs/ctn).`)
+      : `Cube-adjusted rack density (${round(combinedPalletUtilPct, 1)}%; peak hub ${round(numOr(sf.peakHubUtilPct, combinedPalletUtilPct), 1)}%) — ${cubeMetrics.cubeLabel} (AW 360 pcs/plt · 15 ctns×24 pcs vs SS 640 pcs/plt · 20 ctns×32 pcs).`)
     : (sf.overflow3pl
       ? 'Temporary 3PL overflow pallet lease buffering combined regional DC rack slots.'
       : `Combined regional rack density (${round(combinedPalletUtilPct, 1)}%; peak hub ${round(numOr(sf.peakHubUtilPct, combinedPalletUtilPct), 1)}%) across North & Central DCs.`);
@@ -222,7 +224,7 @@ export function evaluateMultiConstraints({
   const effWcEur = Math.max(0, numOr(workingCapitalEur, 1_550_000));
   const effWcCapEur = Math.max(100_000, numOr(wcCapEur, 2_350_000));
   const effCo2 = Math.max(0, numOr(co2Tonnes, 45));
-  const effCarbonCap = Math.max(5, numOr(carbonBudgetTonnes, 82));
+  const effCarbonCap = Math.max(5, numOr(carbonBudgetTonnes, logProf.carbonCorridorCapTonnes));
   const effAirScale = clamp(numOr(airEmissionScale ?? sf.airEmissionScale, 1.0), 0.5, 1.5);
   const safActive = effAirScale < 0.9;
   const wcPct = (effWcEur / effWcCapEur) * 100;

@@ -100,8 +100,8 @@ function scoreOptionHorizonCarryover({
 
   const carbonRateSaved = Math.max(0, maxCarbon - effCarbon);
   const airSaved = Math.max(0, 1.0 - effAirScale);
-  const expectedMonthlyCo2 = Math.max(52, Number(pm.co2Tonnes) || 0);
-  const safCarbonCarry = rem * (carbonRateSaved * expectedMonthlyCo2 + airSaved * 24 * effCarbon)
+  const expectedMonthlyCo2 = Math.max(isFashion ? 22 : 52, Number(pm.co2Tonnes) || 0);
+  const safCarbonCarry = rem * (carbonRateSaved * expectedMonthlyCo2 + airSaved * (isFashion ? 11 : 24) * effCarbon)
     + airSaved * Math.min(rem, 6) * 55_000;
 
   const existingFuturePipe = actor?.pipelineByFamily ? sumActorPipeline(actor, monthIdx) : 0;

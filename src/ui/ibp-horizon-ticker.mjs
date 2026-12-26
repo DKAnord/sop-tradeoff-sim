@@ -4,6 +4,7 @@
  */
 
 import { MONTH_NAMES } from '../engine/catalog.mjs';
+import { getDomainLogisticsProfile } from '../engine/domain-packs.mjs';
 import { IBP_RESEARCH_NOTES, getResearchNote, buildDecisionContext } from '../engine/decision-context.mjs';
 import { iconSvg } from './icons.mjs';
 import { escapeHtml, formatCompactEur, formatCompactUnits, formatPct, formatSignedEur, formatSignedPct, formatTons, formatUnits } from './format.mjs';
@@ -132,8 +133,9 @@ export function buildExecOpsSectionHtml(constraints, dctx, selectedId, buildOpsI
 
 export function buildSimpleCockpitGridHtml({ decision, mName, mdBtns, turnLocked, showResearch, domainId = 'consumer_goods' }) {
   const isFashion = domainId === 'fashion_house';
+  const lp = getDomainLogisticsProfile(domainId);
   const airPlainHint = isFashion
-    ? 'Hold 0% Air when sellable cover is &ge;9.5w with zero stockouts; air emits ~20&times; more CO₂e than ocean.'
+    ? 'Hold 0% Air when sellable cover is &ge;9.5w with zero stockouts; air emits ~16&times; more CO₂e than ocean.'
     : 'Hold 0% Air when stock cover is &ge;4w with zero stockouts; air emits ~20&times; more CO₂e than ocean.';
   const mdPlainHint = isFashion
     ? 'Hold List Price inside ~8–14w cover; clear timely ahead of Jan / Jul gates so season step-out cover does not explode.'
@@ -152,7 +154,7 @@ export function buildSimpleCockpitGridHtml({ decision, mName, mdBtns, turnLocked
           </div>
         </div>
         <div class="card">
-          <div class="card-head"><h2 class="card-title">${iconSvg('plane', 16)} 2. Mode Split: Ocean Base vs. Air-Bridge Surge ${termBtn('air_bridge', 'Air-Bridge Surge')}</h2><span class="badge badge-neutral" id="exec-air-badge">€5.50/u · 9.1 kg</span></div>
+          <div class="card-head"><h2 class="card-title">${iconSvg('plane', 16)} 2. Mode Split: Ocean Base vs. Air-Bridge Surge ${termBtn('air_bridge', 'Air-Bridge Surge')}</h2><span class="badge badge-neutral" id="exec-air-badge">€${lp.airFreightEur.toFixed(2)}/u · ${lp.airKgCo2ePerUnit.toFixed(1)} kg</span></div>
           <div class="lever-item">
             <div class="lever-top"><label class="lever-label" for="exec-air-chase">Air-Bridge Surge Share</label><span class="lever-val tabular" id="exec-air-val">—</span></div>
             <input id="exec-air-chase" type="range" min="0" max="40" step="1" value="${Math.round(decision.airChasePct)}" />
@@ -193,22 +195,24 @@ export function patchExecContextIndicators(rootEl, decision, preview, dctx) {
   setText('#exec-air-note', dctx.cards?.air_mode?.liveContext || `CO₂e ${formatTons(c.co2Tonnes, 1)} (${kgPerUnit.toFixed(2)} kg/u)${safNote}.`, `${dctx.cards?.air_mode?.ruleOfThumb || ''} · CO₂e ${formatTons(c.co2Tonnes, 1)} (${kgPerUnit.toFixed(2)} kg/u)${safNote}`.trim());
 
   const co2 = Number(pm.co2Tonnes ?? c.co2Tonnes ?? 0);
+  const lp = getDomainLogisticsProfile(dctx?.domainId || 'consumer_goods');
+  const greenCap = lp.carbonCorridorCapTonnes;
   const airBadge = rootEl.querySelector('#exec-air-badge');
   if (airBadge) {
-    if (co2 > 82) {
+    if (co2 > greenCap) {
       airBadge.className = 'badge badge-risk';
-      airBadge.innerHTML = `<span class="status-dot is-pulse" aria-hidden="true"></span>CO₂e ${Math.round(co2)}t / 82t`;
+      airBadge.innerHTML = `<span class="status-dot is-pulse" aria-hidden="true"></span>CO₂e ${Math.round(co2)}t / ${greenCap}t`;
     } else if (airPct > 0 && dctx.cards?.air_mode?.tone === 'warn') {
       airBadge.className = 'badge badge-warn';
       airBadge.textContent = `Air Surge · ${Math.round(co2)}t`;
     } else if (isSaf) {
       airBadge.className = 'badge badge-good';
-      airBadge.textContent = `€5.50/u · ${(9.12 * airScale).toFixed(1)} kg · SAF`;
+      airBadge.textContent = `€${lp.airFreightEur.toFixed(2)}/u · ${(lp.airKgCo2ePerUnit * airScale).toFixed(1)} kg · SAF`;
     } else {
       airBadge.className = 'badge badge-neutral';
-      airBadge.textContent = `€5.50/u · ${(9.12 * airScale).toFixed(1)} kg`;
+      airBadge.textContent = `€${lp.airFreightEur.toFixed(2)}/u · ${(lp.airKgCo2ePerUnit * airScale).toFixed(1)} kg`;
     }
-    airBadge.title = dctx.cards?.air_mode?.liveContext || `Freight CO₂e ${Math.round(co2)}t / 82t cap`;
+    airBadge.title = dctx.cards?.air_mode?.liveContext || `Freight CO₂e ${Math.round(co2)}t / ${greenCap}t cap`;
   }
   const biasSev = cons.biasSeverity || (Math.abs(cons.maxAbsFamilyBiasPct ?? cons.biasWarningPct ?? 0) >= 10 ? 'red' : Math.abs(cons.maxAbsFamilyBiasPct ?? cons.biasWarningPct ?? 0) >= 6 ? 'amber' : 'ok');
   const biasPill = rootEl.querySelector('#exec-bias-pill');

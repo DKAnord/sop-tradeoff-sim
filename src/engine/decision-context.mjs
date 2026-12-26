@@ -6,7 +6,7 @@
 
 import { FAMILY_IDS, MONTH_NAMES, SEASONALITY_WEIGHTS } from './catalog.mjs';
 import { ALLOCATION_POLICY_CATALOG } from './customer-cts.mjs';
-import { getDomainCoverPolicy, getDomainPack } from './domain-packs.mjs';
+import { getDomainCoverPolicy, getDomainLogisticsProfile, getDomainPack } from './domain-packs.mjs';
 import { computeFashionOrderbookSplit } from './fashion-physics.mjs';
 import { MARKDOWN_ACTIONS, computeSupplyWindow } from './game-eval.mjs';
 import { getDefaultMonthDecision, previewMonthPlan } from './ibp-cycle.mjs';
@@ -42,7 +42,7 @@ export const IBP_RESEARCH_NOTES = frz({
     'Pocket-Margin Cost-to-Serve (CTS) & Contractual OTIF Triage',
     'Shapiro et al. 1987; Kaplan & Cooper 1998; Desmet 2018',
     'Pro-rata fair-share rationing during supply shortages destroys enterprise value by breaching step-function 95% retail OTIF SLA cliffs while feeding low-pocket-margin tiers.',
-    'Switch constrained months to Pocket-Margin LP to shield 95% Key-Account (€11.50/u) and 90% Boutique OTIF floors first and ration thin-margin Off-Price pallets.'),
+    'Switch constrained months to Pocket-Margin LP to shield 95% Key-Account (€11.50/u ≈3.2% PO debit at 85% OTIF) and 90% Boutique OTIF floors first and ration thin-margin Off-Price pallets.'),
   decision_centric_ibp: mkNote('decision_centric_ibp', 'Decision-Centric IBP Alignment',
     'Decision-Centric Integrated Business Planning & Silo Alignment',
     'Oliva & Watson 2009; 2011; Tuomikangas & Kaipia 2014; Desmet 2018',
@@ -114,6 +114,9 @@ export function buildDecisionContext(game, preview = null, decision = null) {
   const domainId = game?.domainId || 'consumer_goods';
   const isFashion = domainId === 'fashion_house';
   const coverPol = getDomainCoverPolicy(domainId);
+  const logProf = getDomainLogisticsProfile(domainId);
+  const greenCap = logProf.carbonCorridorCapTonnes;
+  const greenWarn = logProf.carbonCorridorWarnTonnes;
   const gateCapLbl = coverPol.gateCapLabel;
   const pack = getDomainPack(domainId);
   const baseSkusLabel = (pack?.baseSkuCount || 1200).toLocaleString('en-US');
@@ -245,9 +248,9 @@ export function buildDecisionContext(game, preview = null, decision = null) {
   const gapToBudgetEur = Math.round(preview.bridge?.gapToBudgetEur ?? 0), wcPct = Math.round((pm.workingCapitalEur / coverPol.wcCapEur) * 100);
   const financeBrief = {
     headline: `Plan EBT ${fmtEurShort(pm.ebtEur)} (${fmtEurShort(gapToBudgetEur, true)} vs Budget)`,
-    detail: `Fill ${pm.serviceLevelPct.toFixed(1)}% · WC ${wcPct}% of ${coverPol.wcCapLabel} cap · ${pm.co2Tonnes.toFixed(1)} / 82t CO₂e${pm.slaChargebackEur > 0 ? ` · SLA -${fmtEurShort(pm.slaChargebackEur)}` : ' · €0 SLA'}.`,
+    detail: `Fill ${pm.serviceLevelPct.toFixed(1)}% · WC ${wcPct}% of ${coverPol.wcCapLabel} cap · ${pm.co2Tonnes.toFixed(1)} / ${greenCap}t CO₂e${pm.slaChargebackEur > 0 ? ` · SLA -${fmtEurShort(pm.slaChargebackEur)}` : ' · €0 SLA'}.`,
     gapToBudgetEur,
-    tone: (gapToBudgetEur < -80_000 || pm.slaChargebackEur >= 15_000 || pm.co2Tonnes > 82) ? 'risk' : (gapToBudgetEur < 0 || pm.co2Tonnes > 74 || wcPct >= 92) ? 'warn' : 'good',
+    tone: (gapToBudgetEur < -80_000 || pm.slaChargebackEur >= 15_000 || pm.co2Tonnes > greenCap) ? 'risk' : (gapToBudgetEur < 0 || pm.co2Tonnes > greenWarn || wcPct >= 92) ? 'warn' : 'good',
   };
 
   const mdSpecs = [
@@ -320,12 +323,12 @@ export function buildDecisionContext(game, preview = null, decision = null) {
     },
     air_mode: {
       id: 'air_mode', stage: 4, noteId: 'tailored_base_surge',
-      tone: wastingAir || (needsAir && pm.stockoutUnits > 2_500 && dec.airChasePct < 6) ? 'warn' : (dec.airChasePct >= 20 && pm.co2Tonnes > 82 ? 'risk' : 'good'),
+      tone: wastingAir || (needsAir && pm.stockoutUnits > 2_500 && dec.airChasePct < 6) ? 'warn' : (dec.airChasePct >= 20 && pm.co2Tonnes > greenCap ? 'risk' : 'good'),
       badge: dec.airChasePct === 0 ? `0% Air · Ocean Base (${availableWosWeeks.toFixed(1)}w avail)` : `${dec.airChasePct}% Air (${fmtK(c.totalAirUnits)} u · ${pm.co2Tonnes.toFixed(1)}t CO₂e)`,
-      liveContext: wastingAir ? `${availableWosWeeks.toFixed(1)}w available cover already serves 100% demand — ${dec.airChasePct}% air burns €5.50/u + ETS CO₂e for 0 extra sales.`
-        : dec.airChasePct === 0 && !needsAir ? `${availableWosWeeks.toFixed(1)}w available cover serves 100% demand on €0.85/u ocean base load (€0 air expedite waste).`
+      liveContext: wastingAir ? `${availableWosWeeks.toFixed(1)}w available cover already serves 100% demand — ${dec.airChasePct}% air burns €${logProf.airFreightEur.toFixed(2)}/u + ETS CO₂e for 0 extra sales.`
+        : dec.airChasePct === 0 && !needsAir ? `${availableWosWeeks.toFixed(1)}w available cover serves 100% demand on €${logProf.oceanFreightEur.toFixed(2)}/u ocean base load (€0 air expedite waste).`
           : pm.stockoutUnits > 0 && dec.airChasePct < 8 ? `Shortfall (${fmtK(pm.stockoutUnits)} u short, ${availableWosWeeks.toFixed(1)}w avail / ${projectedEndWosWeeks.toFixed(1)}w end) — an 8–14% air bridge rescues sales across ${effLeadDays}d transit.`
-            : `${dec.airChasePct}% air bridge (${fmtK(c.totalAirUnits)} u) buffers ${effLeadDays}d ocean transit at ${pm.co2Tonnes.toFixed(1)} / 82t CO₂e.`,
+            : `${dec.airChasePct}% air bridge (${fmtK(c.totalAirUnits)} u) buffers ${effLeadDays}d ocean transit at ${pm.co2Tonnes.toFixed(1)} / ${greenCap}t CO₂e.`,
       ruleOfThumb: `Hold 0% Air-Chase when available cover >= ${coverPol.airGuardAvailWos.toFixed(1)}w with 0 stockouts; surge 8–16% air only for shortages or >=44d transit.`,
     },
     ops_stance: {
@@ -355,7 +358,7 @@ export function buildDecisionContext(game, preview = null, decision = null) {
       badge: shortage > 0 ? `${fmtK(shortage)} u Shortage · ${polShort}` : `100% Served · ${polShort}`,
       liveContext: shortage > 0 ? `${fmtK(shortage)} u supply gap: ${polShort} incurs ${fmtEurShort(slaEur)} SLA chargebacks (Fair Share exposure: ${fmtEurShort(fairSla)}).`
         : `Zero shortage today (${polShort}, ${ca?.totals?.weightedDsoDays ?? 28}d DSO); Pocket-Margin LP pre-arms 95% Key-Account OTIF protection.`,
-      ruleOfThumb: 'Use Pocket-Margin LP whenever supply tightens to shield 95% Key-Account (€11.50/u) & 90% Boutique OTIF cliffs first.',
+      ruleOfThumb: 'Use Pocket-Margin LP whenever supply tightens to shield 95% Key-Account (€11.50/u ≈3.2% PO debit at 85% OTIF) & 90% Boutique OTIF cliffs first.',
     },
   };
 
@@ -363,7 +366,7 @@ export function buildDecisionContext(game, preview = null, decision = null) {
     portfolio: { headline: `${pf.activeSkuCount.toLocaleString('en-US')} SKUs (${pf.tailCutPct}% pruned${pfFloor > 0 ? `, floor ${pfFloor}%` : ''}) · ${fmtEurShort(pf.complexityCostSavedEur)}/mo saved${pfReintroFee > 0 ? ` · -${fmtEurShort(pfReintroFee)} re-intro` : ''} · ${pfSleeperRisk.toFixed(1)}% sleeper risk`, horizonCue: windowCallout, guardrail: cards.portfolio.ruleOfThumb, noteId: 'whale_curve_portfolio' },
     sales: { headline: `Field ask ${fmtSignedPct(askDeltaPct, 1)} vs ${mdlShort} · ${coverBadge}`, horizonCue: windowCallout, guardrail: cards.demand.ruleOfThumb, noteId: 'fva_debiasing' },
     operations: { headline: `Mill ${Math.round(c.factoryUtilPct)}% · Peak DC ${Math.round(c.basePeakHubUtilPct)}% pre-flex · ${coverBadge}`, horizonCue: windowCallout, guardrail: cards.ops_stance.ruleOfThumb, noteId: 'time_fences_bullwhip' },
-    logistics: { headline: `${availableWosWeeks.toFixed(1)}w avail cover · ${effLeadDays}d ocean · ${pm.co2Tonnes.toFixed(1)} / 82t CO₂e`, horizonCue: windowCallout, guardrail: cards.air_mode.ruleOfThumb, noteId: 'tailored_base_surge' },
+    logistics: { headline: `${availableWosWeeks.toFixed(1)}w avail cover · ${effLeadDays}d ocean · ${pm.co2Tonnes.toFixed(1)} / ${greenCap}t CO₂e`, horizonCue: windowCallout, guardrail: cards.air_mode.ruleOfThumb, noteId: 'tailored_base_surge' },
     customer: { headline: shortage > 0 ? `${fmtK(shortage)} u shortage · ${polShort} (${fmtEurShort(slaEur)} SLA risk)` : `${coverBadge} · ${polShort} (${ca?.totals?.weightedDsoDays ?? 28}d DSO)`, horizonCue: windowCallout, guardrail: cards.customer_cts.ruleOfThumb, noteId: 'cts_otif_allocation' },
   };
 

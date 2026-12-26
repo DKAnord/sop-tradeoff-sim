@@ -7,7 +7,7 @@
 import { MONTH_NAMES, SEASONALITY_WEIGHTS } from './catalog.mjs';
 import { evaluateMultiConstraints } from './constraints-lp.mjs';
 import { allocateCustomerSupply } from './customer-cts.mjs';
-import { FASHION_SEASONALITY_WEIGHTS, getDomainCoverPolicy, getDomainWeightedCogs } from './domain-packs.mjs';
+import { FASHION_SEASONALITY_WEIGHTS, getDomainCoverPolicy, getDomainLogisticsProfile, getDomainWeightedCogs } from './domain-packs.mjs';
 import { evaluateFashionFlow } from './fashion-physics.mjs';
 import { computeMonthPnl, computeSupplyWindow, sumFamilyUnits } from './game-eval.mjs';
 import { scaleFamilyMap } from './ibp-demand-helpers.mjs';
@@ -86,6 +86,7 @@ export function evaluateResolvedSupplyPnl({
   const effOffloadPct = clamp((Number(decision.proactiveOffloadPct) || 0) + Math.max(0, Number(shockFx?.proactiveOffloadBoostPct) || 0), 0, 40);
 
   const coverPol = getDomainCoverPolicy(domainId);
+  const logProf = getDomainLogisticsProfile(domainId);
   const winPlan = computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx, decision, constraints, domainId });
   const prelimAvail = isFashion ? winPlan.sellableAvailable : winPlan.physicalAvailable;
   const prelimDeliv = Math.min(prelimAvail, winPlan.baseThroughputCap);
@@ -99,7 +100,8 @@ export function evaluateResolvedSupplyPnl({
     waveBatchMult: prelimAlloc.waveBatchMult ?? 1.0,
     workingCapitalEur: Math.max(0, prelimWc + prelimDsoDelta),
     wcCapEur: coverPol.wcCapEur,
-    co2Tonnes: constraints.co2Tonnes, airEmissionScale: airScale, shock: shockObj,
+    co2Tonnes: constraints.co2Tonnes, carbonBudgetTonnes: logProf.carbonCorridorCapTonnes,
+    airEmissionScale: airScale, shock: shockObj,
     domainId, monthIdx, demandByFamily,
   });
 

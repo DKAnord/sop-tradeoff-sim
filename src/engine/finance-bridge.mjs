@@ -3,6 +3,7 @@
  * Guarantees exact algebraic reconciliation (residualEur === 0) with zero plug line.
  */
 
+import { getDomainLogisticsProfile } from './domain-packs.mjs';
 import { clamp } from './rng.mjs';
 
 function cleanMoney(v) {
@@ -202,8 +203,10 @@ export function runExecutiveDebate({
   const slaPen = cleanMoney(planMetrics.slaChargebackEur ?? 0);
   const biasPct = Number(consensusMeta.biasWarningPct ?? 0);
   const trust = Number(consensusMeta.projectedTrust ?? consensusMeta.nextTrust ?? 70);
-  const greenCap = 82;
-  const greenWarn = 74;
+  const logProf = getDomainLogisticsProfile(domainId);
+  const greenCap = logProf.carbonCorridorCapTonnes;
+  const greenWarn = logProf.carbonCorridorWarnTonnes;
+  const intScale = greenCap / 82;
 
   const rawFcf = planMetrics.freeCashFlowEur;
   const hasFcf = rawFcf !== null && rawFcf !== undefined && rawFcf !== '' && Number.isFinite(Number(rawFcf));
@@ -233,10 +236,10 @@ export function runExecutiveDebate({
   const cscoScore = Math.round(clamp(92 - Math.max(0, peakHub - 88) * 2.4 - Math.max(0, factoryUtil - 92) * 1.8 - churnTax / 18_000, 18, 98));
   const ccoScore = Math.round(clamp(68 + (fillPct - 90) * 3.1 + (trust - 65) * 0.55 - slaPen / 8_000 - (constraints.selectedOpsResponseId === 'ration_defer' ? 14 : 0), 20, 98));
   const csoScore = co2 >= greenCap
-    ? Math.round(clamp(50 - (co2 - greenCap) * 0.75 - Math.max(0, co2PerUnit - 1.1) * 8, 18, 51))
+    ? Math.round(clamp(50 - (co2 - greenCap) * 0.75 - Math.max(0, co2PerUnit - 1.1 * intScale) * 8, 18, 51))
     : co2 > greenWarn
-      ? Math.round(clamp(70 - ((co2 - greenWarn) / (greenCap - greenWarn)) * 17 - Math.max(0, co2PerUnit - 1.0) * 2, 52, 71))
-      : Math.round(clamp(96 - (co2 / greenWarn) * 18 - Math.max(0, co2PerUnit - 0.60) * 4, 72, 98));
+      ? Math.round(clamp(70 - ((co2 - greenWarn) / (greenCap - greenWarn)) * 17 - Math.max(0, co2PerUnit - 1.0 * intScale) * 2, 52, 71))
+      : Math.round(clamp(96 - (co2 / greenWarn) * 18 - Math.max(0, co2PerUnit - 0.60 * intScale) * 4, 72, 98));
   const csoStance = stanceFromScore(csoScore);
 
   const personas = [

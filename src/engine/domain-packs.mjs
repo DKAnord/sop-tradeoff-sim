@@ -119,6 +119,53 @@ export const DOMAIN_COVER_POLICIES = frz({
   }),
 });
 
+export const DOMAIN_LOGISTICS_PROFILES = frz({
+  consumer_goods: frz({
+    domainId: 'consumer_goods',
+    unitMassKg: 1.60,
+    airChargeableKg: 1.75,
+    unitsPerFeu: 4_300,
+    designUnitsPerPallet: 18,
+    oceanFreightEur: 0.85,
+    airFreightEur: 6.75,
+    minAirRateEur: 3.50,
+    airBridgeDiscountScale: 1.0,
+    nearshoreFreightPremEur: 2.40,
+    threePlOverflowFeeEur: 2.25,
+    transferFeeEur: 1.05,
+    overtimeFeeEur: 3.10,
+    oceanKgCo2ePerUnit: 0.444,
+    airKgCo2ePerUnit: 9.12,
+    nearshoreKgCo2ePerUnit: 1.15,
+    carbonCorridorCapTonnes: 82,
+    carbonCorridorWarnTonnes: 74,
+    annualWacc: 0.085,
+    holdingFeePerUnitMo: 0.22,
+  }),
+  fashion_house: frz({
+    domainId: 'fashion_house',
+    unitMassKg: 0.52,
+    airChargeableKg: 0.68,
+    unitsPerFeu: 15_500,
+    designUnitsPerPallet: 480,
+    oceanFreightEur: 0.26,
+    airFreightEur: 2.95,
+    minAirRateEur: 1.60,
+    airBridgeDiscountScale: 0.45,
+    nearshoreFreightPremEur: 1.65,
+    threePlOverflowFeeEur: 0,
+    transferFeeEur: 0.45,
+    overtimeFeeEur: 2.70,
+    oceanKgCo2ePerUnit: 0.24,
+    airKgCo2ePerUnit: 3.95,
+    nearshoreKgCo2ePerUnit: 0.42,
+    carbonCorridorCapTonnes: 36,
+    carbonCorridorWarnTonnes: 32,
+    annualWacc: 0.085,
+    holdingFeePerUnitMo: 0.10,
+  }),
+});
+
 export const FASHION_HUBS = frz([
   frz({ id: 'north', name: 'Automated Hub', capUnits: 52_000 }),
   frz({ id: 'central', name: 'Manual Overflow Site', capUnits: 28_000 }),
@@ -325,4 +372,10 @@ export function getDomainWeightedCogs(idOrDomain = 'consumer_goods') {
 export function getDomainCoverPolicy(idOrDomain = 'consumer_goods') {
   const key = idOrDomain === 'fashion_house' || isFashionScenario(idOrDomain) ? 'fashion_house' : 'consumer_goods';
   return DOMAIN_COVER_POLICIES[key];
+}
+
+export function getDomainLogisticsProfile(idOrDomain = 'consumer_goods') {
+  const rawId = typeof idOrDomain === 'object' && idOrDomain ? (idOrDomain.domainId ?? idOrDomain.id) : idOrDomain;
+  const key = rawId === 'fashion_house' || isFashionScenario(rawId) ? 'fashion_house' : 'consumer_goods';
+  return DOMAIN_LOGISTICS_PROFILES[key];
 }

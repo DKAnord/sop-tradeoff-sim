@@ -81,8 +81,9 @@ test('fashion-physics handling cost multipliers match 4.0x proactive and 1.5x (6
   assert.ok(Math.abs(MANUAL_REACTIVE_UNIT_EUR - AUTO_UNIT_COST_EUR * 6.0) < 1e-9);
   assert.ok(Math.abs(PROACTIVE_INCR_EUR - (MANUAL_PROACTIVE_UNIT_EUR - AUTO_UNIT_COST_EUR)) < 1e-9);
   assert.ok(Math.abs(REACTIVE_INCR_EUR - (MANUAL_REACTIVE_UNIT_EUR - AUTO_UNIT_COST_EUR)) < 1e-9);
-  assert.equal(MANUAL_RENT_PER_UNIT_MO, 0.42);
-  assert.equal(AUTO_RENT_PER_UNIT_MO, 0.18);
+  assert.equal(MANUAL_RENT_PER_UNIT_MO, 0.34);
+  assert.equal(AUTO_RENT_PER_UNIT_MO, 0.10);
+  assert.ok(Math.abs(MANUAL_RENT_PER_UNIT_MO - AUTO_RENT_PER_UNIT_MO - 0.24) < 1e-9);
   assert.equal(MANUAL_OVERFLOW_SURCHARGE_EUR, 0.35);
   assert.equal(PROACTIVE_CLEARANCE_COGS_MULT, 0.38);
   assert.equal(FORCED_LIQ_COGS_MULT, 0.72);
@@ -454,7 +455,7 @@ test('v12.0 supply-network, portfolio & inventory-science coherence fixes', () =
     domainId: 'fashion_house', monthIdx: 2, opsResponseId: 'overtime_3pl',
   });
   assert.ok(fhOtBase.absorbed3plUnits > 0, 'Expected Fashion AW spike to absorb 3PL units');
-  assert.equal(fhOtBase.opsResponseCostEur, Math.round(fhOtBase.overtimeUnits * 3.2));
+  assert.equal(fhOtBase.opsResponseCostEur, Math.round(fhOtBase.overtimeUnits * 2.7));
 
   // Bug #18: instantAirUnits adds 0.72x to factoryLoad
   const noAir = evaluateSupplyConstraints({ totalConsensusUnits: 50_000, instantAirUnits: 0 });
@@ -467,19 +468,21 @@ test('v12.0 supply-network, portfolio & inventory-science coherence fixes', () =
 });
 
 test('v12.1 S3-2, S3-3 & S3-5: seasonal AW/SS cube, NOOS vs Assortment workload, and 4.5% wholesale realization', () => {
-  // S3-2: AW (14 pcs/plt, 24->19) vs SS (22 pcs/plt, 32->26) and Feb m=6 blend (17)
+  // S3-2: AW (360 pcs/plt · 15 ctns×24, 24->19) vs SS (640 pcs/plt · 20 ctns×32, 32->26) and Feb m=6 blend (458)
   const aug = computeFashionCubeMetrics(0);
   const aw = computeFashionCubeMetrics(2);
   const feb = computeFashionCubeMetrics(6);
   const mar = computeFashionCubeMetrics(7);
   const ss = computeFashionCubeMetrics(8);
-  assert.equal(aug.pcsPerPallet, 19);
-  assert.equal(aw.pcsPerPallet, 14);
+  assert.equal(aug.pcsPerPallet, 542);
+  assert.equal(aw.pcsPerPallet, 360);
+  assert.equal(aw.ctnsPerPallet, 15);
   assert.equal(aw.inboundPcsPerCarton, 24);
   assert.equal(aw.outboundPcsPerCarton, 19);
-  assert.equal(feb.pcsPerPallet, 17);
-  assert.equal(mar.pcsPerPallet, 20);
-  assert.equal(ss.pcsPerPallet, 22);
+  assert.equal(feb.pcsPerPallet, 458);
+  assert.equal(mar.pcsPerPallet, 556);
+  assert.equal(ss.pcsPerPallet, 640);
+  assert.equal(ss.ctnsPerPallet, 20);
   assert.equal(ss.inboundPcsPerCarton, 32);
   assert.equal(ss.outboundPcsPerCarton, 26);
 
@@ -492,9 +495,9 @@ test('v12.1 S3-2, S3-3 & S3-5: seasonal AW/SS cube, NOOS vs Assortment workload,
   const mcSs = evaluateMultiConstraints({ supplyFlow: sfBase, domainId: 'fashion_house', monthIdx: 8 });
   const mcCg = evaluateMultiConstraints({ supplyFlow: sfBase, domainId: 'consumer_goods', monthIdx: 2 });
   const plt = (mc) => mc.constraints.find((c) => c.id === 'dc_pallets');
-  assert.ok(plt(mcAw).utilPct > plt(mcFeb).utilPct, 'AW 14 pcs/plt must exceed Feb blend 17 pcs/plt');
-  assert.ok(plt(mcFeb).utilPct > plt(mcSs).utilPct, 'Feb blend 17 pcs/plt must exceed SS 22 pcs/plt');
-  assert.equal(mcAw.cubeMetrics.pcsPerPallet, 14);
+  assert.ok(plt(mcAw).utilPct > plt(mcFeb).utilPct, 'AW 360 pcs/plt must exceed Feb blend 458 pcs/plt');
+  assert.ok(plt(mcFeb).utilPct > plt(mcSs).utilPct, 'Feb blend 458 pcs/plt must exceed SS 640 pcs/plt');
+  assert.equal(mcAw.cubeMetrics.pcsPerPallet, 360);
   assert.equal(mcCg.cubeMetrics, null);
   assert.equal(mcCg.workloadMix, null);
 

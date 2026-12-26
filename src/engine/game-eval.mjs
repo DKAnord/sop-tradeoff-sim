@@ -3,8 +3,8 @@
  * Supports legacy Sandbox/Game summaries and the 6-Stage Enterprise IBP Control Tower.
  */
 
-import { ANNUAL_BASE_UNITS, CHANNELS, FAMILIES, FAMILY_IDS, GLEC_FACTORS, SEASONALITY_WEIGHTS } from './catalog.mjs';
-import { getDomainCoverPolicy, getDomainPack, getDomainWeightedCogs } from './domain-packs.mjs';
+import { ANNUAL_BASE_UNITS, CHANNELS, FAMILIES, FAMILY_IDS, SEASONALITY_WEIGHTS } from './catalog.mjs';
+import { getDomainCoverPolicy, getDomainLogisticsProfile, getDomainPack, getDomainWeightedCogs } from './domain-packs.mjs';
 import { FORCED_LIQ_COGS_MULT, PROACTIVE_CLEARANCE_COGS_MULT, WHOLESALE_REALIZATION_HAIRCUT_PCT, computeFaceVsAllInMargin, computeFashionStepOutAging, computeNonMoverStorageFee, reconcileFashionNonMovers } from './fashion-physics.mjs';
 import { getRegimeCarryShare } from './inventory-science.mjs';
 import { clamp, round } from './rng.mjs';
@@ -13,8 +13,8 @@ import { summarizeVintageMetrics } from './vintage-fva.mjs';
 export const CHANNEL_MARGIN_MULT = CHANNELS.reduce((s, c) => s + c.share * c.marginMult, 0);
 const WHOLESALE_SHARE = 0.35;
 export const FIXED_OPEX_EUR = 740_000;
-export const ANNUAL_WACC = 0.18;
-export const HOLDING_FEE_PER_UNIT_MO = 0.18;
+export const ANNUAL_WACC = 0.085;
+export const HOLDING_FEE_PER_UNIT_MO = 0.22;
 export const STOCKOUT_PENALTY_EUR = 6.5;
 export const BACKORDER_FEE_PER_UNIT_MO = 6.8;
 export const BACKORDER_REPEAT_ESCALATION_EUR = 2.2;
@@ -64,13 +64,14 @@ export function trimActorPipeline(actor, afterMonth, amount) {
 
 export function calcIbpBalancedScore({
   ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur, co2PerUnitKg,
-  netFvaPp = 0, liquidatedUnits = 0, peakHubUtilPct = 0, trust = null, wcCapEur = 2_350_000,
+  netFvaPp = 0, liquidatedUnits = 0, peakHubUtilPct = 0, trust = null, wcCapEur = 2_350_000, carbonCapTonnes = 82,
 }) {
   const wcScale = Math.max(0.5, (Number(wcCapEur) || 2_350_000) / 2_350_000);
+  const normCo2Kg = co2PerUnitKg * (82 / Math.max(10, Number(carbonCapTonnes) || 82));
   const m = clamp((ebtMarginPct / 20) * 100, 0, 100);
   const s = clamp(((serviceLevelPct - 78) / 22) * 100, 0, 100);
   const w = clamp((((3_200_000 * wcScale) - peakWorkingCapitalEur) / (1_900_000 * wcScale)) * 100, 0, 100);
-  const c = clamp(((3.2 - co2PerUnitKg) / 2.75) * 100, 0, 100);
+  const c = clamp(((3.2 - normCo2Kg) / 2.75) * 100, 0, 100);
   const fvaPen = netFvaPp < 0 ? clamp(-netFvaPp * 4.5, 0, 20) : 0;
   const liqPen = liquidatedUnits > 3_000 ? clamp(((liquidatedUnits - 3_000) / 16_000) * 14, 0, 16) : 0;
   const hubPen = peakHubUtilPct > 105 ? clamp((peakHubUtilPct - 105) * 0.45, 0, 8) : 0;
@@ -81,6 +82,7 @@ export function calcIbpBalancedScore({
 export function buildBudgetBaseline(scenario) {
   const pack = getDomainPack(scenario?.id);
   const isFashion = pack?.id === 'fashion_house';
+  const logProf = getDomainLogisticsProfile(isFashion ? 'fashion_house' : 'consumer_goods');
   const unitCogsEur = getDomainWeightedCogs(isFashion ? 'fashion_house' : 'consumer_goods');
   const weights = pack?.seasonalityWeights || SEASONALITY_WEIGHTS;
   const fams = pack?.families || FAMILIES;
@@ -92,11 +94,11 @@ export function buildBudgetBaseline(scenario) {
     const revenueEur = isFashion ? Math.round(grossWholesaleRevenueEur * wholesaleRealizationMult) : grossWholesaleRevenueEur;
     const wholesaleRealizationHaircutEur = grossWholesaleRevenueEur - revenueEur;
     const cogsEur = Math.round(fams.reduce((s, f) => s + total * f.share * f.cogsEur, 0));
-    const freightEur = Math.round(total * 0.94 * 0.85 + total * 0.06 * 2.6);
-    const carbonCostEur = Math.round(((total * GLEC_FACTORS.oceanKgPerUnit * 1.08) / 1000) * scenario.baseCarbonPriceEur);
+    const freightEur = Math.round(total * 0.94 * logProf.oceanFreightEur + total * 0.06 * logProf.nearshoreFreightPremEur);
+    const carbonCostEur = Math.round(((total * logProf.oceanKgCo2ePerUnit * 1.08) / 1000) * scenario.baseCarbonPriceEur);
     const holdingEur = isFashion
-      ? Math.round(total * 3.25 * unitCogsEur * (ANNUAL_WACC / 12) + total * 2.35 * HOLDING_FEE_PER_UNIT_MO)
-      : Math.round(total * 0.85 * unitCogsEur * (ANNUAL_WACC / 12) + total * 0.65 * HOLDING_FEE_PER_UNIT_MO);
+      ? Math.round(total * 3.25 * unitCogsEur * (logProf.annualWacc / 12) + total * 2.35 * logProf.holdingFeePerUnitMo)
+      : Math.round(total * 0.85 * unitCogsEur * (logProf.annualWacc / 12) + total * 0.65 * logProf.holdingFeePerUnitMo);
     const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur - FIXED_OPEX_EUR;
     return {
       monthIdx: m, unitsSold: total, avgAspEur: revenueEur / Math.max(1, total), revenueEur,
@@ -245,10 +247,11 @@ export function computeMonthPnl({
   const effCarbon = Number(shockFx.carbonPriceSet ?? shockFx.carbonPriceEur ?? actor.carbonPriceEur);
   const airScale = clamp(Number(shockFx.airDistanceScale ?? constraints.airEmissionScale ?? actor.airEmissionScale ?? 1.0), 0.5, 1.5);
   const orderTotal = constraints.oceanUnits + constraints.airUnits + constraints.nearshoreUnits;
-  const airRateEur = Math.max(3.5, 5.5 + Number(shockFx.airRateDelta || 0));
-  const freightEur = Math.round(constraints.oceanUnits * 0.85 + (constraints.airUnits + win.instantAir) * airRateEur + constraints.nearshoreUnits * 2.6);
+  const logProf = getDomainLogisticsProfile(domainId);
+  const airRateEur = round(Math.max(logProf.minAirRateEur, logProf.airFreightEur + Number(shockFx.airRateDelta || 0) * logProf.airBridgeDiscountScale), 2);
+  const freightEur = Math.round(constraints.oceanUnits * logProf.oceanFreightEur + (constraints.airUnits + win.instantAir) * airRateEur + constraints.nearshoreUnits * logProf.nearshoreFreightPremEur);
   const missingInstantAir = Math.max(0, win.instantAir - Number(constraints.instantAirUnits || 0));
-  const co2Tonnes = round(constraints.co2Tonnes + (missingInstantAir * GLEC_FACTORS.airKgPerUnit * airScale) / 1000, 2);
+  const co2Tonnes = round(constraints.co2Tonnes + (missingInstantAir * logProf.airKgCo2ePerUnit * airScale) / 1000, 2);
   const carbonCostEur = Math.round(co2Tonnes * effCarbon);
   const invWorkingCapitalEur = Math.round((endOnHand + Math.max(0, win.pipeNow) * 0.82) * unitCogsEur);
   const shortageDsoWcDelta = Math.round(customerAllocation?.totals?.dsoWorkingCapDeltaEur || 0);
@@ -258,7 +261,7 @@ export function computeMonthPnl({
   const whFactor = Number(shockFx.warehouseFactorSet ?? actor.warehouseFactor);
   // Shortage receivables WACC is already accounted in pocketMarginTotalEur / portfolioCtsNetCostEur.
   const holdingWcBaseEur = shortageDsoWcDelta !== 0 ? invWorkingCapitalEur : workingCapitalEur;
-  const holdingEur = Math.round(holdingWcBaseEur * (ANNUAL_WACC / 12) + ((win.onHandStart + endOnHand) * 0.5) * HOLDING_FEE_PER_UNIT_MO * whFactor);
+  const holdingEur = Math.round(holdingWcBaseEur * (logProf.annualWacc / 12) + ((win.onHandStart + endOnHand) * 0.5) * logProf.holdingFeePerUnitMo * whFactor);
   const stockoutPenaltyEur = carryShare > 0
     ? Math.round(lostUnits * STOCKOUT_PENALTY_EUR) + backorderFeeEur
     : Math.round(stockoutTotal * STOCKOUT_PENALTY_EUR);
@@ -358,6 +361,7 @@ export function computeMonthPnl({
     balancedScore: calcIbpBalancedScore({
       ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur: workingCapitalEur, co2PerUnitKg,
       liquidatedUnits: liquidated, peakHubUtilPct: constraints.peakHubUtilPct || 0, wcCapEur: coverPol.wcCapEur,
+      carbonCapTonnes: logProf.carbonCorridorCapTonnes,
     }),
   };
 }
@@ -365,6 +369,7 @@ export function computeMonthPnl({
 export function summarizeIbpActor(actor, domainId = 'consumer_goods') {
   const baseSkus = getDomainPack(domainId).baseSkuCount;
   const coverPol = getDomainCoverPolicy(domainId);
+  const logProf = getDomainLogisticsProfile(domainId);
   const vs = summarizeVintageMetrics(actor.vintage, domainId);
   const ebtMarginPct = actor.cumRevenueEur > 0 ? (actor.cumEbtEur / actor.cumRevenueEur) * 100 : 0;
   const serviceLevelPct = actor.cumDemand > 0 ? Math.min(100, ((actor.cumDemand - actor.cumStockouts) / actor.cumDemand) * 100) : 100;
@@ -375,6 +380,7 @@ export function summarizeIbpActor(actor, domainId = 'consumer_goods') {
     ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur: actor.peakWorkingCapitalEur, co2PerUnitKg,
     netFvaPp: vs.consensusFvaPp, liquidatedUnits: actor.cumLiquidated,
     peakHubUtilPct: actor.peakHubUtilPct, trust: actor.trust, wcCapEur: coverPol.wcCapEur,
+    carbonCapTonnes: logProf.carbonCorridorCapTonnes,
   });
   const onTargetShare = actor.decisionLog.filter((d) => d.status === 'ON_TARGET').length / Math.max(1, actor.decisionLog.length);
   const avgActiveSkus = actor.monthlyLog.length > 0

@@ -18,9 +18,9 @@ export const MANUAL_PROACTIVE_UNIT_EUR = 2.20;
 export const MANUAL_REACTIVE_UNIT_EUR = 3.30;
 export const PROACTIVE_INCR_EUR = 1.65;
 export const REACTIVE_INCR_EUR = 2.75;
-export const MANUAL_RENT_PER_UNIT_MO = 0.42;
+export const MANUAL_RENT_PER_UNIT_MO = 0.34;
 export const MANUAL_OVERFLOW_SURCHARGE_EUR = 0.35;
-export const AUTO_RENT_PER_UNIT_MO = 0.18;
+export const AUTO_RENT_PER_UNIT_MO = 0.10;
 export const PROACTIVE_CLEARANCE_COGS_MULT = 0.38;
 export const FORCED_LIQ_COGS_MULT = 0.72;
 export const SHORT_NOTICE_RAMP_SURCHARGE_EUR = 0.55;
@@ -153,17 +153,12 @@ export function computeFashionCubeMetrics(monthIdx = 0, trailingAwShare = null) 
             : 0.0;
   const inboundPcsPerCarton = seasonTag === 'AW' ? 24 : 32;
   const outboundPcsPerCarton = seasonTag === 'AW' ? 19 : 26;
-  const pcsPerPallet = Math.round(14 * awShare + 22 * (1 - awShare));
+  const ctnsPerPallet = round(15 * awShare + 20 * (1 - awShare), 1);
+  const pcsPerPallet = Math.round(360 * awShare + 640 * (1 - awShare));
   const cubeLabel = awShare > 0 && awShare < 1
-    ? `${seasonTag} (${Math.round(awShare * 100)}% AW cube) · ${pcsPerPallet} pcs/plt · ${inboundPcsPerCarton}→${outboundPcsPerCarton} pcs/ctn`
-    : `${seasonTag} · ${pcsPerPallet} pcs/plt · ${inboundPcsPerCarton}→${outboundPcsPerCarton} pcs/ctn`;
-  return {
-    seasonTag,
-    inboundPcsPerCarton,
-    outboundPcsPerCarton,
-    pcsPerPallet,
-    cubeLabel,
-  };
+    ? `${seasonTag} (${Math.round(awShare * 100)}% AW cube) · ${pcsPerPallet} pcs/plt (${ctnsPerPallet} ctns · ${inboundPcsPerCarton}→${outboundPcsPerCarton} pcs/ctn)`
+    : `${seasonTag} · ${pcsPerPallet} pcs/plt (${ctnsPerPallet} ctns · ${inboundPcsPerCarton}→${outboundPcsPerCarton} pcs/ctn)`;
+  return { seasonTag, inboundPcsPerCarton, outboundPcsPerCarton, ctnsPerPallet, pcsPerPallet, cubeLabel };
 }
 
 /**
@@ -224,7 +219,7 @@ export function reconcileFashionNonMovers({
  */
 export function computeNonMoverStorageFee(nonMoverEndUnits = 0) {
   const nm = Math.max(0, Number(nonMoverEndUnits) || 0);
-  const manualBaseRentEur = Math.round(nm * (MANUAL_RENT_PER_UNIT_MO - AUTO_RENT_PER_UNIT_MO));
+  const manualBaseRentEur = Math.round(nm * round(MANUAL_RENT_PER_UNIT_MO - AUTO_RENT_PER_UNIT_MO, 4));
   const manualOverflowSurchargeEur = Math.round(
     Math.max(0, nm - MANUAL_STORAGE_CAP) * MANUAL_OVERFLOW_SURCHARGE_EUR,
   );

@@ -43,8 +43,8 @@ export const GLOSSARY_TERMS = frz([
     'Use the live scoreboard delta ("vs OR") to spot structural leaks like excess air freight or unchecked Sales hype.',
     'Evaluated every month'),
   mk('scope3_illusion', 'setup', 'Scope 3 & Illusion', 'Scope 3 Carbon Cap & High-Margin Illusion',
-    'Scope 3 covers shipping emissions (air freight emits ~20× more CO₂e than ocean). High-Margin Illusion happens when shiny 62% face gross margin collapses after freight, carbon, overflow, and markdowns.',
-    'Stay under the 82t CO₂e/mo corridor and judge decisions by all-in Net EBT, not headline gross margin.',
+    'Scope 3 covers shipping emissions (air emits ~16.5× ocean in Fashion, ~20.5× in CG under GLEC v3.1 WTW). High-Margin Illusion happens when shiny 62% face gross margin collapses after freight, carbon, overflow, and markdowns.',
+    'Stay under the 36t Fashion (82t CG) CO₂e/mo corridor and judge decisions by all-in Net EBT, not headline gross margin.',
     'Carbon priced monthly (EU ETS)', 'fashion_house'),
 
   // Calendar & Risk Radar
@@ -103,7 +103,7 @@ export const GLOSSARY_TERMS = frz([
     'Whenever Auto util nears or exceeds 100%, trigger Proactive Offload (15–30%) to keep cost at 4.0× instead of 6.0×.',
     'Binds in AW peak waves', 'fashion_house'),
   mk('manual_hub', 'supply', 'Manual % (nm)', 'Manual Overflow Site & Non-Movers (nm)',
-    'Your secondary manual warehouse holds pre-staged wholesale drops and slow/unsold non-mover stock (nm). Non-movers pay €0.42/u/mo rent vs. €0.18/u/mo in the Automated Hub, plus overflow surcharges above 28k units.',
+    'Your secondary manual warehouse holds pre-staged wholesale drops and slow/unsold non-mover stock (nm). Non-movers pay €0.34/u/mo rent vs. €0.10/u/mo in the Automated Hub (+€0.24/u/mo delta), plus overflow surcharges above 28k units.',
     'Clear non-movers proactively before SS months or Jan/Jul gates so they do not clog racking and bleed rent.',
     'Binds in SS storage months', 'fashion_house'),
   mk('proactive_offload', 'supply', 'Offload %', 'Proactive Wholesale Pre-Offload (4.0× + Ramp Fee)',
@@ -119,7 +119,7 @@ export const GLOSSARY_TERMS = frz([
     'If the gap widens sharply or the badge turns red, look for hidden Cost-to-Serve leakage in air freight, overflow, or clearance.',
     'Recalculated every month', 'fashion_house'),
   mk('air_bridge', 'supply', 'Air-Bridge %', 'Ocean Base vs. Air-Bridge Surge',
-    'Ocean freight costs €0.85/u (0.444 kg CO₂e/u) but takes ~36 days. Air freight lands immediately at €5.50/u and 9.12 kg CO₂e/u (~20× the carbon!).',
+    'Consumer Goods ocean costs €0.85/u (0.444 kg CO₂e/u) vs air €6.75/u (9.12 kg, ~20.5× CO₂e). Fashion FEU ocean costs €0.26/u (0.24 kg) vs IATA 1:6,000 volumetric air €2.95/u (3.95 kg, ~16.5× CO₂e; 0.68 kg chargeable vs 0.52 kg garment).',
     'Keep Air-Bridge at 0% whenever available cover meets domain guardrails (>=4.0w CG / >=9.5w Fashion) with zero stockouts; reserve 8–14% air strictly for acute shortages.',
     'M+0 instant arrival'),
   mk('ops_stance', 'supply', 'Ops Stance', 'Supply & Capacity Stance (M+1 Flex)',
@@ -149,7 +149,7 @@ export const GLOSSARY_TERMS = frz([
     'Pick one mode early (e.g. Strict Pre-Pack before peak) rather than flipping back and forth every month.',
     '€6.5k switching fee'),
   mk('customer_cts', 'portfolio', 'CTS & OTIF', 'Cost-to-Serve (CTS) & 95% OTIF SLA',
-    'During shortages, Fair Share cuts every customer equally — breaching contractual 95% Key-Account OTIF SLA cliffs (€11.50/u chargebacks). Pocket-Margin LP solves an exact 1D piecewise-linear knapsack LP over SLA floors and margin tranches to shield high-value contractual floors first and ration thin-margin Off-Price pallets.',
+    'During shortages, Fair Share cuts every customer equally — breaching contractual 95% Key-Account OTIF SLA cliffs (€11.50/u ≈3.2% PO debit at 85% OTIF; D2C returns 16% CG / 28% Fashion). Pocket-Margin LP solves an exact 1D piecewise-linear knapsack LP over SLA floors and margin tranches to shield contractual floors first and ration Off-Price pallets.',
     'Switch to Pocket-Margin LP before peak months so shortage triage protects real profit automatically.',
     'Applies whenever supply < demand'),
   mk('free_cash_flow', 'basics', 'FCF (EBT − ΔWC)', 'Real Free Cash Flow & Working Capital Drag',
@@ -157,7 +157,7 @@ export const GLOSSARY_TERMS = frz([
     'Watch FCF in Stage 6 & Sandbox: a profitable month with heavy inventory build can still burn cash and trigger a CFO block.',
     'Settled monthly in cash balance'),
   mk('garment_cube', 'supply', 'AW/SS Cube', 'Seasonal Garment Cube (pcs/pallet & pcs/carton)',
-    'Heavy AW knitwear and outerwear pack far fewer pieces per pallet (~14 pcs/plt; 24→19 pcs/ctn) than light SS tees (~22 pcs/plt; 32→26 pcs/ctn). Warehouse rack space tightens in autumn even when unit volume looks flat — and stock cube reflects a trailing blend of recent arrivals.',
+    'Heavy AW knitwear and outerwear pack far fewer pieces per EUR-pallet (360 pcs/plt: 15 ctns×24 pcs; 24→19 pcs/ctn) than light SS tees (640 pcs/plt: 20 ctns×32 pcs; 32→26 pcs/ctn; 480 pcs/plt rack design). Rack cube tightens in autumn even when unit volume looks flat — and stock cube reflects a trailing blend of recent arrivals.',
     'Pre-build or prune tail SKUs ahead of Sep–Jan AW cube peaks before pallet rack utilization breaches 100%.',
     'Trailing seasonal blend', 'fashion_house'),
   mk('noos_assortment', 'supply', 'NOOS vs. Assortment', 'Replenishment (NOOS) vs. Pre-Order Assortment Archetypes',
@@ -179,7 +179,7 @@ export const GLOSSARY_TERMS = frz([
 ]);
 
 export const DECISION_CADENCE_ROWS = frz([
-  frz({ lever: 'Air-Bridge Surge %', horizon: 'M+0 Instant', friction: '€5.50/u + 9.1 kg CO₂e/u (vs €0.85 ocean)', verdict: 'Fast rescue lever — expensive & carbon-heavy' }),
+  frz({ lever: 'Air-Bridge Surge %', horizon: 'M+0 Instant', friction: '€6.75/u + 9.1 kg CO₂e (CG) · €2.95/u + 4.0 kg (Fashion)', verdict: 'Fast rescue lever — expensive & carbon-heavy' }),
   frz({ lever: 'Sales Wt / Auto-Debias', horizon: 'M+0 Plan Lock', friction: 'Late-Churn Tax if swinging past prior commitments', verdict: 'Immediate planning call with schedule-stability guard' }),
   frz({ lever: 'Price / Markdown', horizon: 'M+0 Immediate', friction: 'Dilutes margin across full monthly demand', verdict: 'Realistic promo lever; reserve for gate overhang' }),
   frz({ lever: 'Proactive AW Offload', horizon: 'M+0 Tactical', friction: '4.0× handling + €0.55/u ramp fee if jumped >+15 pp', verdict: 'Needs advance staging for big surges' }),

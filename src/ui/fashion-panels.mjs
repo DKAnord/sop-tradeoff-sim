@@ -7,6 +7,7 @@ import {
   EXAMPLE_LABEL_PACK_TEMPLATE, encodeLabelPackHash, resolvePackLabel, sanitizeLabelPack,
 } from '../engine/label-pack.mjs';
 import { FASHION_MONTH_NAMES } from '../engine/domain-packs.mjs';
+import { AUTO_RENT_PER_UNIT_MO, MANUAL_RENT_PER_UNIT_MO } from '../engine/fashion-physics.mjs';
 import { iconSvg } from './icons.mjs';
 import { escapeHtml, formatCompactEur, formatCompactUnits, formatEur, formatPct, formatUnits } from './format.mjs';
 
@@ -265,7 +266,7 @@ export function buildFashionOverflowCardHtml(preview, decision = {}, labelPack =
         <div class="fo-meter"><div class="fo-fill ${flow.autoWaveUtilPct >= 95 ? 'is-risk' : flow.autoWaveUtilPct >= 85 ? 'is-warn' : 'is-ok'}" style="width:${wavePct}%"></div></div>
         <div class="lever-top" style="margin-top:8px"><span class="mp-label">${escapeHtml(manLbl)} Non-Mover Cube</span><strong class="tabular">${formatPct(flow.manualSpaceUtilPct, 1)} (${formatUnits(flow.nonMoverEndUnits)} / ${formatUnits(flow.manualStorageCap)} u)</strong></div>
         <div class="fo-meter"><div class="fo-fill ${flow.manualSpaceUtilPct >= 95 ? 'is-risk' : flow.manualSpaceUtilPct >= 85 ? 'is-warn' : 'is-ok'}" style="width:${spacePct}%"></div></div>
-        <p class="mp-label-sub tabular" style="margin:6px 0 0">Incremental rent: €0.42/u/mo vs €0.18/u/mo auto → <strong>${formatEur(flow.nonMoverStorageFeeEur)}</strong>/mo fee</p>
+        <p class="mp-label-sub tabular" style="margin:6px 0 0">Incremental rent: €${MANUAL_RENT_PER_UNIT_MO.toFixed(2)}/u/mo vs €${AUTO_RENT_PER_UNIT_MO.toFixed(2)}/u/mo auto → <strong>${formatEur(flow.nonMoverStorageFeeEur)}</strong>/mo fee</p>
       </div>
       <div class="fo-panel">
         <div class="lever-top"><label class="mp-label" for="s4-proactive-offload">Proactive Wholesale Pre-Order Offload</label><strong class="tabular" id="s4-proactive-offload-val">${curOff}% (${formatUnits(flow.proactiveOffloadUnits)} u)</strong></div>

@@ -9,7 +9,7 @@ import { ANNUAL_BASE_UNITS, FAMILIES, FAMILY_BY_ID, FAMILY_IDS, MONTH_NAMES, SEA
 import { DEFAULT_CUSTOMER_PRIORITIES, allocateCustomerSupply } from './customer-cts.mjs';
 import { IBP_RESEARCH_NOTES, buildDecisionContext, getResearchNote } from './decision-context.mjs';
 import { computeConsensusDemand, generateSalesInputs } from './demand-consensus.mjs';
-import { getDomainCoverPolicy, getDomainPack, getDomainWeightedCogs, resolveDomainId } from './domain-packs.mjs';
+import { getDomainCoverPolicy, getDomainLogisticsProfile, getDomainPack, getDomainWeightedCogs, resolveDomainId } from './domain-packs.mjs';
 import { computeWeatherProfile, evaluateFashionFlow, reconcileFashionNonMovers } from './fashion-physics.mjs';
 import { computeZeroPlugBridge, runExecutiveDebate } from './finance-bridge.mjs';
 import { generateDemandHistory, runForecastArena } from './forecast-models.mjs';
@@ -201,10 +201,11 @@ export function previewMonthPlan(game, decision = {}) {
   const botHist = (game.human.censoredMonthsCount || 0) > 0 && game.botHistoryByFamily ? game.botHistoryByFamily : null;
   const botArena = botHist ? runForecastArena({ historyByFamily: botHist, promoSignals: game.promoSignals, macroSignals: game.macroSignals, monthIdx: m, volatilityPct: game.scenario.effectiveVolatility ?? game.scenario.baseVolatility, seed: game.seed, leadTimeDays: game.bot.leadTimeDays, domainId: game.domainId || 'consumer_goods' }) : arena;
   const b = evalStagePreview(game, game.bot, botArena, shock, pickBotDecision(game, game.bot, shock, game.domainId, botArena), false);
+  const logProf = getDomainLogisticsProfile(game.domainId || 'consumer_goods');
   const economicTarget = computeEconomicServiceTarget({
     demandRegime: p.decision.demandRegime, leadTimeDays: game.human.leadTimeDays,
     unitAspEur: game.budgetBaseline[m]?.avgAspEur ?? 41, unitCogsEur: getDomainWeightedCogs(game.domainId || 'consumer_goods'),
-    annualWacc: 0.18, holdingFeePerUnitMo: 0.18, stockoutPenaltyEur: 6.5, backorderCostPerUnitMo: BACKORDER_FEE_PER_UNIT_MO,
+    annualWacc: logProf.annualWacc, holdingFeePerUnitMo: logProf.holdingFeePerUnitMo, stockoutPenaltyEur: 6.5, backorderCostPerUnitMo: BACKORDER_FEE_PER_UNIT_MO,
   });
   const orderJumpDemo = computeRegimeOrderJumpDemo({
     baseDemand: 100, spikeUnits: 65, initialStock: 100, demandRegime: p.decision.demandRegime,

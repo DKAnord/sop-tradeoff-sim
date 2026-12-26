@@ -10,8 +10,8 @@ import { clamp, round } from './rng.mjs';
 export const CUSTOMER_TIERS = Object.freeze([
   Object.freeze({
     id: 'd2c_flagship', name: 'D2C Flagship E-Com', shortName: 'D2C E-Com',
-    demandShare: 0.34, grossMarginEur: 26.5, pickPackEur: 3.40, returnRatePct: 22,
-    returnCostEur: 3.90, lastMileEur: 2.10, dsoDays: 3, invoiceValueEur: 52,
+    demandShare: 0.34, grossMarginEur: 26.5, pickPackEur: 2.25, returnRatePct: 16,
+    returnCostEur: 1.85, lastMileEur: 3.15, dsoDays: 3, invoiceValueEur: 52,
     slaTargetPct: 0, slaPenaltyPerShortUnitEur: 0, defaultPriority: 78,
   }),
   Object.freeze({
@@ -53,7 +53,7 @@ export const ALLOCATION_POLICY_CATALOG = Object.freeze({
   }),
   pocket_margin_lp: Object.freeze({
     id: 'pocket_margin_lp', label: 'Pocket-Margin & SLA LP', shortLabel: 'Pocket-Margin LP', badge: 'Recommended',
-    summary: 'Protects 95% Key-Account & 90% Boutique OTIF floors first to avoid €11.50/u chargebacks, then allocates remaining stock by highest true Pocket Margin, rationing Off-Price first.',
+    summary: 'Protects 95% Key-Account & 90% Boutique OTIF floors first to avoid €11.50/u chargebacks (≈3.2% PO debit at 85% OTIF), then allocates remaining stock by highest true Pocket Margin, rationing Off-Price first.',
   }),
   sla_shield: Object.freeze({
     id: 'sla_shield', label: 'Wholesale SLA Shield', shortLabel: 'SLA Shield', badge: '0 Chargebacks',
@@ -75,6 +75,12 @@ const PREPACK_LABOR_FALLBACK = Object.freeze({
 
 // Fashion House weighted-avg unit margin vs CG tier weighted-avg gross margin (20.35).
 const FASHION_MARGIN_RATIO = 28.61 / 20.35;
+const FASHION_TIER_CTS_OVERRIDES = Object.freeze({
+  d2c_flagship: Object.freeze({ pickPackEur: 1.65, returnRatePct: 28, returnCostEur: 3.35, lastMileEur: 2.80 }),
+});
+const FASHION_CUSTOMER_TIERS = Object.freeze(
+  CUSTOMER_TIERS.map((t) => (FASHION_TIER_CTS_OVERRIDES[t.id] ? Object.freeze({ ...t, ...FASHION_TIER_CTS_OVERRIDES[t.id] }) : t)),
+);
 
 /** Largest-remainder integer split summing strictly to totalInt. */
 function splitIntegerByWeights(totalInt, weights) {
@@ -207,8 +213,8 @@ function solvePolicyUnits(policyId, targetSupply, demandUnits, unitEcon, prioArr
   return allocateProportionalCapped(targetSupply, demandUnits, [1, 1, 1, 1]);
 }
 
-function evaluateAllocationMetrics(allocatedUnits, demandUnits, unitEcon, prioMap) {
-  const tiers = CUSTOMER_TIERS.map((tier, idx) => {
+function evaluateAllocationMetrics(allocatedUnits, demandUnits, unitEcon, prioMap, tiersCfg = CUSTOMER_TIERS) {
+  const tiers = tiersCfg.map((tier, idx) => {
     const demand = demandUnits[idx];
     const allocated = allocatedUnits[idx];
     const econ = unitEcon[idx];
@@ -254,7 +260,7 @@ function evaluateAllocationMetrics(allocatedUnits, demandUnits, unitEcon, prioMa
 /** Allocates constrained supply across 4 customer tiers with full Cost-to-Serve waterfall. */
 export function allocateCustomerSupply({
   totalDemandUnits = 0, constrainedSupplyUnits = null, policy = 'fair_share',
-  customPriorities = {}, portfolioMeta = null, annualWacc = 0.18,
+  customPriorities = {}, portfolioMeta = null, annualWacc = 0.085,
   domainId = 'consumer_goods',
 } = {}) {
   const resolvedPolicy = ALLOCATION_POLICIES.includes(policy) ? policy : 'fair_share';
@@ -270,18 +276,20 @@ export function allocateCustomerSupply({
   const pickLaborMult = clamp(Number.isFinite(rawPickMult) ? rawPickMult : 1.0, 0.65, 1.35);
   const rawAspDelta = Number(portfolioMeta?.aspMixDeltaEur ?? 0);
   const aspMixDelta = Number.isFinite(rawAspDelta) ? rawAspDelta : 0;
-  const wacc = clamp(Number.isFinite(Number(annualWacc)) ? Number(annualWacc) : 0.18, 0, 1.0);
+  const wacc = clamp(Number.isFinite(Number(annualWacc)) ? Number(annualWacc) : 0.085, 0, 1.0);
 
+  const isFashion = domainId === 'fashion_house';
+  const effTiers = isFashion ? FASHION_CUSTOMER_TIERS : CUSTOMER_TIERS;
   const prioMap = {};
-  const prioArray = CUSTOMER_TIERS.map((tier) => {
+  const prioArray = effTiers.map((tier) => {
     const rawP = Number(customPriorities?.[tier.id] ?? tier.defaultPriority);
     const cleanP = clamp(Number.isFinite(rawP) ? rawP : tier.defaultPriority, 0, 100);
     prioMap[tier.id] = cleanP;
     return cleanP;
   });
 
-  const marginScale = domainId === 'fashion_house' ? FASHION_MARGIN_RATIO : 1.0;
-  const unitEcon = CUSTOMER_TIERS.map((tier) => {
+  const marginScale = isFashion ? FASHION_MARGIN_RATIO : 1.0;
+  const unitEcon = effTiers.map((tier) => {
     const grossMarginPerUnit = round(tier.grossMarginEur * marginScale + aspMixDelta * (tier.id === 'offprice_dist' ? 0.25 : 1.0), 2);
     const pickLaborPerUnit = round(tier.pickPackEur * pickLaborMult, 2);
     const returnsPerUnit = tier.returnCostEur;
@@ -292,11 +300,11 @@ export function allocateCustomerSupply({
     return { grossMarginPerUnit, pickLaborPerUnit, returnsPerUnit, lastMilePerUnit, dsoCarryPerUnit, ctsPerUnit, pocketMarginPerUnit };
   });
 
-  const demandUnits = splitIntegerByWeights(totalDemand, CUSTOMER_TIERS.map((t) => t.demandShare));
+  const demandUnits = splitIntegerByWeights(totalDemand, effTiers.map((t) => t.demandShare));
   const allocatedUnits = solvePolicyUnits(resolvedPolicy, targetSupply, demandUnits, unitEcon, prioArray);
   const fairShareUnits = resolvedPolicy === 'fair_share' ? allocatedUnits : solvePolicyUnits('fair_share', targetSupply, demandUnits, unitEcon, prioArray);
-  const activeEval = evaluateAllocationMetrics(allocatedUnits, demandUnits, unitEcon, prioMap);
-  const fairEval = resolvedPolicy === 'fair_share' ? activeEval : evaluateAllocationMetrics(fairShareUnits, demandUnits, unitEcon, prioMap);
+  const activeEval = evaluateAllocationMetrics(allocatedUnits, demandUnits, unitEcon, prioMap, effTiers);
+  const fairEval = resolvedPolicy === 'fair_share' ? activeEval : evaluateAllocationMetrics(fairShareUnits, demandUnits, unitEcon, prioMap, effTiers);
 
   const overallFillPct = totalDemand > 0 ? round((targetSupply / totalDemand) * 100, 1) : 100;
   const baseD2cShare = CUSTOMER_TIERS[0].demandShare;

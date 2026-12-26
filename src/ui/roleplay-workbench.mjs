@@ -9,7 +9,7 @@ import { MODEL_CATALOG } from '../engine/forecast-models.mjs';
 import { MARKDOWN_ACTIONS, MONTH_NAMES, getDefaultMonthDecision, previewMonthPlan } from '../engine/ibp-cycle.mjs';
 import { NPI_CATALOG, NPI_GATES, PREPACK_CATALOG, PREPACK_MODES } from '../engine/portfolio-engine.mjs';
 import { SEAT_IDS, buildSiloVisibleSignals, getRoleplaySeatsForDomain, isFogActiveForMonth, pickAiSiloDecision } from '../engine/roleplay-silos.mjs';
-import { getDomainPack } from '../engine/domain-packs.mjs';
+import { getDomainLogisticsProfile, getDomainPack } from '../engine/domain-packs.mjs';
 import { resolvePackLabel } from '../engine/label-pack.mjs';
 import { escapeHtml, formatCompactEur, formatCompactUnits, formatEur, formatPct, formatSignedEur, formatSignedPp, formatTons, formatUnits } from './format.mjs';
 import { iconSvg } from './icons.mjs';
@@ -162,7 +162,8 @@ function buildSeatControlsHtml(seatId, patch, signals, dept, dis, blindBudgetVei
       ? 'Hold 0% Ocean Base when sellable WOS >= 9.5w; deploy 8–16% Air-Bridge Surge only on <8.0w cover or lane shocks.'
       : 'Hold 0% Ocean Base when WOS >= 4.0w; deploy 8–16% Air-Bridge Surge only on <3.8w cover or lane shocks.';
     const wosHint = dctx?.cards?.air_mode?.liveContext || fallbackWosHint;
-    const shockNote = signals.shock ? `Active lane disruption: ${signals.shock.title} — pick your tactical response in the alert banner above.` : 'No acute transit shock — Ocean Base Load (€0.85/u · 0.44 kg CO₂e) & regional DC routing active.';
+    const lp = getDomainLogisticsProfile(domainId);
+    const shockNote = signals.shock ? `Active lane disruption: ${signals.shock.title} — pick your tactical response in the alert banner above.` : `No acute transit shock — Ocean Base Load (€${lp.oceanFreightEur.toFixed(2)}/u · ${lp.oceanKgCo2ePerUnit.toFixed(2)} kg CO₂e) & regional DC routing active.`;
     const hubLabel = isFashion ? `Hub Flow Rebalance (${hub0} → ${hub1})` : 'Regional DC Rebalance (North → Central)';
     const hubHelp = isFashion ? `Shifts inbound flow from ${hub0} toward ${hub1} to ease wave saturation.` : 'Diverts inbound containers from North Hub toward Central Hub to prevent >95% dock saturation.';
     const fashionOffHtml = isFashion ? `<div class="rp-ctrl-group"><span class="lever-label">Proactive Manual Overflow Offload (4.0× vs 6.0×)</span><div class="seg-group" role="group" aria-label="Proactive manual overflow offload">${[0, 15, 30].map((pct) => {

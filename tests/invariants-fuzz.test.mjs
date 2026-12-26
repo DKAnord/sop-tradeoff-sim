@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FAMILIES } from '../src/engine/catalog.mjs';
 import { evaluateMultiConstraints } from '../src/engine/constraints-lp.mjs';
-import { FASHION_FAMILIES, FASHION_SHOCK_DECK, getDomainPack, getDomainWeightedCogs } from '../src/engine/domain-packs.mjs';
-import { evaluateFashionFlow } from '../src/engine/fashion-physics.mjs';
+import { allocateCustomerSupply } from '../src/engine/customer-cts.mjs';
+import { FASHION_FAMILIES, FASHION_SHOCK_DECK, getDomainLogisticsProfile, getDomainPack, getDomainWeightedCogs } from '../src/engine/domain-packs.mjs';
+import { AUTO_UNIT_COST_EUR, MANUAL_PROACTIVE_UNIT_EUR, MANUAL_REACTIVE_UNIT_EUR, computeFashionCubeMetrics, evaluateFashionFlow } from '../src/engine/fashion-physics.mjs';
 import { runExecutiveDebate } from '../src/engine/finance-bridge.mjs';
 import { generateDemandHistory, runForecastArena } from '../src/engine/forecast-models.mjs';
 import { commitIbpMonth, createIbpGame, getDefaultMonthDecision, previewMonthPlan } from '../src/engine/ibp-cycle.mjs';
@@ -277,4 +278,59 @@ test('Invariant 5: lever directionality & Sandbox baseline anchor hold', () => {
 
   // Sandbox baseline anchor.
   assert.equal(simulateSeason(DEFAULT_LEVERS, { seed: 2026 }).kpis.ebtEur, 3345657);
+});
+
+test('Invariant 6: European industry-standard logistics, cube, WACC & CTS benchmarks hold across domains', () => {
+  const cg = getDomainLogisticsProfile('consumer_goods');
+  const fh = getDomainLogisticsProfile('fashion_house');
+
+  // 1. Freight multiples (7–15×) & IATA 1:6,000 volumetric uplift.
+  for (const lp of [cg, fh]) {
+    const fMult = lp.airFreightEur / lp.oceanFreightEur;
+    assert.ok(fMult >= 7 && fMult <= 15, `${lp.domainId} air/ocean cost mult=${fMult.toFixed(2)}`);
+    assert.ok(lp.airChargeableKg > lp.unitMassKg, `${lp.domainId} volumetric kg must exceed actual`);
+    // 2. GLEC v3 WTW carbon multiples (14–25×) & domain caps.
+    const cMult = lp.airKgCo2ePerUnit / lp.oceanKgCo2ePerUnit;
+    assert.ok(cMult >= 14 && cMult <= 25, `${lp.domainId} air/ocean CO2 mult=${cMult.toFixed(2)}`);
+    // 5. Corporate WACC 8.5% & pre-obsolescence annual carrying rate (14–26%).
+    assert.equal(lp.annualWacc, 0.085);
+    const carryRate = lp.annualWacc + (12 * lp.holdingFeePerUnitMo) / getDomainWeightedCogs(lp.domainId);
+    assert.ok(carryRate >= 0.14 && carryRate <= 0.26, `${lp.domainId} carrying rate=${carryRate.toFixed(3)}`);
+  }
+  assert.equal(cg.carbonCorridorCapTonnes, 82);
+  assert.equal(fh.carbonCorridorCapTonnes, 36);
+
+  // 3. Monotonic unit-cost hierarchies.
+  assert.ok(cg.oceanFreightEur < cg.transferFeeEur && cg.transferFeeEur < cg.threePlOverflowFeeEur
+    && cg.threePlOverflowFeeEur < cg.nearshoreFreightPremEur && cg.nearshoreFreightPremEur < cg.overtimeFeeEur
+    && cg.overtimeFeeEur < cg.airFreightEur);
+  assert.ok(fh.oceanFreightEur < fh.transferFeeEur && fh.transferFeeEur < AUTO_UNIT_COST_EUR
+    && AUTO_UNIT_COST_EUR < fh.nearshoreFreightPremEur && fh.nearshoreFreightPremEur < MANUAL_PROACTIVE_UNIT_EUR
+    && MANUAL_PROACTIVE_UNIT_EUR < fh.overtimeFeeEur && fh.overtimeFeeEur < fh.airFreightEur
+    && fh.airFreightEur < MANUAL_REACTIVE_UNIT_EUR);
+
+  // 4. Physical EUR-pallet & carton coherence across all 12 Fashion months (incl. trailing blends).
+  for (let m = 0; m < 12; m += 1) {
+    const cm = computeFashionCubeMetrics(m);
+    assert.ok(cm.ctnsPerPallet >= 15 && cm.ctnsPerPallet <= 20, `m=${m} ctns=${cm.ctnsPerPallet}`);
+    assert.ok(cm.pcsPerPallet >= 360 && cm.pcsPerPallet <= 640, `m=${m} pcs=${cm.pcsPerPallet}`);
+    if (![0, 6, 7].includes(m)) {
+      assert.equal(cm.pcsPerPallet, Math.round(cm.ctnsPerPallet * cm.inboundPcsPerCarton), `m=${m} pure pallet mismatch`);
+    }
+  }
+  assert.equal(computeFashionCubeMetrics(2).pcsPerPallet, 360);
+  assert.equal(computeFashionCubeMetrics(9).pcsPerPallet, 640);
+
+  // 6. D2C return rates (28% Fashion > 16% CG), SLA protection & 85% OTIF PO debit band (2.5–5.0%).
+  const cgAlloc = allocateCustomerSupply({ totalDemandUnits: 50_000, constrainedSupplyUnits: 42_500, policy: 'pocket_margin_lp', domainId: 'consumer_goods' });
+  const fhAlloc = allocateCustomerSupply({ totalDemandUnits: 50_000, constrainedSupplyUnits: 42_500, policy: 'pocket_margin_lp', domainId: 'fashion_house' });
+  assert.equal(cgAlloc.tiers[0].returnRatePct, 16);
+  assert.equal(fhAlloc.tiers[0].returnRatePct, 28);
+  for (const a of [cgAlloc, fhAlloc]) {
+    assert.equal(a.tiers[1].slaBreached, false);
+    assert.equal(a.tiers[2].slaBreached, false);
+  }
+  const kaFair85 = allocateCustomerSupply({ totalDemandUnits: 50_000, constrainedSupplyUnits: 42_500, policy: 'fair_share' }).tiers[1];
+  const debitPct = (kaFair85.slaPenaltyEur / (kaFair85.demandUnits * kaFair85.invoiceValueEur)) * 100;
+  assert.ok(debitPct >= 2.5 && debitPct <= 5.0, `KA 85% OTIF debit=${debitPct.toFixed(2)}%`);
 });
