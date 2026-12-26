@@ -126,7 +126,7 @@ const testFiles = fs
   .map((f) => path.join('tests', f));
 
 try {
-  execFileSync(process.execPath, ['--test', ...testFiles], { cwd: ROOT, stdio: 'inherit' });
+  execFileSync(process.execPath, ['--test', '--test-concurrency=1', ...testFiles], { cwd: ROOT, stdio: 'inherit' });
   console.log(`PASS [tests]: all ${testFiles.length} test files passed.`);
 } catch {
   console.error('FAIL [tests]: test suite failed.');

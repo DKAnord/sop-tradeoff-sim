@@ -2,21 +2,27 @@
  * ChainCraft — Boardroom End-of-Year Review & 1200×675 Score Card Studio
  */
 
-import { getDomainPack } from '../engine/domain-packs.mjs';
-import { resolvePackLabel } from '../engine/label-pack.mjs';
 import { IBP_RESEARCH_NOTES } from '../engine/decision-context.mjs';
+import { getDomainPack } from '../engine/domain-packs.mjs';
 import { MODEL_CATALOG } from '../engine/forecast-models.mjs';
+import { resolvePackLabel } from '../engine/label-pack.mjs';
 import { summarizeRoleplayYear } from '../engine/roleplay-silos.mjs';
-import { iconSvg } from './icons.mjs';
+import { renderVintageFvaChart } from './charts.mjs';
 import {
   escapeHtml, formatCompactEur, formatEur, formatPct,
   formatSignedEur, formatSignedPct, formatSignedPp, formatSignedTons, formatTons,
 } from './format.mjs';
-import { renderVintageFvaChart } from './charts.mjs';
-import { renderScoreCardCanvas, downloadScoreCardPng } from './scorecard.mjs';
+import {
+  buildBoardroomReviewJson, buildDecisionLogCsv, buildDriverChipsHtml,
+  downloadTextFile, humanizeModelId, slugifyName,
+} from './game-review-export.mjs';
+import { iconSvg } from './icons.mjs';
 import { buildMpChampionshipPodiumHtml } from './mp-hud.mjs';
 import { buildRoleplayYearDebriefHtml } from './roleplay-reveal.mjs';
-import { buildChallengeUrl } from './run-sessions.mjs';
+import { buildChallengeUrl, copyShareUrlToClipboard } from './run-sessions.mjs';
+import { downloadScoreCardPng, renderScoreCardCanvas } from './scorecard.mjs';
+
+export { buildBoardroomReviewJson, buildDecisionLogCsv } from './game-review-export.mjs';
 
 export function syncReviewMpPodium(
   container,
@@ -74,156 +80,11 @@ function gradeClass(rank) {
   return 'is-risk';
 }
 
-function humanizeModelId(modelId) {
-  return MODEL_CATALOG?.[modelId]?.shortName || MODEL_CATALOG?.[modelId]?.name || String(modelId || 'Ensemble');
-}
-
-function buildDriverChipsHtml(row, fallbackAttr = null) {
-  const pos = row?.topPositive || fallbackAttr?.topPositive || null;
-  const neg = row?.topNegative || fallbackAttr?.topNegative || null;
-  if (!pos && !neg) return '<span style="color:var(--ink-muted)">—</span>';
-  const chips = [];
-  if (pos) {
-    chips.push(`<span class="dec-chip-pos" title="${escapeHtml(pos.title || '')}">+${escapeHtml(pos.lever)} ${formatSignedEur(pos.ebtImpactEur)}</span>`);
-  }
-  if (neg) {
-    chips.push(`<span class="dec-chip-neg" title="${escapeHtml(neg.title || '')}">-${escapeHtml(neg.lever)} ${formatSignedEur(neg.ebtImpactEur)}</span>`);
-  }
-  return `<div class="dec-driver-chips">${chips.join('')}</div>`;
-}
-
-function formatDriverPlain(drv) {
-  if (!drv || typeof drv !== 'object') return '';
-  const impact = Number.isFinite(Number(drv.ebtImpactEur)) ? Math.round(Number(drv.ebtImpactEur)) : 0;
-  return `${drv.lever || drv.id || 'Driver'} (${impact >= 0 ? '+' : ''}${impact})`;
-}
-
-function escapeCsvCell(value) {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  let text = String(value).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  if (/^[=+\-@]/.test(text)) text = `'${text}`;
-  if (/[",\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
-  return text;
-}
-
-function slugifyName(raw) {
-  return String(raw || 'run').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'run';
-}
-
-/** Build structured zero-PII Boardroom Review & DEC-01..12 JSON payload. */
-export function buildBoardroomReviewJson(gameState) {
-  const r = gameState?.review || {};
-  const domainId = gameState?.domainId || r.domainId || 'consumer_goods';
-  const scenarioId = gameState?.scenario?.id || r.scenarioId || 'balanced_year';
-  const monthlyLog = Array.isArray(gameState?.human?.monthlyLog) ? gameState.human.monthlyLog : (r.monthlyLog || []);
-  const decLog = Array.isArray(r.decisionLog) ? r.decisionLog : (gameState?.human?.decisionLog || []);
-  const decisions = decLog.map((row, idx) => {
-    const mIdx = Number.isInteger(row.monthIdx) ? row.monthIdx : idx;
-    const mRow = monthlyLog[mIdx] || {};
-    const attr = gameState?.monthResults?.[mIdx]?.attribution || null;
-    const pos = row.topPositive || attr?.topPositive || null;
-    const neg = row.topNegative || attr?.topNegative || null;
-    return {
-      id: row.id || `DEC-${String(mIdx + 1).padStart(2, '0')}`,
-      monthIdx: mIdx,
-      month: row.month || mRow.month || '',
-      modelId: row.modelId || 'ensemble',
-      modelName: humanizeModelId(row.modelId),
-      salesWeightPct: Math.round(Number(row.salesWeightPct ?? 0)),
-      autoDebias: Boolean(row.autoDebias),
-      opsResponseId: row.opsResponseId || 'none',
-      projectedEbtEur: Math.round(Number(row.projectedEbtEur ?? 0)),
-      realizedEbtEur: Math.round(Number(row.realizedEbtEur ?? mRow.ebtEur ?? 0)),
-      deltaEbtEur: Math.round(Number(row.deltaEbtEur ?? 0)),
-      projectedFillPct: Number(Number(row.projectedFillPct ?? 0).toFixed(1)),
-      realizedFillPct: Number(Number(row.realizedFillPct ?? mRow.serviceLevelPct ?? 0).toFixed(1)),
-      co2Tonnes: Number(Number(mRow.co2Tonnes ?? 0).toFixed(2)),
-      peakHubUtilPct: Number(Number(mRow.peakHubUtilPct ?? 0).toFixed(1)),
-      churnTaxEur: Math.round(Number(mRow.churnTaxEur ?? 0)),
-      slaChargebackEur: Math.round(Number(mRow.slaChargebackEur ?? 0)),
-      activeSkuCount: Math.round(Number(mRow.activeSkuCount ?? 0)),
-      tailCutPct: Math.round(Number(mRow.tailCutPct ?? 0)),
-      customerPolicy: mRow.customerPolicy || 'fair_share',
-      status: row.status || 'ON_TARGET',
-      topPositive: formatDriverPlain(pos),
-      topNegative: formatDriverPlain(neg),
-      note: String(row.note || ''),
-    };
-  });
-  return {
-    schemaVersion: 'chaincraft.boardroom-review.v1',
-    domainId,
-    scenarioId,
-    scenarioName: r.scenarioName || gameState?.scenario?.name || scenarioId,
-    seed: Number(r.seed ?? gameState?.seed ?? 2026),
-    rank: r.rank || '',
-    rankLabel: r.rankLabel || '',
-    archetype: r.archetype || '',
-    conservationResidualUnits: Number(r.conservation?.residual ?? 0),
-    summary: {
-      player: r.player || null,
-      bot: r.bot || null,
-      deltas: r.deltas || null,
-    },
-    decisions,
-  };
-}
-
-/** Build RFC 4180 CSV export for Closed-Loop Decision Post-Mortem (DEC-01..12). */
-export function buildDecisionLogCsv(gameState) {
-  const payload = buildBoardroomReviewJson(gameState);
-  const columns = [
-    ['id', (d) => d.id],
-    ['month', (d) => d.month],
-    ['scenario_id', () => payload.scenarioId],
-    ['domain_id', () => payload.domainId],
-    ['seed', () => payload.seed],
-    ['model_id', (d) => d.modelId],
-    ['sales_weight_pct', (d) => d.salesWeightPct],
-    ['auto_debias', (d) => d.autoDebias],
-    ['ops_response_id', (d) => d.opsResponseId],
-    ['plan_ebt_eur', (d) => d.projectedEbtEur],
-    ['actual_ebt_eur', (d) => d.realizedEbtEur],
-    ['delta_ebt_eur', (d) => d.deltaEbtEur],
-    ['plan_fill_pct', (d) => d.projectedFillPct],
-    ['actual_fill_pct', (d) => d.realizedFillPct],
-    ['co2_tonnes', (d) => d.co2Tonnes],
-    ['peak_hub_util_pct', (d) => d.peakHubUtilPct],
-    ['churn_tax_eur', (d) => d.churnTaxEur],
-    ['sla_chargeback_eur', (d) => d.slaChargebackEur],
-    ['tail_cut_pct', (d) => d.tailCutPct],
-    ['customer_policy', (d) => d.customerPolicy],
-    ['status', (d) => d.status],
-    ['top_positive', (d) => d.topPositive],
-    ['top_negative', (d) => d.topNegative],
-    ['note', (d) => d.note],
-  ];
-  const header = columns.map(([name]) => name).join(',');
-  const lines = payload.decisions.map((row) => columns.map(([, getter]) => escapeCsvCell(getter(row))).join(','));
-  return [header, ...lines].join('\n');
-}
-
-function downloadTextFile(filename, content, mimeType) {
-  if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL?.createObjectURL !== 'function') return;
-  const blob = new Blob([content], { type: mimeType });
-  const href = URL.createObjectURL(blob);
-  const link = Object.assign(document.createElement('a'), { href, download: filename });
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(href), 250);
-}
-
-/**
- * Render complete Boardroom End-of-Year Review after Month 12 sign-off.
- */
 export function renderBoardroomReview(
   container,
   gameState,
   {
-    cardTheme, onThemeChange, onNewRun, onReplay, onSwitchScenario, onInspectMonth,
+    depth = 'simple', cardTheme, onThemeChange, onNewRun, onReplay, onSwitchScenario, onInspectMonth,
     mpRoom = null, mpSelfId = '', mpIsHost = false, onMpRematch = null, onMpOpenRoom = null,
     rpSelfSeatIds = [], onRpRematch = null, onRpExit = null, labelPack = null,
   } = {},
@@ -243,11 +104,7 @@ export function renderBoardroomReview(
   const mpLockAttr = mpLocked
     ? ` disabled title="Locked to Live Room ${escapeHtml(mpRoom.roomCode)} (Seed ${escapeHtml(String(mpRoom.config?.seed ?? r.seed))})"`
     : '';
-  const p = r.player;
-  const b = r.bot;
-  const d = r.deltas;
-  const vs = r.vintageSummary;
-  const cons = r.conservation;
+  const p = r.player, b = r.bot, d = r.deltas, vs = r.vintageSummary, cons = r.conservation;
   const pSla = Math.round(Number(p.totalSlaChargebacksEur ?? p.slaChargebacksEur ?? 0));
   const bSla = Math.round(Number(b.totalSlaChargebacksEur ?? b.slaChargebacksEur ?? 0));
   const dSla = Math.round(Number(d.totalSlaChargebacksEur ?? (pSla - bSla)));
@@ -317,9 +174,7 @@ export function renderBoardroomReview(
           </div>
           <div class="table-scroll">
             <table class="data-table">
-              <thead>
-                <tr><th>Metric</th><th>Your Plan</th><th>OR Bot</th><th>Delta</th></tr>
-              </thead>
+              <thead><tr><th>Metric</th><th>Your Plan</th><th>OR Bot</th><th>Delta</th></tr></thead>
               <tbody>
                 <tr><td>Annual EBT</td><td><strong>${formatCompactEur(p.ebtEur, 2)}</strong></td><td>${formatCompactEur(b.ebtEur, 2)}</td><td>${formatSignedEur(d.ebtEur)}</td></tr>
                 <tr><td>EBT Margin</td><td>${formatPct(p.ebtMarginPct, 1)}</td><td>${formatPct(b.ebtMarginPct, 1)}</td><td>${formatSignedPp(d.ebtMarginPct, 1)}</td></tr>
@@ -341,8 +196,7 @@ export function renderBoardroomReview(
         <div class="card">
           <h2 class="card-title" style="margin-bottom:10px">${iconSvg('check', 17)} Top 3 Executive Coaching Insights</h2>
           <div style="display:flex;flex-direction:column;gap:9px">
-            ${(r.insights || []).slice(0, 3).map((note, idx) => `
-              <div class="insight-card"><strong>${idx + 1}.</strong> ${escapeHtml(note)}</div>`).join('')}
+            ${(r.insights || []).slice(0, 3).map((note, idx) => `<div class="insight-card"><strong>${idx + 1}.</strong> ${escapeHtml(note)}</div>`).join('')}
           </div>
           <details class="ibp-research-drawer" style="margin-top:10px">
             <summary>Academic &amp; Practitioner IBP Grounding (${Object.keys(IBP_RESEARCH_NOTES || {}).length} Primers)</summary>
@@ -380,23 +234,11 @@ export function renderBoardroomReview(
       <div id="rev-vintage-chart"></div>
       <div class="table-scroll" style="margin-top:12px">
         <table class="data-table">
-          <thead>
-            <tr><th>Product Family</th><th>Stat WAPE</th><th>Sales WAPE</th><th>Consensus WAPE</th><th>Bias</th><th>FVA</th><th>Churn Tax</th><th>Status</th></tr>
-          </thead>
+          <thead><tr><th>Product Family</th><th>Stat WAPE</th><th>Sales WAPE</th><th>Consensus WAPE</th><th>Bias</th><th>FVA</th><th>Churn Tax</th><th>Status</th></tr></thead>
           <tbody>
             ${vs.familyAccountability.map((f) => {
               const fs = FAM_STATUS[f.status] || FAM_STATUS.neutral;
-              return `
-                <tr>
-                  <td><strong>${escapeHtml(famLabel(f.familyId, f.familyName))}</strong></td>
-                  <td>${formatPct(f.statWapePct, 1)}</td>
-                  <td>${formatPct(f.salesWapePct, 1)}</td>
-                  <td>${formatPct(f.consensusWapePct, 1)}</td>
-                  <td>${formatSignedPct(f.biasPct, 1)}</td>
-                  <td>${formatSignedPp(f.fvaPp)}</td>
-                  <td>${formatEur(f.churnTaxEur)}</td>
-                  <td><span class="badge ${fs.cls}">${fs.label}</span></td>
-                </tr>`;
+              return `<tr><td><strong>${escapeHtml(famLabel(f.familyId, f.familyName))}</strong></td><td>${formatPct(f.statWapePct, 1)}</td><td>${formatPct(f.salesWapePct, 1)}</td><td>${formatPct(f.consensusWapePct, 1)}</td><td>${formatSignedPct(f.biasPct, 1)}</td><td>${formatSignedPp(f.fvaPp)}</td><td>${formatEur(f.churnTaxEur)}</td><td><span class="badge ${fs.cls}">${fs.label}</span></td></tr>`;
             }).join('')}
           </tbody>
         </table>
@@ -414,30 +256,12 @@ export function renderBoardroomReview(
       </div>
       <div class="table-scroll">
         <table class="data-table" id="rev-dec-table">
-          <thead>
-            <tr><th>ID</th><th>Mo</th><th>Model</th><th>Sales Wt</th><th>Debias</th><th>Plan EBT</th><th>Actual EBT</th><th>Δ EBT</th><th>Fill</th><th>Status</th><th style="text-align:left">Decision Impact (+ / -)</th><th style="text-align:left">Outcome Note</th></tr>
-          </thead>
+          <thead><tr><th>ID</th><th>Mo</th><th>Model</th><th>Sales Wt</th><th>Debias</th><th>Plan EBT</th><th>Actual EBT</th><th>Δ EBT</th><th>Fill</th><th>Status</th><th style="text-align:left">Decision Impact (+ / -)</th><th style="text-align:left">Outcome Note</th></tr></thead>
           <tbody>
             ${r.decisionLog.map((row, idx) => {
               const mIdx = Number.isInteger(row.monthIdx) ? row.monthIdx : idx;
-              const rowAttrs = canInspect
-                ? ` class="is-clickable-row" data-inspect-month="${mIdx}" tabindex="0" title="Click or press Enter to inspect ${escapeHtml(row.month)} closing breakdown"`
-                : '';
-              return `
-              <tr${rowAttrs}>
-                <td><strong>${escapeHtml(row.id)}</strong></td>
-                <td>${escapeHtml(row.month)}</td>
-                <td title="${escapeHtml(MODEL_CATALOG?.[row.modelId]?.name || row.modelId)}">${escapeHtml(humanizeModelId(row.modelId))}</td>
-                <td>${Math.round(row.salesWeightPct)}%</td>
-                <td>${row.autoDebias ? 'On' : 'Off'}</td>
-                <td>${formatCompactEur(row.projectedEbtEur, 2)}</td>
-                <td>${formatCompactEur(row.realizedEbtEur, 2)}</td>
-                <td>${formatSignedEur(row.deltaEbtEur)}</td>
-                <td>${formatPct(row.realizedFillPct, 1)}</td>
-                <td><span class="badge ${STATUS_BADGE[row.status] || 'badge-neutral'}">${escapeHtml(row.status.replace('_', ' '))}</span></td>
-                <td style="text-align:left">${buildDriverChipsHtml(row, gameState.monthResults?.[mIdx]?.attribution)}</td>
-                <td style="white-space:normal;min-width:200px;text-align:left;color:var(--ink-secondary)">${escapeHtml(row.note)}</td>
-              </tr>`;
+              const rowAttrs = canInspect ? ` class="is-clickable-row" data-inspect-month="${mIdx}" tabindex="0" title="Click or press Enter to inspect ${escapeHtml(row.month)} closing breakdown"` : '';
+              return `<tr${rowAttrs}><td><strong>${escapeHtml(row.id)}</strong></td><td>${escapeHtml(row.month)}</td><td title="${escapeHtml(MODEL_CATALOG?.[row.modelId]?.name || row.modelId)}">${escapeHtml(humanizeModelId(row.modelId))}</td><td>${Math.round(row.salesWeightPct)}%</td><td>${row.autoDebias ? 'On' : 'Off'}</td><td>${formatCompactEur(row.projectedEbtEur, 2)}</td><td>${formatCompactEur(row.realizedEbtEur, 2)}</td><td>${formatSignedEur(row.deltaEbtEur)}</td><td>${formatPct(row.realizedFillPct, 1)}</td><td><span class="badge ${STATUS_BADGE[row.status] || 'badge-neutral'}">${escapeHtml(row.status.replace('_', ' '))}</span></td><td style="text-align:left">${buildDriverChipsHtml(row, gameState.monthResults?.[mIdx]?.attribution)}</td><td style="white-space:normal;min-width:200px;text-align:left;color:var(--ink-secondary)">${escapeHtml(row.note)}</td></tr>`;
             }).join('')}
           </tbody>
         </table>
@@ -468,9 +292,7 @@ export function renderBoardroomReview(
   canvas.addEventListener('click', toggleZoom);
   zoomBtn?.addEventListener('click', toggleZoom);
 
-  container.querySelector('#rev-download').addEventListener('click', () => {
-    downloadScoreCardPng(canvas, r.scenarioName);
-  });
+  container.querySelector('#rev-download').addEventListener('click', () => downloadScoreCardPng(canvas, r.scenarioName));
   const baseSlug = `chaincraft-${slugifyName(gameState.scenario?.id || r.scenarioName)}-seed-${r.seed}`;
   container.querySelector('#rev-export-csv')?.addEventListener('click', () => {
     downloadTextFile(`${baseSlug}-dec01-12.csv`, buildDecisionLogCsv(gameState), 'text/csv;charset=utf-8');
@@ -478,19 +300,17 @@ export function renderBoardroomReview(
   container.querySelector('#rev-export-json')?.addEventListener('click', () => {
     downloadTextFile(`${baseSlug}-review.json`, JSON.stringify(buildBoardroomReviewJson(gameState), null, 2), 'application/json;charset=utf-8');
   });
-  container.querySelector('#rev-share-challenge')?.addEventListener('click', (e) => {
+  container.querySelector('#rev-share-challenge')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const baseHref = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
-    const shareUrl = buildChallengeUrl(baseHref, { scenarioId: gameState.scenario?.id || r.scenarioId || r.scenarioName, seed: r.seed });
+    const shareUrl = buildChallengeUrl(baseHref, {
+      scenarioId: gameState.scenario?.id || r.scenarioId || r.scenarioName,
+      seed: r.seed,
+      depth: depth === 'deep' ? 'deep' : 'simple',
+    });
     if (!shareUrl) return;
-    try {
-      if (typeof window !== 'undefined' && window.history?.replaceState) {
-        const parsed = new URL(shareUrl);
-        window.history.replaceState(null, '', `${parsed.pathname}${parsed.search}${parsed.hash}`);
-      }
-      globalThis.navigator?.clipboard?.writeText?.(shareUrl)?.catch?.(() => {});
-    } catch { /* ignore clipboard unavailability */ }
-    if (btn) {
+    const copied = await copyShareUrlToClipboard(shareUrl);
+    if (btn && copied) {
       const prev = btn.textContent;
       btn.textContent = 'Challenge Link Copied!';
       setTimeout(() => { if (btn.isConnected) btn.textContent = prev; }, 1800);

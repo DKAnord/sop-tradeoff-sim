@@ -198,7 +198,7 @@ export function pickBotDecision(game, actor, shock, domainId = null, arenaOverri
       actor, monthIdx: m, decision: candDec, consensusByFamily: consensus.consensusByFamily,
       vintageConsensusUnits: consensus.totalConsensusUnits, shock, shockFx,
       effLead, effCarbon, effAirScale, portfolio, opsResponseId: candDec.opsResponseId,
-      skipPushbackOptions: true, horizonRmseUnits, domainId: domId, labelPack: game?.labelPack || null,
+      skipPushbackOptions: true, skipGraph: true, horizonRmseUnits, domainId: domId, labelPack: game?.labelPack || null,
     });
     return { opt, shockFx, effLead, effCarbon, effAirScale, preview };
   });
