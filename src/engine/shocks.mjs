@@ -56,8 +56,8 @@ export const SHOCK_DECK = defineShockDeck({
     options: [
       shockOption('pay_ets', 'Pay Spot Allowances', 'Absorb €130/tCO₂e immediately on all ocean and air freight shipments.',
         { carbonPriceSet: 130, carbonPriceEur: 130 }),
-      shockOption('saf_book', 'Contract SAF & Bio-Bunker', 'Pre-buy €95k green certificates to lower air emission factor by 25% at €115/t.',
-        { carbonPriceSet: 115, carbonPriceEur: 115, airDistanceScale: 0.75, cashDeltaEur: -95_000 }),
+      shockOption('saf_book', 'Contract SAF & Bio-Bunker', 'Pre-buy €95k 4-month certificate book (capped air tonnage, -15% ocean bio-bunker) at €115/t.',
+        { carbonPriceSet: 115, carbonPriceEur: 115, airDistanceScale: 0.75, oceanEmissionScale: 0.85, safMonths: 4, safAirCapUnits: 50_000, cashDeltaEur: -95_000 }),
     ],
   },
   supplier_moq_squeeze: {
@@ -129,7 +129,15 @@ export function getShockForMonth(scenario, monthIndex) {
   const resolved = scenario?.resolvedShocksByMonth?.[monthIndex];
   if (resolved) return resolved;
   const shockId = scenario?.shocksByMonth?.[monthIndex];
-  return shockId ? SHOCK_DECK[shockId] || FASHION_SHOCK_DECK[shockId] || null : null;
+  const base = shockId ? SHOCK_DECK[shockId] || FASHION_SHOCK_DECK[shockId] || null : null;
+  if (base && shockId === 'q4_forecast_miss' && (scenario?.domainId === 'fashion_house' || isFashionScenario(scenario?.id))) {
+    return Object.freeze({
+      ...base,
+      title: 'Late-Season Demand Miss',
+      summary: 'Unseasonably mild weather and softer consumer sentiment pull late-season demand 22% below plan.',
+    });
+  }
+  return base;
 }
 
 /** Sandbox preset configurations */
@@ -383,7 +391,7 @@ export function scaleShockInstance(baseShock, intensityMult = 1.0, context = {})
       summary: `Tighter maritime and aviation allowances push the effective carbon price from €${baseCarbon} to €${newTariff} per tonne CO₂e.`,
     }, [
       { detail: `Absorb €${newTariff}/tCO₂e immediately on all ocean and air freight shipments.`, effects: { carbonPriceSet: newTariff, carbonPriceEur: newTariff } },
-      { detail: `Pre-buy €${safFeeK}k green certificates to lower air emission factor by 25% at €${safTariff}/t.`, effects: { carbonPriceSet: safTariff, carbonPriceEur: safTariff, airDistanceScale: 0.75, cashDeltaEur: -safFeeK * 1000 } },
+      { detail: `Pre-buy €${safFeeK}k 4-month certificate book (capped air tonnage, -15% ocean bio-bunker) at €${safTariff}/t.`, effects: { carbonPriceSet: safTariff, carbonPriceEur: safTariff, airDistanceScale: 0.75, oceanEmissionScale: 0.85, safMonths: 4, safAirCapUnits: 50_000, cashDeltaEur: -safFeeK * 1000 } },
     ]);
   }
 
@@ -410,8 +418,10 @@ export function scaleShockInstance(baseShock, intensityMult = 1.0, context = {})
     const cancelFeeK = Math.round((70 * m) / 5) * 5;
     const trimUnits = Math.round((14_000 * m) / 500) * 500;
     const negPromo = round(-0.10 * m, 2);
-    const seasonWord = monthIdx !== null && monthIdx < 8 ? 'seasonal' : 'Q4';
+    const isFashionCtx = context?.domainId === 'fashion_house' || monthIdx !== null && monthIdx < 8;
+    const seasonWord = isFashionCtx ? 'late-season' : 'Q4';
     return freezeShock(baseShock, meta, {
+      ...(isFashionCtx ? { title: 'Late-Season Demand Miss' } : {}),
       badge: `-${dropPct}% Demand`, demandMult, promoBoost: negPromo,
       summary: `Unseasonably warm weather and weaker consumer sentiment pull realized ${seasonWord} demand ${dropPct}% below plan.`,
     }, [
@@ -494,7 +504,7 @@ export function scaleShockInstance(baseShock, intensityMult = 1.0, context = {})
       summary: `Stricter apparel Scope 3 reporting and circularity checks push carbon tariffs from €${baseCarbon} to €${newTariff}/tCO₂e and tighten air-freight budgets.`,
     }, [
       { detail: `Absorb €${newTariff}/tCO₂e immediately across all ocean and express air replenishments (+${ltDelta}d lead time).`, effects: { carbonPriceSet: newTariff, carbonPriceEur: newTariff, leadTimeDelta: ltDelta, factoryCapMult } },
-      { detail: `Pre-fund €${greenFeeK}k certified bio-bunker & SAF book to cut air intensity 25% at €${greenTariff}/t.`, effects: { carbonPriceSet: greenTariff, carbonPriceEur: greenTariff, airDistanceScale: 0.75, cashDeltaEur: -greenFeeK * 1000, factoryCapMult: round(clamp(1 - 0.04 * m, 0.93, 0.98), 2) } },
+      { detail: `Pre-fund €${greenFeeK}k 4-month certificate book (capped air tonnage, -15% ocean bio-bunker) at €${greenTariff}/t.`, effects: { carbonPriceSet: greenTariff, carbonPriceEur: greenTariff, airDistanceScale: 0.75, oceanEmissionScale: 0.85, safMonths: 4, safAirCapUnits: 45_000, cashDeltaEur: -greenFeeK * 1000, factoryCapMult: round(clamp(1 - 0.04 * m, 0.93, 0.98), 2) } },
       { detail: `Pay €${nearFeeK}k mill reservation to trim transit noise and soften carbon price to €${nearTariff}/t.`, effects: { carbonPriceSet: nearTariff, carbonPriceEur: nearTariff, leadTimeDelta: -3, cashDeltaEur: -nearFeeK * 1000, factoryCapMult: 0.98 } },
     ]);
   }

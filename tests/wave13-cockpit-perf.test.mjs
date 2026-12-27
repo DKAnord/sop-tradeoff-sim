@@ -223,12 +223,12 @@ test('August workshop shows automated load, projected profit and simulated resul
     initialChallenge: { scenarioId: 'fashion_balanced', seed: 2027, depth: 'simple' },
   });
   const { game, decision } = cockpit.getRunInfo();
-  assert.equal(root.querySelector('#plan-profit').textContent, '€630,658');
-  assert.match(root.querySelector('#plan-measures').innerHTML, /Automated hub load<\/dt><dd>135\.0%/);
+  assert.equal(root.querySelector('#plan-profit').textContent, '€377,100');
+  assert.match(root.querySelector('#plan-measures').innerHTML, /Automated hub load<\/dt><dd>120\.2%/);
   const { monthResult } = commitIbpMonth(game, decision);
   const host = makeStubEl();
   const cleanup = renderMonthCloseModal(host, monthResult);
-  assert.match(host.innerHTML, /Profit before tax<\/th><td>€630,658<\/td>\s*<td>€617,826<\/td>\s*<td>-€12,832/);
+  assert.match(host.innerHTML, /Profit before tax<\/th><td>€377,100<\/td>\s*<td>€361,759<\/td>\s*<td>-€15,341/);
   cleanup();
 });
 

@@ -27,9 +27,9 @@ export function buildMpStandingsSection(r) {
   return buildMpRoundStandingsHtml(r.mpRoundStandings, r.mpSelfId || '', botEntry);
 }
 
-function buildModePrimarySection(r) {
+function buildModePrimarySection(r, labelPack = null) {
   const mpHtml = buildMpStandingsSection(r);
-  const rpHtml = r?.roleplayReport ? buildRoleplayMonthRevealHtml(r.roleplayReport, r.rpSelfSeatIds || []) : '';
+  const rpHtml = r?.roleplayReport ? buildRoleplayMonthRevealHtml(r.roleplayReport, r.rpSelfSeatIds || [], { labelPack: r?.labelPack || labelPack || null }) : '';
   return `${mpHtml}${rpHtml}`;
 }
 
@@ -153,11 +153,11 @@ function buildSleeperCalloutHtml(r) {
   const title = escapeHtml(mb.title || 'Seasonal Breakout SKU');
   if (mb.captured) {
     const val = formatCompactEur(mb.bonusMarginEur ?? 0, 1);
-    return `<div class="mc-takeaway-bar" style="margin-top:8px;border-color:var(--primary-border);background:var(--primary-soft)" role="status"><p class="mc-takeaway-copy" style="color:var(--ink)"><strong>Captured Sleeper:</strong> &ldquo;${title}&rdquo; (+${escapeHtml(val)} upside kept)</p><span class="badge badge-good">Cut &lt; ${Math.round(mb.cutThresholdPct ?? 0)}%</span></div>`;
+    return `<div class="mc-takeaway-bar" style="margin-top:8px;border-color:var(--primary-border);background:var(--primary-soft)" role="status"><p class="mc-takeaway-copy" style="color:var(--ink)"><strong>Coaching note · Captured Sleeper Opportunity:</strong> &ldquo;${title}&rdquo; (~${escapeHtml(val)} est. upside kept, outside booked P&amp;L)</p><span class="badge badge-good">Cut &lt; ${Math.round(mb.cutThresholdPct ?? 0)}%</span></div>`;
   }
   const val = formatCompactEur(mb.missedMarginEur ?? 0, 1);
   const lockNote = mb.lockedOutByPriorCut ? ' · Locked out by prior cut' : '';
-  return `<div class="mc-takeaway-bar" style="margin-top:8px;border-color:var(--crimson-border);background:var(--crimson-soft)" role="status"><p class="mc-takeaway-copy" style="color:var(--ink)"><strong>Missed Sleeper:</strong> &ldquo;${title}&rdquo; (-${escapeHtml(val)} option forfeited${escapeHtml(lockNote)})</p><span class="badge badge-risk">Cut &ge; ${Math.round(mb.cutThresholdPct ?? 0)}%</span></div>`;
+  return `<div class="mc-takeaway-bar" style="margin-top:8px;border-color:var(--crimson-border);background:var(--crimson-soft)" role="status"><p class="mc-takeaway-copy" style="color:var(--ink)"><strong>Coaching note · Missed Sleeper Opportunity:</strong> &ldquo;${title}&rdquo; (~${escapeHtml(val)} est. upside missed, outside booked P&amp;L${escapeHtml(lockNote)})</p><span class="badge badge-risk">Cut &ge; ${Math.round(mb.cutThresholdPct ?? 0)}%</span></div>`;
 }
 
 function buildTakeawayBarHtml(r) {
@@ -317,11 +317,12 @@ export function renderMonthCloseModal(
         <button type="button" class="mc-view-tab${activeTab === 'primary' ? ' is-active' : ''}" id="mc-tab-primary" role="tab" aria-selected="${activeTab === 'primary'}" aria-controls="mc-pane-primary" data-mc-tab="primary"><kbd class="mc-tab-kbd">1</kbd><span>${tab1Label}</span></button>
         <button type="button" class="mc-view-tab${activeTab === 'impact' ? ' is-active' : ''}" id="mc-tab-impact" role="tab" aria-selected="${activeTab === 'impact'}" aria-controls="mc-pane-impact" data-mc-tab="impact"><kbd class="mc-tab-kbd">2</kbd><span>Profit and forecasts</span></button>
       </div>
-      <div class="mc-tab-pane" id="mc-pane-primary" role="tabpanel" aria-labelledby="mc-tab-primary"${activeTab !== 'primary' ? ' hidden' : ''}>${buildModePrimarySection(r)}${buildTakeawayBarHtml(r)}</div>
+      <div class="mc-tab-pane" id="mc-pane-primary" role="tabpanel" aria-labelledby="mc-tab-primary"${activeTab !== 'primary' ? ' hidden' : ''}>${buildModePrimarySection(r, labelPack || null)}${buildTakeawayBarHtml(r)}</div>
       <div class="mc-tab-pane" id="mc-pane-impact" role="tabpanel" aria-labelledby="mc-tab-impact"${activeTab !== 'impact' ? ' hidden' : ''}>${impactPaneInner}</div>`
     : impactPaneInner;
 
-  const eyebrowTxt = `${orgName ? `${escapeHtml(orgName)} · ` : ''}Month ${(r.monthIdx ?? 0) + 1} of 12 · ${isHistoricalView ? 'Saved simulation' : 'Simulated results'}`;
+  const totalMonths = r.horizonMonths === 6 ? 6 : 12;
+  const eyebrowTxt = `${orgName ? `${escapeHtml(orgName)} · ` : ''}Month ${(r.monthIdx ?? 0) + 1} of ${totalMonths} · ${isHistoricalView ? 'Saved simulation' : 'Simulated results'}`;
   const ctaHtml = isHistoricalView
     ? 'Close Recap'
     : `${r.isFinalMonth ? 'Review the year' : `Continue to ${escapeHtml(fullMonth(r.nextMonthLabel || 'next month'))}`} ${iconSvg('arrowRight', 16)}`;
@@ -355,7 +356,7 @@ export function renderMonthCloseModal(
       </div>
       ${bodyHtml}
       <footer class="mc-footer">
-        <label class="mc-skip-row" for="mc-skip-toggle"${isHistoricalView ? ' hidden' : ''}><input id="mc-skip-toggle" type="checkbox" ${skipRecaps ? 'checked' : ''} /><span>Skip future recaps</span></label>
+        <label class="mc-skip-row" for="mc-skip-toggle"${(isHistoricalView || Boolean(r?.roleplayReport)) ? ' hidden' : ''}><input id="mc-skip-toggle" type="checkbox" ${skipRecaps ? 'checked' : ''} /><span>Skip future recaps</span></label>
         ${histHintHtml}
         <button type="button" class="mc-continue-btn" id="mc-continue-btn">${ctaHtml}</button>
       </footer>

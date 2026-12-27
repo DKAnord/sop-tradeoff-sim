@@ -6,7 +6,8 @@ export function isRoomFogActive(config = {}, monthIdx = 0) {
   if (config.fogOverride === 'clear') return false;
   if (config.fogMode === 'siloed') return true;
   if (config.fogMode === 'integrated') return false;
-  return monthIdx < 6;
+  const horizon = Number(config?.horizonMonths) === 6 ? 6 : 12;
+  return monthIdx < Math.floor(horizon / 2);
 }
 
 export const rationale = (id, label, text) => Object.freeze({ id, label, text });

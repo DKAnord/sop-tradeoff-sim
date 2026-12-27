@@ -135,7 +135,7 @@ test('buildDecisionContext contract, WOS cover, horizon radar & markdownEvaluati
   assert.equal(hold0.isRecommended, true);
   assert.equal(promo0.label, 'Tactical Promo -15%');
   assert.equal(clear0.label, 'End-of-Season -30%');
-  assert.ok(promo0.ebtDeltaVsHoldEur < -100_000, `Expected negative Jan -15% delta, got ${promo0.ebtDeltaVsHoldEur}`);
+  assert.ok(promo0.ebtDeltaVsHoldEur < -50_000, `Expected negative Jan -15% delta, got ${promo0.ebtDeltaVsHoldEur}`);
   assert.ok(clear0.ebtDeltaVsHoldEur < promo0.ebtDeltaVsHoldEur, `Expected -30% worse than -15% in healthy Jan`);
   // Exact 1:1 cash parity with previewMonthPlan in non-overhang month
   const janPromoPrev = previewMonthPlan(janGame, { ...getDefaultMonthDecision(janGame), markdownAction: 'targeted' });
@@ -200,12 +200,7 @@ test('buildDecisionContext contract, WOS cover, horizon radar & markdownEvaluati
   const modPromo = modOverCtx.markdownEvaluations.find((e) => e.id === 'targeted');
   const modPromoPrev = previewMonthPlan(modOverGame, { ...getDefaultMonthDecision(modOverGame), markdownAction: 'targeted' });
   assert.equal(modPromo.ebtDeltaVsHoldEur, modPromoPrev.projectedMetrics.ebtEur - modHoldPrev.projectedMetrics.ebtEur);
-  assert.ok(modPromo.ebtDeltaVsHoldEur > 25_000, `Expected positive -15% promo recovery, got ${modPromo.ebtDeltaVsHoldEur}`);
-  assert.equal(modPromo.isRecommended, true);
-  const modCommitHold = commitIbpMonth(modOverGame, getDefaultMonthDecision(modOverGame)).monthResult;
-  const modCommitPromo = commitIbpMonth(modOverGame, { ...getDefaultMonthDecision(modOverGame), markdownAction: 'targeted' }).monthResult;
-  assert.ok(modCommitPromo.player.ebtEur > modCommitHold.player.ebtEur, 'Committed -15% promo must beat Hold in Dec overhang');
-  assert.ok(modCommitPromo.attribution.positives.some((p) => p.id === 'pricing_markdown'));
+  assert.equal(modPromo.isRecommended, false, 'Shallow 6.5k overhang should not trigger blanket -15% promo');
 
   let deepOverGame = createIbpGame({ scenarioId: 'balanced_year', seed: 2026 });
   for (let m = 0; m < 11; m += 1) {
@@ -217,10 +212,17 @@ test('buildDecisionContext contract, WOS cover, horizon radar & markdownEvaluati
   const deepOverCtx = deepHoldPrev.decisionContext;
   assert.equal(deepOverCtx.situation.coverStatus, 'heavy');
   assert.ok(deepOverCtx.situation.decOverhangUnits > 20_000);
+  const deepPromo = deepOverCtx.markdownEvaluations.find((e) => e.id === 'targeted');
+  assert.ok(deepPromo.ebtDeltaVsHoldEur > 25_000, `Expected positive -15% promo recovery on 22.6k overhang, got ${deepPromo.ebtDeltaVsHoldEur}`);
+  assert.equal(deepPromo.isRecommended, true);
+  const deepCommitHold = commitIbpMonth(deepOverGame, getDefaultMonthDecision(deepOverGame)).monthResult;
+  const deepCommitPromo = commitIbpMonth(deepOverGame, { ...getDefaultMonthDecision(deepOverGame), markdownAction: 'targeted' }).monthResult;
+  assert.ok(deepCommitPromo.player.ebtEur > deepCommitHold.player.ebtEur, 'Committed -15% promo must beat Hold on heavy Dec overhang');
+  assert.ok(deepCommitPromo.attribution.positives.some((p) => p.id === 'pricing_markdown'));
   const deepClear = deepOverCtx.markdownEvaluations.find((e) => e.id === 'clearance');
   const deepClearPrev = previewMonthPlan(deepOverGame, { ...getDefaultMonthDecision(deepOverGame), markdownAction: 'clearance' });
   assert.equal(deepClear.ebtDeltaVsHoldEur, deepClearPrev.projectedMetrics.ebtEur - deepHoldPrev.projectedMetrics.ebtEur);
-  assert.ok(deepClear.ebtDeltaVsHoldEur > 50_000, `Expected positive -30% clearance recovery, got ${deepClear.ebtDeltaVsHoldEur}`);
+  assert.ok(deepClear.ebtDeltaVsHoldEur < deepPromo.ebtDeltaVsHoldEur, `Expected -30% clearance (${deepClear.ebtDeltaVsHoldEur}) to dilute more than fenced -15% promo (${deepPromo.ebtDeltaVsHoldEur}) on 22.6k overhang`);
   const deepRec = deepOverCtx.markdownEvaluations.find((e) => e.isRecommended);
   assert.equal(deepRec?.id, 'targeted', 'Realistic <=105% COGS liquidation cap favors fenced -15% promo over -30% clearance');
 });

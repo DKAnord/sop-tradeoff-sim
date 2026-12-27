@@ -89,7 +89,7 @@ test('Alternatives use the identical opening state and preserve the sign of each
   }
   const clearance = commitIbpMonth(game, { ...defaults, skuClearancePct: 30 }).monthResult.attribution;
   assert.equal(clearance.topPositive, null);
-  assert.equal(clearance.topNegative.ebtImpactEur, -46_799);
+  assert.equal(clearance.topNegative.ebtImpactEur, -57_376);
   assert.deepEqual(game, saved);
 });
 

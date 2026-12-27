@@ -98,10 +98,10 @@ function estimateQ4OverhangUnits(actor, m, pnl, constraints, effLeadDays, weight
   return Math.max(0, Math.round(projStock - gateCap));
 }
 
-function evalMarkdownPnl(actor, m, demandByFamily, effShock, shockFx, baseDec, constraints, portfolio, mdId, domainId = 'consumer_goods', weatherProfile = null) {
+function evalMarkdownPnl(actor, m, demandByFamily, effShock, shockFx, baseDec, constraints, portfolio, mdId, domainId = 'consumer_goods', weatherProfile = null, auditFeeEur = 0) {
   return evaluateResolvedSupplyPnl({
     actor, monthIdx: m, demandByFamily, shockFx, shockObj: effShock,
-    decision: { ...baseDec, markdownAction: mdId }, constraints, portfolio, domainId, weatherProfile,
+    decision: { ...baseDec, markdownAction: mdId }, constraints, portfolio, domainId, weatherProfile, auditFeeEur,
   }).projectedMetrics;
 }
 
@@ -225,11 +225,13 @@ export function buildDecisionContext(game, preview = null, decision = null) {
   const vpFamLbl = isFashion ? 'Fast-Trend' : 'Hero';
   const hubPairLbl = isFashion ? 'Auto/Manual Hub' : 'North/Central DC';
   const commercialTone = cons.biasSeverity === 'red' ? 'risk' : (cons.biasSeverity === 'amber' || (!dec.autoDebias && dec.salesWeightPct >= 50)) ? 'warn' : 'good';
+  const highFvaLbl = isFashion ? 'Wholesale & E-com' : 'D2C';
+  const kaLbl = isFashion ? 'Key Accounts' : 'Key Accts';
   const commercialBrief = {
     headline: cons.hasBiasOffsetMasking
       ? `Sales ${fmtSignedPct(askDeltaPct, 1)} (Masking Alert · ${dec.autoDebias ? 'Debiased' : 'Debias OFF'})`
       : `Sales Ask ${fmtSignedPct(askDeltaPct, 1)} vs Stat · ${dec.autoDebias ? `Debiased (-${fmtK(cons.trimmedUnits)} u)` : `Raw ${dec.salesWeightPct}% wt`}`,
-    detail: `D2C ${fmtSignedPct(ecom?.deltaPct ?? 0, 1)} (${ecomHistFva} FVA, ${ecom?.evidenceQuality || 'strong'}) · ${isFashion ? 'Brand VP' : 'Retail VP'} ${fmtSignedPct(vp?.deltaPct ?? 0, 1)} (${vpHistBias} chronic bias) · Key Accts ${fmtSignedPct(ka?.deltaPct ?? 0, 1)} (${kaHistBias} sandbagging). ${cons.fvaRiskNote}`,
+    detail: `${highFvaLbl} ${fmtSignedPct(ecom?.deltaPct ?? 0, 1)} (${ecomHistFva} FVA, ${ecom?.evidenceQuality || 'strong'}) · ${isFashion ? 'Brand VP' : 'Retail VP'} ${fmtSignedPct(vp?.deltaPct ?? 0, 1)} (${vpHistBias} chronic bias) · ${kaLbl} ${fmtSignedPct(ka?.deltaPct ?? 0, 1)} (${kaHistBias} sandbagging). ${cons.fvaRiskNote}`,
     askDeltaPct, tone: commercialTone,
   };
 
@@ -259,14 +261,15 @@ export function buildDecisionContext(game, preview = null, decision = null) {
     { id: 'clearance', label: 'End-of-Season -30%', shortLabel: 'Clearance -30%', volLiftTxt: '+28% vol' },
   ];
   const pnlByMd = Object.fromEntries(mdSpecs.map((sp) => [
-    sp.id, sp.id === dec.markdownAction ? pm : evalMarkdownPnl(actor, m, demByFam, effShock, shockFx, dec, c, pf, sp.id, game?.domainId || 'consumer_goods', game?.weatherProfile || null),
+    sp.id, sp.id === dec.markdownAction ? pm : evalMarkdownPnl(actor, m, demByFam, effShock, shockFx, dec, c, pf, sp.id, game?.domainId || 'consumer_goods', game?.weatherProfile || null, cons.auditFeeEur || 0),
   ]));
   const holdPnl = pnlByMd.hold;
   const rawMdEvals = mdSpecs.map((sp) => {
     const cand = pnlByMd[sp.id];
     const ebtDeltaVsHoldEur = sp.id === 'hold' ? 0 : Math.round(cand.ebtEur - holdPnl.ebtEur);
+    const revDeltaVsHoldEur = sp.id === 'hold' ? 0 : Math.round((cand.revenueEur || 0) - (holdPnl.revenueEur || 0));
     const endStock = (Number(cand.endOnHand) || 0) + (isSeasonalGate ? (Number(cand.liquidatedUnits) || 0) : 0);
-    return { ...sp, ebtDeltaVsHoldEur, cashEbtDeltaVsHoldEur: ebtDeltaVsHoldEur, endWosWeeks: round(endStock / nextWeeklyDemand, 1) };
+    return { ...sp, ebtDeltaVsHoldEur, cashEbtDeltaVsHoldEur: ebtDeltaVsHoldEur, revDeltaVsHoldEur, endWosWeeks: round(endStock / nextWeeklyDemand, 1) };
   });
   let bestMdId = 'hold', bestMdVal = 4_000;
   for (const ev of rawMdEvals) if (ev.id !== 'hold' && ev.ebtDeltaVsHoldEur > bestMdVal) { bestMdVal = ev.ebtDeltaVsHoldEur; bestMdId = ev.id; }
@@ -318,8 +321,8 @@ export function buildDecisionContext(game, preview = null, decision = null) {
     demand: {
       id: 'demand', stage: 3, noteId: 'fva_debiasing', tone: commercialTone,
       badge: dec.autoDebias ? `${preview.selectedModel.wapePct.toFixed(1)}% WAPE · Debiased` : `Sales ${fmtSignedPct(askDeltaPct, 1)} · Raw Blend`,
-      liveContext: `Sales asks ${fmtSignedPct(askDeltaPct, 1)} vs ${mdlShort} (D2C ${fmtSignedPct(ecom?.deltaPct ?? 0, 1)} high-FVA signal; ${isFashion ? 'Brand VP' : 'Retail VP'} ${fmtSignedPct(vp?.deltaPct ?? 0, 1)} bias${dec.autoDebias ? `, -${fmtK(cons.trimmedUnits)} u trimmed` : ''}).`,
-      ruleOfThumb: `Blend 35–45% commercial weight with Auto-Debias ON to capture D2C signal without buying ${vpHistBias} ${vpFamLbl} hype.`,
+      liveContext: `Sales asks ${fmtSignedPct(askDeltaPct, 1)} vs ${mdlShort} (${highFvaLbl} ${fmtSignedPct(ecom?.deltaPct ?? 0, 1)} high-FVA signal; ${isFashion ? 'Brand VP' : 'Retail VP'} ${fmtSignedPct(vp?.deltaPct ?? 0, 1)} bias${dec.autoDebias ? `, -${fmtK(cons.trimmedUnits)} u trimmed` : ''}).`,
+      ruleOfThumb: `Blend 35–45% commercial weight with Auto-Debias ON to capture ${highFvaLbl} signal without buying ${vpHistBias} ${vpFamLbl} hype.`,
     },
     air_mode: {
       id: 'air_mode', stage: 4, noteId: 'tailored_base_surge',

@@ -194,7 +194,7 @@ export function buildFashionExecBarHtml(preview, decision = {}, labelPack = null
     </div>`;
   };
   return `${choice('offload', Number(decision.proactiveOffloadPct) || 0, `Route to ${manual}`,
-    `${formatUnits(flow.proactiveOffloadUnits)} of ${formatUnits(flow.wholesaleWaveUnits)} wholesale units`, 'proactive_offload')}
+    `${formatUnits(flow.proactiveOffloadUnits)} of ${formatUnits(flow.wholesaleWaveUnits)} wholesale units${flow.shortNoticeRampFeeEur > 0 ? ` · +${formatEur(flow.shortNoticeRampFeeEur)} short-notice ramp fee` : ''}`, 'proactive_offload')}
     ${choice('clearance', Number(decision.skuClearancePct) || 0, 'Clear slow stock',
     `${formatUnits(flow.proactiveClearedUnits)} units cleared · ${formatUnits(flow.nonMoverEndUnits)} remaining`, 'sku_clearance')}
     <div class="season-note">

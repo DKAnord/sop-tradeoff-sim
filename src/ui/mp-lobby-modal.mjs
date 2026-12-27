@@ -30,9 +30,9 @@ const FOG_MODE_CARDS = Object.freeze([
   {
     id: 'workshop_arc',
     title: 'Switch halfway',
-    desc: 'Plan independently for six months, then share decisions (seasons still differ across halves).',
+    desc: 'Plan independently for the first half, then share decisions (seasons still differ across halves).',
     recommended: false,
-    shortBadge: 'Share after six months',
+    shortBadge: 'Switch halfway',
   },
   {
     id: 'siloed',
@@ -275,6 +275,7 @@ function ensureDraft(hostEl, ctx) {
       fogMode: FOG_MODES.includes(dc.fogMode) ? dc.fogMode : 'siloed',
       initialSeatId: SEAT_IDS.includes(dc.initialSeatId) ? dc.initialSeatId : 'sales',
       scenarioId: baseSc.id, seed: baseSeed, seedTouched: false,
+      horizonMonths: Number(dc.horizonMonths) === 6 ? 6 : 12,
       paceMode: dc.paceMode === 'race' ? 'race' : 'sync', depthRule: dc.depthRule === 'simple' ? 'simple' : 'any',
       timerSec: [0, 60, 90, 120].includes(Number(dc.timerSec)) ? Number(dc.timerSec) : 0, localError: '',
     };
@@ -286,11 +287,12 @@ function ensureDraft(hostEl, ctx) {
 
 function formatPlayerLobbyStatus(p, room) {
   if (room.phase === 'lobby') return { label: 'In Lobby', cls: 'badge-neutral' };
-  const mDone = Math.max(0, Math.min(12, Number(p.monthIndex) || 0));
-  if (p.finished || mDone >= 12 || room.phase === 'finished') return { label: 'Finished', cls: 'badge-good' };
+  const maxMonths = room.config?.horizonMonths === 6 ? 6 : 12;
+  const mDone = Math.max(0, Math.min(maxMonths, Number(p.monthIndex) || 0));
+  if (p.finished || mDone >= maxMonths || room.phase === 'finished') return { label: 'Finished', cls: 'badge-good' };
   const isSync = (room.config?.paceMode || 'sync') === 'sync';
   if (isSync && p.readyForCurrentMonth) return { label: 'Ready ✓', cls: 'badge-good' };
-  return { label: `Month ${Math.min(12, Math.max(1, (isSync ? Number(room.currentMonth) || 0 : mDone) + 1))}`, cls: 'badge-cobalt' };
+  return { label: `Month ${Math.min(maxMonths, Math.max(1, (isSync ? Number(room.currentMonth) || 0 : mDone) + 1))}`, cls: 'badge-cobalt' };
 }
 
 function buildDisconnectedHtml(draft, ctx) {
@@ -348,6 +350,10 @@ function buildDisconnectedHtml(draft, ctx) {
         <div class="mp-field"><label class="mp-label" for="mp-seed-input">Seed</label><div class="mp-seed-controls"><input id="mp-seed-input" class="field-input field-input-seed tabular" type="number" min="1" max="99999" step="1" inputmode="numeric" value="${escapeHtml(String(draft.seed))}"${errAttrs(badSeed)} /><button type="button" class="btn btn-sm" id="mp-roll-seed">${iconSvg('spark', 14)} Random</button></div></div>
       </div>
       <div class="mp-field"><label class="mp-label" for="mp-scenario-select">Scenario <span class="mp-label-sub">(${escapeHtml(activeSc.difficulty)} · ${escapeHtml(activeSc.subtitle)})</span></label>${scSelectHtml}</div>
+      <div class="mp-field"><span class="mp-label">Horizon</span><div class="mp-pill-row" role="group" aria-label="Simulation horizon">${[[6, '6-month sprint'], [12, '12-month year']].map(([h, lbl]) => {
+        const act = (Number(draft.horizonMonths) === 6 ? 6 : 12) === h;
+        return `<button type="button" class="pill-btn${act ? ' is-active' : ''}" data-mp-horizon="${h}" aria-pressed="${act}">${lbl}</button>`;
+      }).join('')}</div></div>
       ${isRoleplay ? buildRoleplayHostOptionsHtml(draft, { labelPack: ctx.activePack }) : ''}${arenaRulesHtml}
       <div class="mp-field"><span class="mp-label">Time per month <span class="mp-label-sub">${isRace ? '(Untimed in Free-Pace Race)' : isRoleplay ? '(Shared deadline · live rooms only)' : '(Shared deadline)'}</span></span><div class="mp-pill-row" role="group" aria-label="Turn timer">${timerBtnsHtml}</div></div>
       ${privacyNote}
@@ -491,11 +497,12 @@ export function renderMpLobbyModal(hostEl, ctx = {}) {
     bindChoice(hostEl, 'data-rp-initial-seat', value => {
       if (SEAT_IDS.includes(value)) { draft.initialSeatId = value; ctx.onSwapSoloSeat?.(draft.initialSeatId); rerender(); }
     });
+    bindChoice(hostEl, 'data-mp-horizon', value => { draft.horizonMonths = Number(value) === 6 ? 6 : 12; rerender(); });
     hostEl.querySelector('#mp-start-solo-rp')?.addEventListener('click', () => {
       const seed = parseValidSeed(draft.seed);
       if (seed === null) { draft.localError = 'Enter a valid shared seed between 1 and 99,999.'; rerender('mp-seed-input'); return; }
       draft.localError = '';
-      ctx.onStartSoloRoleplay?.({ scenarioId: draft.scenarioId, seed, fogMode: draft.fogMode, initialSeatId: draft.initialSeatId });
+      ctx.onStartSoloRoleplay?.({ scenarioId: draft.scenarioId, seed, fogMode: draft.fogMode, initialSeatId: draft.initialSeatId, horizonMonths: Number(draft.horizonMonths) === 6 ? 6 : 12 });
     });
     hostEl.querySelector('#mp-resume-solo-rp')?.addEventListener('click', requestClose);
     hostEl.querySelector('#mp-host-name')?.addEventListener('input', (e) => { draft.hostName = e.target.value.slice(0, 24); });
@@ -527,9 +534,10 @@ export function renderMpLobbyModal(hostEl, ctx = {}) {
       const seed = parseValidSeed(draft.seed);
       if (seed === null) { draft.localError = 'Enter a valid shared seed between 1 and 99,999.'; rerender('mp-seed-input'); return; }
       draft.localError = '';
+      const horizonMonths = Number(draft.horizonMonths) === 6 ? 6 : 12;
       const config = draft.matchType === 'roleplay'
-        ? { matchType: 'roleplay', fogMode: draft.fogMode, initialSeatId: draft.initialSeatId, scenarioId: draft.scenarioId, seed, paceMode: 'sync', timerSec: draft.timerSec }
-        : { matchType: 'arena', scenarioId: draft.scenarioId, seed, paceMode: draft.paceMode, depthRule: draft.depthRule, timerSec: draft.paceMode === 'sync' ? draft.timerSec : 0 };
+        ? { matchType: 'roleplay', fogMode: draft.fogMode, initialSeatId: draft.initialSeatId, scenarioId: draft.scenarioId, seed, horizonMonths, paceMode: 'sync', timerSec: draft.timerSec }
+        : { matchType: 'arena', scenarioId: draft.scenarioId, seed, horizonMonths, paceMode: draft.paceMode, depthRule: draft.depthRule, timerSec: draft.paceMode === 'sync' ? draft.timerSec : 0 };
       ctx.onCreateRoom?.({ name: String(draft.hostName || '').trim().slice(0, 24) || 'Host Planner', config });
     });
     hostEl.querySelector('#mp-join-form')?.addEventListener('submit', (e) => {

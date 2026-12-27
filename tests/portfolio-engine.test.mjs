@@ -90,8 +90,8 @@ test('Pareto curve models convex tail, substitution decay, and economic peak in 
   assert.equal(p35.palletCapReliefMult, 1.11);
   assert.equal(p35.complexityCostSavedEur, 44_000);
 
-  assert.equal(p15.paretoCurve.length, 11);
-  assert.deepEqual(p15.paretoCurve.map((pt) => pt.cutPct), [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40]);
+  assert.equal(p15.paretoCurve.length, 10);
+  assert.deepEqual(p15.paretoCurve.map((pt) => pt.cutPct), [0, 4, 8, 12, 16, 20, 24, 28, 32, 35]);
   const peakPoint = p15.paretoCurve.reduce((best, pt) => (
     pt.netMonthlyValueEur > best.netMonthlyValueEur ? pt : best
   ));
@@ -210,7 +210,7 @@ test('evaluateSleeperBreakout is deterministic, silent in M0/null-seed, and cont
   for (const miss of misses32) {
     assert.equal(typeof miss.title, 'string');
     assert.ok(miss.lostUnits >= 1_400 && miss.lostUnits <= 4_200);
-    assert.equal(miss.missedMarginEur, Math.round(miss.lostUnits * 19.5));
+    assert.equal(miss.missedMarginEur, Math.round(miss.lostUnits * 21.5));
     // With priorCommittedCutPct = 32, floor is 28 -> locked out when threshold <= 28
     assert.equal(miss.lockedOutByPriorCut, 28 >= miss.cutThresholdPct);
   }

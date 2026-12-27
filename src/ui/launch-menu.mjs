@@ -10,7 +10,7 @@ const PLAY_MODES = [
   { id: 'solo', icon: 'person', title: 'Individual simulation', action: 'Start simulation',
     desc: 'Plan a year on your own and compare your decisions with a computer-generated plan.' },
   { id: 'roleplay', icon: 'users', title: 'Team workshop', action: 'Set up workshop',
-    desc: 'Take one of five department roles. Plan independently, then share information as a team.' },
+    desc: 'Take one of five department roles. Plan independently first, then replay the same scenario with shared plans to see what changes.' },
   { id: 'arena', icon: 'network', title: 'Live competition', action: 'Open live room',
     desc: 'Run the same scenario with other planners and compare your results.' },
   { id: 'sandbox', icon: 'sliders', title: 'Sandbox', action: 'Open sandbox',
@@ -48,6 +48,7 @@ export function renderLaunchMenu(rootEl, opts = {}) {
     activePack = null,
     selectedMode = 'case',
     selectedDepth = 'simple',
+    selectedHorizon = 12,
     selectedScenarioId = scenarios[0]?.id || 'balanced_year',
     selectedSeed = 2026,
     seedError = '',
@@ -55,6 +56,7 @@ export function renderLaunchMenu(rootEl, opts = {}) {
     onOpenPackModal,
     onSelectMode,
     onSelectDepth,
+    onSelectHorizon,
     onSelectScenario,
     onSeedChange,
     onRollSeed,
@@ -69,9 +71,10 @@ export function renderLaunchMenu(rootEl, opts = {}) {
   const resumeIdx = resumeSlot?.game?.monthIndex ?? 0;
   const resumeMonthLbl = resumeSlot?.game?.monthNames?.[resumeIdx] || MONTH_NAMES[resumeIdx] || 'Jan';
   const resumeDone = Boolean(resumeSlot?.game?.finished);
+  const resumeHorizon = resumeSlot?.game?.horizonMonths === 6 ? 6 : 12;
   const resumeStatus = resumeDone
     ? 'Done'
-    : `Month ${resumeIdx + 1}/12 (${resumeMonthLbl})`;
+    : `Month ${resumeIdx + 1}/${resumeHorizon} (${resumeMonthLbl})`;
   const mode = PLAY_MODES.find(m => m.id === selectedMode) || PLAY_MODES[0];
   const advanced = rootEl.querySelector('#launch-settings')?.open || seedError;
   const focus = rememberFocus(rootEl);
@@ -99,6 +102,7 @@ export function renderLaunchMenu(rootEl, opts = {}) {
         <select id="launch-scenario" class="field-select">${options}</select>
         <p>${escapeHtml(activeSc?.subtitle || '')}</p>
       </div>
+      ${choices('horizon', 'Horizon', [['6', '6-month sprint'], ['12', '12-month year']], String(Number(selectedHorizon) === 6 ? 6 : 12))}
       ${mode.id === 'solo' ? choices('depth', 'Starting view', [['simple', 'Executive'], ['deep', 'Detailed']], selectedDepth) : '<p>You can adjust room settings and invite participants in the lobby.</p>'}
       <details id="launch-settings"${advanced ? ' open' : ''}>
         <summary>Advanced settings</summary>
@@ -148,6 +152,7 @@ export function renderLaunchMenu(rootEl, opts = {}) {
   rootEl.querySelector('#launch-pack-btn')?.addEventListener('click', () => onOpenPackModal?.());
   bindChoice(rootEl, 'data-launch-mode', onSelectMode);
   bindChoice(rootEl, 'data-launch-depth', onSelectDepth);
+  bindChoice(rootEl, 'data-launch-horizon', (v) => onSelectHorizon?.(Number(v) === 6 ? 6 : 12));
   rootEl.querySelector('#launch-scenario')?.addEventListener('change', e => onSelectScenario?.(e.target.value));
   rootEl.querySelector('#launch-seed-input')?.addEventListener('input', (e) => {
     onSeedChange?.(e.target.value, { commit: false });

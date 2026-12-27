@@ -75,16 +75,17 @@ function renderPlayerCell(row, extraHtml = '') {
 }
 
 function formatPlayerProgress(p, room) {
-  const mDone = Math.max(0, Math.min(12, Number(p.monthIndex) || 0));
-  if (p.finished || mDone >= 12 || room.phase === 'finished') return { text: 'Finished (12/12)', cls: 'badge-good' };
+  const maxMonths = room.config?.horizonMonths === 6 ? 6 : 12;
+  const mDone = Math.max(0, Math.min(maxMonths, Number(p.monthIndex) || 0));
+  if (p.finished || mDone >= maxMonths || room.phase === 'finished') return { text: `Finished (${maxMonths}/${maxMonths})`, cls: 'badge-good' };
   if (room.config?.paceMode !== 'race') {
-    const cur = Math.min(11, Math.max(0, Number(room.currentMonth) || 0));
+    const cur = Math.min(maxMonths - 1, Math.max(0, Number(room.currentMonth) || 0));
     const mName = monthNamesForRoom(room)[cur] || 'Jan';
     return p.readyForCurrentMonth
       ? { text: `${mName} Locked ✓`, cls: 'badge-good' }
       : { text: `Planning ${mName}`, cls: 'badge-cobalt' };
   }
-  return { text: `Month ${Math.min(12, mDone + 1)} / 12`, cls: 'badge-cobalt' };
+  return { text: `Month ${Math.min(maxMonths, mDone + 1)} / ${maxMonths}`, cls: 'badge-cobalt' };
 }
 
 function buildTopbarMpButtonHtml(mpState) {
@@ -280,10 +281,11 @@ export function buildMpChampionshipPodiumHtml(room, selfId, botSummary = null, {
   const hostFlag = Boolean(isHost || (selfId && room.hostPlayerId === selfId));
   const botScore = Number(botSummary?.balancedScore) || 78;
 
+  const maxMonths = room.config?.horizonMonths === 6 ? 6 : 12;
   const contenders = room.players.map((p, idx) => {
-    const mDone = Math.max(0, Math.min(12, Number(p.monthIndex) || 0));
-    const isDone = Boolean(p.finished || mDone >= 12 || room.phase === 'finished');
-    const curM = Math.min(12, mDone + 1);
+    const mDone = Math.max(0, Math.min(maxMonths, Number(p.monthIndex) || 0));
+    const isDone = Boolean(p.finished || mDone >= maxMonths || room.phase === 'finished');
+    const curM = Math.min(maxMonths, mDone + 1);
     const score = Number(p.balancedScore) || 0;
     return {
       name: p.name || 'Planner', colorCls: avatarColorClass(p.colorIdx, idx),
@@ -298,7 +300,7 @@ export function buildMpChampionshipPodiumHtml(room, selfId, botSummary = null, {
 
   if (botSummary) {
     contenders.push({
-      name: 'Shadow OR Bot', colorCls: 'is-bot', isSelf: false, isHost: false, isBot: true, isDone: true, curM: 12,
+      name: 'Shadow OR Bot', colorCls: 'is-bot', isSelf: false, isHost: false, isBot: true, isDone: true, curM: maxMonths,
       grade: 'OR', archetype: 'Shadow LP Optimizer',
       annualEbtEur: Number(botSummary.ebtEur ?? botSummary.cumEbtEur) || 0,
       serviceLevelPct: Number(botSummary.serviceLevelPct) || 0,
@@ -312,7 +314,7 @@ export function buildMpChampionshipPodiumHtml(room, selfId, botSummary = null, {
 
   const racingHumans = contenders.filter((c) => !c.isBot && !c.isDone);
   const liveNoteHtml = racingHumans.length > 0
-    ? `<div class="mp-racing-banner" role="status">${iconSvg('gauge', 15)}<span>Live Finish Line: ${racingHumans.map((c) => `${escapeHtml(c.name)} (M${c.curM}/12)`).join(', ')} still finishing in real time — standings update live.</span></div>`
+    ? `<div class="mp-racing-banner" role="status">${iconSvg('gauge', 15)}<span>Live Finish Line: ${racingHumans.map((c) => `${escapeHtml(c.name)} (M${c.curM}/${maxMonths})`).join(', ')} still finishing in real time — standings update live.</span></div>`
     : '';
 
   const podiumCardsHtml = contenders.slice(0, 3).map((c, idx) => {
@@ -323,7 +325,7 @@ export function buildMpChampionshipPodiumHtml(room, selfId, botSummary = null, {
   const tableRowsHtml = contenders.map((c, idx) => {
     const pos = idx + 1;
     const rowCls = c.isSelf ? ' class="mp-row-self"' : c.isBot ? ' class="mp-row-bot"' : '';
-    const liveTag = !c.isDone ? `<span class="badge badge-warn">M${c.curM}/12</span>` : '';
+    const liveTag = !c.isDone ? `<span class="badge badge-warn">M${c.curM}/${maxMonths}</span>` : '';
     return `<tr${rowCls}><td><span class="mp-rank-chip ${pos <= 3 ? `is-${pos}` : ''}">${ordinalRank(pos)}</span></td><td>${renderPlayerCell(c, liveTag)}</td><td><span class="badge ${c.isBot ? 'badge-cobalt' : 'badge-neutral'}">${escapeHtml(c.grade)}</span> <span class="mp-arch-inline">${escapeHtml(c.archetype)}</span></td><td><strong>${formatCompactEur(c.annualEbtEur, 2)}</strong></td><td>${formatPct(c.serviceLevelPct, 1)}</td><td>${c.peakWcEur > 0 ? formatCompactEur(c.peakWcEur, 2) : '—'}</td><td>${formatTons(c.co2Tonnes, 0)}</td><td>${c.trust} / 100</td><td><strong>${c.balancedScore.toFixed(1)}</strong></td></tr>`;
   }).join('');
 
@@ -331,5 +333,5 @@ export function buildMpChampionshipPodiumHtml(room, selfId, botSummary = null, {
     ? `<button type="button" class="btn btn-primary" id="mp-rematch-btn">${iconSvg('spark', 15)} Rematch Group on Fresh Seed →</button>`
     : '<span class="badge badge-neutral">Host controls group rematch</span>';
 
-  return `<section class="card mp-championship-card" aria-label="Live Multiplayer Championship Podium"><div class="card-head"><div><h2 class="card-title">${iconSvg('trophy', 18)} Live Championship Podium — Room <span class="mp-mono">${escapeHtml(room.roomCode)}</span></h2><p class="card-subtitle">Head-to-head 12-month boardroom standings across all planners and Shadow OR Optimizer Bot on Seed #${escapeHtml(String(room.config?.seed ?? ''))}.</p></div><div class="preset-row"><button type="button" class="btn" id="mp-review-room-btn">${iconSvg('users', 15)} Invite / Room</button>${rematchBtnHtml}</div></div>${liveNoteHtml}<div class="mp-podium-grid">${podiumCardsHtml}</div><div class="table-scroll"><table class="data-table mp-table"><thead><tr><th>Rank</th><th>Player</th><th>Grade / Archetype</th><th>Annual EBT</th><th>Fill %</th><th>Peak WC</th><th>CO₂e</th><th>Trust</th><th>Balanced Score</th></tr></thead><tbody>${tableRowsHtml}</tbody></table></div></section>`;
+  return `<section class="card mp-championship-card" aria-label="Live Multiplayer Championship Podium"><div class="card-head"><div><h2 class="card-title">${iconSvg('trophy', 18)} Live Championship Podium — Room <span class="mp-mono">${escapeHtml(room.roomCode)}</span></h2><p class="card-subtitle">Head-to-head ${maxMonths}-month boardroom standings across all planners and Shadow OR Optimizer Bot on Seed #${escapeHtml(String(room.config?.seed ?? ''))}.</p></div><div class="preset-row"><button type="button" class="btn" id="mp-review-room-btn">${iconSvg('users', 15)} Invite / Room</button>${rematchBtnHtml}</div></div>${liveNoteHtml}<div class="mp-podium-grid">${podiumCardsHtml}</div><div class="table-scroll"><table class="data-table mp-table"><thead><tr><th>Rank</th><th>Player</th><th>Grade / Archetype</th><th>Annual EBT</th><th>Fill %</th><th>Peak WC</th><th>CO₂e</th><th>Trust</th><th>Balanced Score</th></tr></thead><tbody>${tableRowsHtml}</tbody></table></div></section>`;
 }

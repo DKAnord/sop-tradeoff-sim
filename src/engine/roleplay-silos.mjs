@@ -63,7 +63,9 @@ export function getSeatAllowedKeys(seatId, domainId = 'consumer_goods') {
   if (!seat) return [];
   const extraKeys = seatId === 'portfolio'
     ? (domainId === 'fashion_house' ? ['tailExitPace', 'skuClearancePct'] : ['tailExitPace'])
-    : (domainId === 'fashion_house' && seatId === 'logistics' ? ['proactiveOffloadPct'] : []);
+    : seatId === 'sales'
+      ? ['blindConsensus', 'auditedIds']
+      : (domainId === 'fashion_house' && seatId === 'logistics' ? ['proactiveOffloadPct'] : []);
   return [...seat.ownedKeys, ...extraKeys];
 }
 
@@ -105,7 +107,7 @@ export function pickAiSiloDecision(seatId, game) {
   return mk({ customerPolicy: m % 2 === 0 ? 'fair_share' : 'd2c_cash_first', customerPriorities: { ...DEFAULT_CUSTOMER_PRIORITIES } }, 'prioritize_d2c_cash', 'Splitting allocation across accounts / accelerating fast D2C cash');
 }
 
-const salesAudit = decision => decision.autoDebias ? ['sales_vp', 'ecom_lead', 'ka_dir'] : [];
+const salesAudit = decision => Array.isArray(decision?.auditedIds) ? decision.auditedIds : [];
 
 export function mergeSeatDecisions(game, seatSubmissions = {}, { seatHolders = {} } = {}) {
   const domainId = game?.domainId || 'consumer_goods';
@@ -115,7 +117,7 @@ export function mergeSeatDecisions(game, seatSubmissions = {}, { seatHolders = {
     if (sub && typeof sub === 'object') {
       const raw = sub.patch && typeof sub.patch === 'object' && !Array.isArray(sub.patch) ? sub.patch : sub;
       const patch = sanitizeSeatPatch(seatId, raw, base, arena, shock, domainId);
-      resolved[seatId] = { seatId, patch, rationaleId: String(sub.rationaleId || ''), rationaleText: String(sub.rationaleText || '').slice(0, 72), isAi: Boolean(sub.isAi ?? false), holderName: String(sub.holderName || sub.playerName || hName || 'Player'), playerId: sub.playerId || hMeta?.playerId || null };
+      resolved[seatId] = { seatId, patch, rationaleId: String(sub.rationaleId || ''), rationaleText: String(sub.rationaleText || '').slice(0, 140), isAi: Boolean(sub.isAi ?? false), holderName: String(sub.holderName || sub.playerName || hName || 'Player'), playerId: sub.playerId || hMeta?.playerId || null };
     } else {
       const ai = pickAiSiloDecision(seatId, game);
       resolved[seatId] = { ...ai, patch: sanitizeSeatPatch(seatId, ai.patch, base, arena, shock, domainId), holderName: hName || ai.holderName, playerId: null };
@@ -194,16 +196,14 @@ function buildVisibleMetrics(seatId, preview, game) {
 
 export function buildSiloVisibleSignals(seatId, game, localPatch = {}, { fogActive = true, peerDrafts = {} } = {}) {
   const domainId = game?.domainId || 'consumer_goods', seats = getRoleplaySeatsForDomain(domainId);
-  const seat = seats[seatId] || seats.sales, { shock, arena } = getArenaAndShock(game);
-  // During independent planning, peers cannot affect even an indirect KPI.
-  // During shared planning use precisely the same merge as the month close.
-  const base = getDefaultMonthDecision(game);
-  // A spectator has no local submission. Never replace the actual holder's plan.
-  const inputs = localPatch == null ? peerDrafts : { ...peerDrafts, [seat.id]: localPatch };
-  const shared = fogActive ? null : mergeSeatDecisions(game, inputs);
-  const cleanLocal = shared?.resolvedSeats[seat.id].patch
-    ?? sanitizeSeatPatch(seat.id, localPatch?.patch || localPatch, base, arena, shock, domainId);
-  const preview = previewMonthPlan(game, shared?.mergedDecision || { ...base, ...cleanLocal, auditedIds: salesAudit(cleanLocal) });
+  const seat = seats[seatId] || seats.sales;
+  // During independent planning, peers cannot affect even an indirect KPI, yet
+  // computer-held seats use the same fixed baselines as month close and Shared planning.
+  const fogInputs = localPatch == null ? {} : { [seat.id]: localPatch };
+  const sharedInputs = localPatch == null ? peerDrafts : { ...peerDrafts, [seat.id]: localPatch };
+  const merged = mergeSeatDecisions(game, fogActive ? fogInputs : sharedInputs);
+  const cleanLocal = merged.resolvedSeats[seat.id].patch;
+  const preview = previewMonthPlan(game, merged.mergedDecision);
   const dctx = preview.decisionContext;
   const seatContext = dctx.roleContextBySeat[seat.id];
   return {
@@ -213,7 +213,7 @@ export function buildSiloVisibleSignals(seatId, game, localPatch = {}, { fogActi
     blindSpots: fogActive ? SEAT_IDS.filter(id => id !== seat.id).map(id => ({
       seatId: id, deptLabel: seats[id].shortTitle, question: QUESTIONS[id],
     })) : [],
-    resolvedSeats: shared?.resolvedSeats ?? null,
+    resolvedSeats: fogActive ? null : merged.resolvedSeats,
     seatContext, researchNote: getResearchNote(seatContext.noteId),
     coverBadge: dctx.situation.coverBadge, coverStatus: dctx.situation.coverStatus,
     budgetUnits: dctx.situation.fourNumbers?.budgetUnits, markdownEvaluations: dctx.markdownEvaluations,
@@ -250,7 +250,8 @@ export function summarizeSeatCall(seatId, p, shock, domainId = 'consumer_goods')
 }
 
 export function resolveRoleplayMonth(game, seatSubmissions = {}, { fogActive = true, seatHolders = {} } = {}) {
-  if (game.finished || game.monthIndex >= 12) return { game, monthResult: null, roleplayReport: null };
+  const horizon = game?.horizonMonths === 6 ? 6 : 12;
+  if (game.finished || game.monthIndex >= horizon) return { game, monthResult: null, roleplayReport: null };
   const domainId = game?.domainId || 'consumer_goods', pack = getDomainPack(domainId), seats = getRoleplaySeatsForDomain(domainId);
   const { m, shock, arena } = getArenaAndShock(game);
   const { mergedDecision, resolvedSeats } = mergeSeatDecisions(game, seatSubmissions, { seatHolders });

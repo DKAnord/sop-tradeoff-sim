@@ -56,6 +56,7 @@ export function createIbpCockpit(rootEl, {
     skipRecaps: readSkipRecapsPref(),
     sessionNotice: hasInitChallenge ? `Shared challenge loaded: ${chSc.name} · Seed #${chSeed}.` : '',
     showLaunchMenu: hasInitChallenge ? false : !skipLaunchMenu, launchMode: 'case', launchDepth: initDepth,
+    launchHorizon: initGame.horizonMonths === 6 ? 6 : 12,
     launchDomainId: isFashionScenario(initScenarioId) ? 'fashion_house' : 'consumer_goods',
     launchScenarioId: initScenarioId, launchSeed: initSeed, launchSeedError: '',
     activeLabelPack: initLabelPack || null,
@@ -134,12 +135,14 @@ export function createIbpCockpit(rootEl, {
     render(); scrollToTop();
   }
 
-  function startRun(scenarioId = ui.scenarioId, seed = ui.seed, { clearSaved = true, notice = '' } = {}) {
+  function startRun(scenarioId = ui.scenarioId, seed = ui.seed, { clearSaved = true, notice = '', horizonMonths = ui.launchHorizon } = {}) {
     if (isMpActive()) return;
     const sc = ALL_SCENARIOS.find((s) => s.id === scenarioId) || ALL_SCENARIOS[0], cleanSeed = parseValidSeed(seed) ?? sc.defaultSeed;
+    const cleanHorizon = Number(horizonMonths) === 6 ? 6 : 12;
     if (clearSaved) sessions.clear(sc.id);
     Object.assign(ui, {
-      scenarioId: sc.id, seed: cleanSeed, game: createIbpGame({ scenarioId: sc.id, seed: cleanSeed }),
+      scenarioId: sc.id, seed: cleanSeed, game: createIbpGame({ scenarioId: sc.id, seed: cleanSeed, horizonMonths: cleanHorizon }),
+      launchHorizon: cleanHorizon,
       launchDomainId: isFashionScenario(sc.id) ? 'fashion_house' : 'consumer_goods',
       comparison: {}, conditionId: 'plan', stage: 1, dirty: false, selectedNodeId: null, lastMonthResult: null,
       showMonthClose: false, inspectMonthIdx: null, isHistoricalModal: false, sessionNotice: notice, showLaunchMenu: false,
@@ -182,6 +185,15 @@ export function createIbpCockpit(rootEl, {
     if (showCase) {
       renderCase ??= createBuyingCase(rootEl, {
         onMenu: () => { showCase = false; renderLaunchpad(); scrollToTop(); },
+        onLaunchSolo: ({ scenarioId, seed } = {}) => {
+          showCase = false;
+          startRun(scenarioId || 'fashion_balanced', seed, { clearSaved: true });
+        },
+        onLaunchWorkshop: ({ scenarioId, seed } = {}) => {
+          showCase = false;
+          ui.showLaunchMenu = false;
+          onOpenLobbyFromLaunch?.({ matchType: 'roleplay', scenarioId: scenarioId || 'fashion_balanced', seed, horizonMonths: ui.launchHorizon });
+        },
         getResume: () => {
           const activeId = sessions.getActiveScenarioId();
           const id = (activeId && sessions.hasProgress(activeId)) ? activeId : ALL_SCENARIOS.find((s) => sessions.hasProgress(s.id))?.id;
@@ -195,7 +207,7 @@ export function createIbpCockpit(rootEl, {
     if (!domainScenarios.some((s) => s.id === ui.launchScenarioId)) ui.launchScenarioId = domainScenarios[0].id;
     renderLaunchMenu(rootEl, {
       scenarios: domainScenarios, sessions, selectedDomainId: ui.launchDomainId, activePack: ui.activeLabelPack,
-      selectedMode: ui.launchMode, selectedDepth: ui.launchDepth,
+      selectedMode: ui.launchMode, selectedDepth: ui.launchDepth, selectedHorizon: ui.launchHorizon,
       selectedScenarioId: ui.launchScenarioId, selectedSeed: ui.launchSeed, seedError: ui.launchSeedError,
       onSelectDomain: (domId) => {
         const nextDom = domId === 'fashion_house' ? 'fashion_house' : 'consumer_goods';
@@ -206,6 +218,7 @@ export function createIbpCockpit(rootEl, {
       onOpenPackModal: openPackModal,
       onSelectMode: (m) => { ui.launchMode = m; renderLaunchpad(); },
       onSelectDepth: (d) => { ui.launchDepth = d === 'deep' ? 'deep' : 'simple'; renderLaunchpad(); },
+      onSelectHorizon: (h) => { ui.launchHorizon = Number(h) === 6 ? 6 : 12; renderLaunchpad(); },
       onSelectScenario: (id) => { ui.launchScenarioId = id; ui.launchSeedError = ''; renderLaunchpad(); },
       onSeedChange: (raw, { commit }) => {
         ui.launchSeed = raw;
@@ -228,11 +241,11 @@ export function createIbpCockpit(rootEl, {
         const cleanSeed = parseValidSeed(ui.launchSeed);
         if (cleanSeed === null) { ui.launchSeedError = 'Enter integer 1–99,999.'; renderLaunchpad(); return; }
         if (ui.launchMode === 'roleplay' || ui.launchMode === 'arena') {
-          onOpenLobbyFromLaunch?.({ matchType: ui.launchMode, scenarioId: ui.launchScenarioId, seed: cleanSeed });
+          onOpenLobbyFromLaunch?.({ matchType: ui.launchMode, scenarioId: ui.launchScenarioId, seed: cleanSeed, horizonMonths: ui.launchHorizon });
           return;
         }
         ui.depth = ui.launchDepth === 'deep' ? 'deep' : 'simple';
-        startRun(ui.launchScenarioId, cleanSeed, { clearSaved: true });
+        startRun(ui.launchScenarioId, cleanSeed, { clearSaved: true, horizonMonths: ui.launchHorizon });
       },
     });
   }
@@ -326,10 +339,12 @@ export function createIbpCockpit(rootEl, {
     syncModal();
   }
 
-  function enterMpMatch({ scenarioId, seed, targetMonth = 0, forceSimple = false, initialGame = null } = {}) {
+  function enterMpMatch({ scenarioId, seed, horizonMonths = 12, targetMonth = 0, forceSimple = false, initialGame = null } = {}) {
     const sc = ALL_SCENARIOS.find((s) => s.id === scenarioId) || ALL_SCENARIOS[0], cleanSeed = parseValidSeed(seed) ?? sc.defaultSeed;
-    let g = initialGame || createIbpGame({ scenarioId: sc.id, seed: cleanSeed });
-    while (!initialGame && g.monthIndex < Math.min(12, Math.max(0, Number(targetMonth) || 0)) && !g.finished) g = commitIbpMonth(g, getDefaultMonthDecision(g)).game;
+    const cleanHorizon = Number(horizonMonths) === 6 ? 6 : 12;
+    let g = initialGame || createIbpGame({ scenarioId: sc.id, seed: cleanSeed, horizonMonths: cleanHorizon });
+    const maxMonths = g.horizonMonths === 6 ? 6 : 12;
+    while (!initialGame && g.monthIndex < Math.min(maxMonths, Math.max(0, Number(targetMonth) || 0)) && !g.finished) g = commitIbpMonth(g, getDefaultMonthDecision(g)).game;
     Object.assign(ui, {
       scenarioId: sc.id, seed: cleanSeed, game: g, depth: forceSimple ? 'simple' : ui.depth,
       launchDomainId: isFashionScenario(sc.id) ? 'fashion_house' : 'consumer_goods',

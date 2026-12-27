@@ -178,7 +178,7 @@ export function renderTrajectoryChart(container, monthly, titleLabel = 'Your Pla
   const [cashMin, cashMax] = paddedExtent(monthly.map((m) => m.cashEur), 0.18);
   const syUnits = linearScale(0, maxUnits * 1.12, pad.top + plotH, pad.top);
   const syCash = linearScale(cashMin, cashMax, pad.top + plotH, pad.top);
-  const bandW = plotW / 12, barW = Math.min(24, bandW * 0.54);
+  const bandW = plotW / Math.max(1, monthly.length || 12), barW = Math.min(24, bandW * 0.54);
 
   let gridSvg = '';
   for (let i = 0; i <= 4; i += 1) {

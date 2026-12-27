@@ -16,8 +16,23 @@ import { patchRoleplayTelemetry, renderRoleplayWorkbench } from './roleplay-work
 const PERSISTENT_KEYS = new Set([
   'tailCutPct', 'tailExitPace', 'npiGate', 'prepackRatio', 'customerPolicy',
   'customerPriorities', 'autoDebias', 'salesWeightPct', 'airChasePct',
-  'proactiveOffloadPct', 'skuClearancePct',
+  'proactiveOffloadPct', 'skuClearancePct', 'blindConsensus',
 ]);
+const LAST_RUN_KEY = 'chaincraft_rp_last_run_v1';
+function loadLastFinishedRun() {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(LAST_RUN_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+function saveLastFinishedRun(val) {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    if (val) sessionStorage.setItem(LAST_RUN_KEY, JSON.stringify(val));
+    else sessionStorage.removeItem(LAST_RUN_KEY);
+  } catch { /* ignore private-browsing / Node storage errors */ }
+}
 // Keep continuous slider edits below the relay budget (30 messages per 5s).
 const DRAFT_THROTTLE_MS = 250;
 const emptySeatMap = () => ({ portfolio: {}, sales: {}, operations: {}, logistics: {}, customer: {} });
@@ -69,7 +84,9 @@ export function createRoleplayController({
   let soloTouchedSeats = new Set(), soloPlayedSeats = new Set(), optimisticLocked = new Set();
   const pendingDrafts = new Map(), sharedSeats = new Set();
   let autoSubmittedMonth = -1, draftTimer = 0, lastRenderSig = '', submissionError = '';
-  let lastFinishedRun = null;
+  let lastFinishedRun = loadLastFinishedRun();
+  let mpFogOverrideUsed = false;
+  const setLastFinishedRun = (val) => { lastFinishedRun = val; saveLastFinishedRun(val); };
   const oppositeFogMode = (mode) => (mode === 'integrated' ? 'siloed' : 'integrated');
 
   const clearDraftTimer = () => { if (draftTimer) { clearTimeout(draftTimer); draftTimer = 0; } pendingDrafts.clear(); };
@@ -134,6 +151,7 @@ export function createRoleplayController({
     draftMonthIdx = -1; seatDrafts = emptySeatMap(); carryBySeat = emptySeatMap();
     soloTouchedSeats.clear(); soloPlayedSeats = new Set([activeSeatId]);
     optimisticLocked.clear(); autoSubmittedMonth = -1; lastRenderSig = ''; submissionError = '';
+    mpFogOverrideUsed = false;
   }
 
   // Publish every held role on entry to a shared round, including unchanged
@@ -185,18 +203,20 @@ export function createRoleplayController({
     return seatDrafts[sid];
   }
 
-  function startSoloMatch({ scenarioId, seed, fogMode = 'siloed', initialSeatId = 'sales' } = {}) {
+  function startSoloMatch({ scenarioId, seed, fogMode = 'siloed', initialSeatId = 'sales', horizonMonths = 12 } = {}) {
     const sc = ALL_SCENARIOS.find((s) => s.id === scenarioId) || ALL_SCENARIOS[0];
     const cleanSeed = parseValidSeed(seed) ?? sc.defaultSeed;
     const seatId = SEAT_IDS.includes(initialSeatId) ? initialSeatId : 'sales';
+    const cleanHorizon = Number(horizonMonths) === 6 ? 6 : 12;
     cockpit.backupSoloSession();
     soloRp = {
-      scenarioId: sc.id, seed: cleanSeed, fogOverride: null, primarySeatId: seatId,
+      scenarioId: sc.id, seed: cleanSeed, fogOverride: null, fogOverrideUsed: false, primarySeatId: seatId,
+      horizonMonths: cleanHorizon,
       fogMode: ['workshop_arc', 'siloed', 'integrated'].includes(fogMode) ? fogMode : 'siloed',
     };
     resetMatchState(seatId);
     closeModal?.(); syncRules?.(); setAppMode?.('game');
-    cockpit.enterMpMatch({ scenarioId: sc.id, seed: cleanSeed, targetMonth: 0, forceSimple: false });
+    cockpit.enterMpMatch({ scenarioId: sc.id, seed: cleanSeed, horizonMonths: cleanHorizon, targetMonth: 0, forceSimple: false });
     syncTopbar?.();
   }
 
@@ -218,9 +238,10 @@ export function createRoleplayController({
     resetMatchState(getMpSelfSeats(room, selfId)[0] || 'sales');
     if (!(targetMonth > 0)) return null;
     const cfg = room?.config || {}, sc = ALL_SCENARIOS.find((s) => s.id === cfg.scenarioId) || ALL_SCENARIOS[0];
-    let g = createIbpGame({ scenarioId: sc.id, seed: parseValidSeed(cfg.seed) ?? sc.defaultSeed });
+    const cleanHorizon = Number(cfg.horizonMonths) === 6 ? 6 : 12;
+    let g = createIbpGame({ scenarioId: sc.id, seed: parseValidSeed(cfg.seed) ?? sc.defaultSeed, horizonMonths: cleanHorizon });
     activeDomainId = g.domainId;
-    while (g.monthIndex < Math.min(12, Math.max(0, Number(targetMonth) || 0)) && !g.finished) {
+    while (g.monthIndex < Math.min(cleanHorizon, Math.max(0, Number(targetMonth) || 0)) && !g.finished) {
       const turn = room.roleHistory[g.monthIndex];
       g = resolveRoleplayMonth(g, turn.patches, { fogActive: turn.fogWasActive }).game;
       for (const [id, patch] of Object.entries(turn.patches)) recordPersistentCarry(id, patch);
@@ -359,8 +380,8 @@ export function createRoleplayController({
       },
       onLockSeat: (payload) => handleLockSeat(payload, ui.game),
       onToggleFog: (nextOverride) => {
-        if (isSolo) { soloRp.fogOverride = nextOverride; cockpit.rerender(); }
-        else if (st.isHost) mpClient.toggleFog(nextOverride);
+        if (isSolo) { soloRp.fogOverride = nextOverride; soloRp.fogOverrideUsed = true; cockpit.rerender(); }
+        else if (st.isHost) { mpFogOverrideUsed = true; mpClient.toggleFog(nextOverride); }
       },
       onOpenLobby: () => openModal?.({ tab: 'host', matchType: 'roleplay' }),
       onForceReveal: () => {
@@ -376,14 +397,14 @@ export function createRoleplayController({
   }
 
   const getLobbyDraftConfig = () => (soloRp ? {
-    matchType: 'roleplay', scenarioId: soloRp.scenarioId, seed: soloRp.seed, fogMode: soloRp.fogMode, initialSeatId: activeSeatId,
+    matchType: 'roleplay', scenarioId: soloRp.scenarioId, seed: soloRp.seed, fogMode: soloRp.fogMode, horizonMonths: soloRp.horizonMonths || 12, initialSeatId: activeSeatId,
   } : null);
 
   function getReviewProps(inMpMatch) {
     const info = cockpit.getRunInfo();
     const g = info.game;
-    const summarizeRun = (scenarioId, seed, fogMode) => ({
-      scenarioId, seed, fogMode,
+    const summarizeRun = (scenarioId, seed, fogMode, fogOverrideUsed = false, horizonMonths = 12) => ({
+      scenarioId, seed, fogMode, fogOverrideUsed: Boolean(fogOverrideUsed), horizonMonths,
       companyEbtEur: g?.roleplaySummary?.companyEbtEur ?? g?.review?.player?.ebtEur ?? 0,
       serviceLevelPct: g?.review?.player?.serviceLevelPct ?? 0,
       peakWorkingCapitalEur: g?.review?.player?.peakWorkingCapitalEur ?? 0,
@@ -392,37 +413,40 @@ export function createRoleplayController({
       const domScenarios = getScenariosForDomain(soloRp.scenarioId);
       const nextSc = domScenarios[(domScenarios.findIndex((s) => s.id === soloRp.scenarioId) + 1) % domScenarios.length];
       const nextSeat = SEAT_IDS[(SEAT_IDS.indexOf(activeSeatId) + 1) % SEAT_IDS.length];
-      const currentRunSummary = summarizeRun(soloRp.scenarioId, soloRp.seed, soloRp.fogMode);
+      const fogUsed = Boolean(soloRp.fogOverrideUsed);
+      const currentRunSummary = summarizeRun(soloRp.scenarioId, soloRp.seed, soloRp.fogMode, fogUsed, soloRp.horizonMonths || 12);
       const nextFogMode = oppositeFogMode(soloRp.fogMode);
       const sameSeedComparison = (
         lastFinishedRun
         && lastFinishedRun.scenarioId === currentRunSummary.scenarioId
         && lastFinishedRun.seed === currentRunSummary.seed
+        && (lastFinishedRun.horizonMonths || 12) === currentRunSummary.horizonMonths
         && lastFinishedRun.fogMode !== currentRunSummary.fogMode
       ) ? { previous: lastFinishedRun, current: currentRunSummary } : null;
       return {
         rpSelfSeatIds: [...soloPlayedSeats],
+        rpFogOverrideUsed: fogUsed,
         rpSameSeedComparison: sameSeedComparison,
         rpReplayOppositeLabel: nextFogMode === 'integrated' ? 'Replay same seed (Shared plans)' : 'Replay same seed (Independent)',
         onRpReplayOpposite: () => {
-          lastFinishedRun = currentRunSummary;
+          setLastFinishedRun(currentRunSummary);
           startSoloMatch({ ...soloRp, fogMode: nextFogMode, initialSeatId: activeSeatId });
         },
         onRpExit: () => exitSoloMatch({ restoreBackup: true }),
         onRpRematch: () => {
-          lastFinishedRun = currentRunSummary;
+          setLastFinishedRun(currentRunSummary);
           startSoloMatch({ ...soloRp, seed: rollFreshRunSeed(soloRp.seed), initialSeatId: nextSeat });
         },
         onNewRun: () => {
-          lastFinishedRun = currentRunSummary;
+          setLastFinishedRun(currentRunSummary);
           startSoloMatch({ ...soloRp, seed: rollFreshRunSeed(soloRp.seed), initialSeatId: activeSeatId });
         },
         onReplay: () => {
-          lastFinishedRun = currentRunSummary;
+          setLastFinishedRun(currentRunSummary);
           startSoloMatch({ ...soloRp, initialSeatId: activeSeatId });
         },
         onSwitchScenario: () => {
-          lastFinishedRun = currentRunSummary;
+          setLastFinishedRun(currentRunSummary);
           startSoloMatch({ ...soloRp, scenarioId: nextSc.id, seed: rollFreshRunSeed(nextSc.defaultSeed), initialSeatId: activeSeatId });
         },
       };
@@ -431,34 +455,38 @@ export function createRoleplayController({
     const st = mpClient.getState(), cfg = st.room?.config || {};
     const curSeed = info.seed || cfg.seed || 2026;
     const curFog = cfg.fogMode || 'workshop_arc';
-    const currentRunSummary = summarizeRun(cfg.scenarioId, curSeed, curFog);
+    const curHorizon = Number(cfg.horizonMonths) === 6 ? 6 : 12;
+    const fogUsed = Boolean(mpFogOverrideUsed || cfg.fogOverride != null);
+    const currentRunSummary = summarizeRun(cfg.scenarioId, curSeed, curFog, fogUsed, curHorizon);
     const nextFogMode = oppositeFogMode(curFog);
     const sameSeedComparison = (
       lastFinishedRun
       && lastFinishedRun.scenarioId === currentRunSummary.scenarioId
       && lastFinishedRun.seed === currentRunSummary.seed
+      && (lastFinishedRun.horizonMonths || 12) === currentRunSummary.horizonMonths
       && lastFinishedRun.fogMode !== currentRunSummary.fogMode
     ) ? { previous: lastFinishedRun, current: currentRunSummary } : null;
     return {
       mpRoom: st.room, mpSelfId: st.playerId, mpIsHost: st.isHost, onMpOpenRoom: () => openModal?.(),
       rpSelfSeatIds: getMpSelfSeats(st.room, st.playerId),
+      rpFogOverrideUsed: fogUsed,
       rpSameSeedComparison: sameSeedComparison,
       rpReplayOppositeLabel: nextFogMode === 'integrated' ? 'Replay same seed (Shared plans)' : 'Replay same seed (Independent)',
       onRpReplayOpposite: () => {
         if (!st.isHost) { openModal?.(); return; }
-        lastFinishedRun = currentRunSummary;
+        setLastFinishedRun(currentRunSummary);
         mpClient.rematch({
           matchType: 'roleplay', fogMode: nextFogMode, fogOverride: null, scenarioId: cfg.scenarioId,
-          seed: curSeed, paceMode: 'sync', timerSec: cfg.timerSec,
+          seed: curSeed, horizonMonths: curHorizon, paceMode: 'sync', timerSec: cfg.timerSec,
         });
       },
       onRpExit: () => leaveRoom?.(),
       onRpRematch: () => {
         if (!st.isHost) { openModal?.(); return; }
-        lastFinishedRun = currentRunSummary;
+        setLastFinishedRun(currentRunSummary);
         mpClient.rematch({
           matchType: 'roleplay', fogMode: cfg.fogMode, scenarioId: cfg.scenarioId,
-          seed: rollFreshRunSeed(curSeed), paceMode: 'sync', timerSec: cfg.timerSec,
+          seed: rollFreshRunSeed(curSeed), horizonMonths: curHorizon, paceMode: 'sync', timerSec: cfg.timerSec,
         });
       },
     };
@@ -467,6 +495,6 @@ export function createRoleplayController({
   return {
     isSoloActive, isMultiplayerRoleplay, isActive, startSoloMatch, exitSoloMatch, swapSoloSeat,
     enterMultiplayerRoom, handleRoleMonthRevealed, autoLockExpiredTurn, onRoomStateUpdated,
-    renderWorkbench, getLobbyDraftConfig, getReviewProps, reset: () => { soloRp = null; lastFinishedRun = null; resetMatchState('sales'); },
+    renderWorkbench, getLobbyDraftConfig, getReviewProps, reset: () => { soloRp = null; setLastFinishedRun(null); resetMatchState('sales'); },
   };
 }

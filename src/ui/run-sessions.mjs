@@ -178,7 +178,8 @@ function buildRiskRadarPillHtml(game) {
 }
 
 export function buildMonthTrackHtml(game) {
-  const names = game?.monthNames || MONTH_NAMES;
+  const horizon = game?.horizonMonths === 6 ? 6 : 12;
+  const names = (game?.monthNames || MONTH_NAMES).slice(0, horizon);
   const isFashion = game?.domainId === 'fashion_house';
   const pips = names.map((label, idx) => {
     const isGate = isFashion ? (idx === 5 || idx === 11) : (idx === 10 || idx === 11);
@@ -207,7 +208,7 @@ export function buildMonthTrackHtml(game) {
     <span class="legend-chip term-tap" data-term="clearance_gate" role="button" tabindex="0"><span class="legend-swatch is-gate"></span>${isFashion ? 'Jan/Jul 140k Clearance Gate' : 'Nov–Dec Peak Close Gate'}</span>
     <span class="legend-chip term-tap" data-term="high_risk_month" role="button" tabindex="0"><span class="legend-swatch is-risk"></span>High Disruption Risk</span>
   </div>`;
-  return `<div class="month-track" aria-label="12 month progress">${pips}</div>${legendHtml}`;
+  return `<div class="month-track" aria-label="${horizon} month progress">${pips}</div>${legendHtml}`;
 }
 
 export function buildShockBannerHtml(shock, activeOptId) {
@@ -348,6 +349,7 @@ function compactGame(slot) {
     scenarioId: slot.scenarioId,
     seed: slot.seed,
     domainId: g.domainId || 'consumer_goods',
+    horizonMonths: g.horizonMonths === 6 ? 6 : 12,
     monthIndex: g.monthIndex,
     finished: Boolean(g.finished),
     historyByFamily: g.historyByFamily,
@@ -361,7 +363,7 @@ function compactGame(slot) {
 
 function rehydrateGame(compact) {
   if (!compact || typeof compact !== 'object' || !compact.scenarioId || !compact.human || !compact.bot) return null;
-  const base = createIbpGame({ scenarioId: compact.scenarioId, seed: compact.seed, domainId: compact.domainId });
+  const base = createIbpGame({ scenarioId: compact.scenarioId, seed: compact.seed, domainId: compact.domainId, horizonMonths: compact.horizonMonths === 6 ? 6 : 12 });
   return {
     ...base,
     monthIndex: compact.monthIndex,

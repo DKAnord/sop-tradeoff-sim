@@ -284,7 +284,9 @@ export function renderSupplyGraph(container, graph, options = {}) {
   const oneBased = isOneBasedTiers(hubNodes);
   const hasResolvedFill = resolvedFillPct !== null && resolvedFillPct !== undefined && Number.isFinite(Number(resolvedFillPct));
   const clampedFill = hasResolvedFill ? Math.max(0, Math.min(100, Math.round(Number(resolvedFillPct)))) : null;
-  const nodes = hasResolvedFill
+  const channelNodes = hubNodes.filter((n) => isChannelNode(n, oneBased));
+  const channelsDiffer = new Set(channelNodes.map((n) => Math.round(Number(n.utilPct) || 0))).size > 1;
+  const nodes = hasResolvedFill && !channelsDiffer
     ? hubNodes.map((n) => {
       if (!isChannelNode(n, oneBased)) return n;
       const st = clampedFill < 90 ? 'red' : clampedFill < 96 ? 'amber' : 'ok';

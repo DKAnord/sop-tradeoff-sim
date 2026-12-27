@@ -209,7 +209,11 @@ export function renderPortfolioStage(host, { game, comparison, decision }) {
     })}
     ${field('New product launch', 'npiGate', decision.npiGate, LAUNCHES, launch[2])}
     ${fashion ? range('s1-clearance', 'skuClearancePct', 'Clear slow stock', decision.skuClearancePct, {
-      max: 50, step: 5, hint: `${formatUnits(m.proactiveClearedUnits)} units cleared at a discount. ${formatUnits(m.nonMoverEndUnits)} slow units remain in storage.`,
+      max: 50, step: 5, hint: (() => {
+        const flow = comparison.after.fashionFlow;
+        const unitLoss = flow?.clearanceUnitLossEur ? ` · ${escapeHtml(flow.clearanceTierLabel || '')} (${formatEur(flow.clearanceUnitLossEur, 2)}/u loss, ${formatEur(flow.proactiveClearanceLossEur || 0)} total)` : '';
+        return `${formatUnits(m.proactiveClearedUnits)} units cleared at a discount${unitLoss}. ${formatUnits(m.nonMoverEndUnits)} slow units remain in storage.`;
+      })(),
     }) : ''}
     ${more('range-settings', 'Exit timing and packing',
       field('Sell down newly retired products over', 'tailExitPace', pace.id,
@@ -319,6 +323,7 @@ export function renderForecastStage(host, { game, preview, decision, stage2Horiz
     <div class="forecast-row option-heading"><span>Model</span><span>Error</span><span>Bias</span><span>${escapeHtml(preview.monthLabel)} units</span></div>
     ${arena.models.map(row).join('')}
     <p class="selection-note">The model’s 80% range for ${escapeHtml(fullMonth(preview.monthLabel))} runs from <strong>${formatUnits(selected.p10Total)}</strong> to <strong>${formatUnits(selected.p90Total)}</strong> units.</p>
+    ${arena.valueSignFlipNote ? `<p class="selection-note">${escapeHtml(arena.valueSignFlipNote)}</p>` : ''}
     ${more('forecast-method', 'How to compare the models',
       `<div class="eval-settings">
         ${choices('Forecast horizon', 'stage2Horizon', stage2Horizon, [['lag1', 'One month'], ['cum', `${arena.horizonMonths} months`]])}
@@ -374,12 +379,15 @@ export function renderSalesStage(host, { preview, decision: d, labelPack, onDeci
     comparison.marketUnits ? 'Both plans face the same market. Raising the forecast can increase orders without changing demand. <button class="text-btn" type="button" data-condition="plan">End test</button>'
       : 'A higher sales forecast can make a plan look more profitable. <button class="text-btn" type="button" data-condition="base">Test both plans against the same demand.</button>')}
     <div id="sales-comparison">${forecastBars(preview, d.autoDebias)}</div>
+    ${c.touchlessFamilies?.length || c.exceptionFamilies?.length
+      ? `<p class="selection-note">Touchless families: ${escapeHtml((c.touchlessFamilies || []).join(', ') || 'none')} · Exceptions: ${escapeHtml((c.exceptionFamilies || []).join(', ') || 'none')}.</p>`
+      : ''}
     ${range('s3-global-weight', 'salesWeightPct', 'Sales weight', d.salesWeightPct, {
       step: 5, hint: overrides ? 'Changing this weight resets the product overrides.' : 'At 0% the model sets the plan. At 100% Sales sets it.',
     })}
     ${check('s3-autodebias', 'autoDebias', d.autoDebias, 'Adjust estimates for past sales bias')}
     ${more('sales-evidence', 'Check the evidence by product',
-      `<p>Review the three estimates and adjust their weights independently. Checking evidence also refines the bias adjustment.</p>${evidence}`,
+      `<p>Review the three estimates and adjust their weights independently. 1 free evidence check per cycle; €4,500 per additional check${c.auditFeeEur ? ` (current fee: ${formatEur(c.auditFeeEur)})` : ''}.</p>${evidence}`,
       overrides ? `${overrides} custom weights · audit` : 'Per-family weights & audit')}
     ${more('sales-price', 'Selling price', field('Discount', 'markdownAction', d.markdownAction,
       Object.values(MARKDOWN_ACTIONS).map(m => [m.id, m.label]),
@@ -453,10 +461,16 @@ export function renderReconcileStage(host, ctx) {
         ['Net revenue', formatEur(m.revenueEur)],
         ['Gross margin after product cost', formatEur(m.profitLines.sales)],
         ['Profit before tax', formatEur(m.ebtEur)],
+        ['Δ Working capital', formatSignedExactEur(m.wcDeltaEur || 0)],
         ['Free cash flow', formatEur(m.freeCashFlowEur)],
+        ['Ending cash', formatEur(m.cashEur || 0)],
       ]), formatSignedExactEur(m.ebtEur - before.projectedMetrics.ebtEur))}
     ${more('review-budget', 'Forecast vs budget', '<div id="s6-pvm-bridge"></div>' +
-      table(['Team', 'View at forecast demand'], debate.personas.map(p => [names[p.role], escapeHtml(p.headline)])),
+      table(['Team', 'Stance', 'View & concern at forecast demand'], debate.personas.map(p => [
+        names[p.role],
+        `<span class="badge ${p.stance === 'approve' ? 'badge-good' : p.stance === 'block' ? 'badge-risk' : 'badge-warn'}">${escapeHtml(p.stance)}</span>`,
+        `<strong>${escapeHtml(p.headline)}</strong> · ${escapeHtml(p.concern || '')}`,
+      ])),
       'PVM waterfall & team views')}
     ${more('review-alternatives', 'Try a different plan',
       '<p>Pin the draft first to keep a copy. Selecting an alternative replaces decisions across teams. The figures below use each proposal’s own forecast.</p>' +

@@ -163,7 +163,9 @@ test('ENG-4: Shortage DSO WACC not double-counted, topBottleneck post-mortem att
   const pD2c = previewMonthPlan(g, { customerPolicy: 'd2c_cash_first' });
   assert.ok(pD2c.customerAllocation.shortageUnits > 0);
   assert.ok(pD2c.projectedMetrics.workingCapitalEur < pFair.projectedMetrics.workingCapitalEur);
-  assert.equal(pD2c.projectedMetrics.holdingEur, pFair.projectedMetrics.holdingEur);
+  assert.ok(pD2c.projectedMetrics.holdingEur < pFair.projectedMetrics.holdingEur);
+  const expectedArWaccDelta = Math.round((pFair.projectedMetrics.workingCapitalEur - pD2c.projectedMetrics.workingCapitalEur) * (0.085 / 12));
+  assert.ok(Math.abs((pFair.projectedMetrics.holdingEur - pD2c.projectedMetrics.holdingEur) - expectedArWaccDelta) <= 1);
   assert.equal(pD2c.bridge.residualEur, 0);
 
   const dm = buildDecisionPostMortem({
@@ -185,7 +187,7 @@ test('ENG-4: Shortage DSO WACC not double-counted, topBottleneck post-mortem att
   }
   const simpleRev = evaluateIbpGame(simpleGame);
   const coaching = buildIbpCoaching(simpleRev.player, simpleRev.bot, simpleRev.monthlyLog, simpleRev.decisionLog, simpleRev.vintageSummary);
-  assert.ok(coaching.some((c) => /Go Deeper: 6-Stage IBP/i.test(c) && /12–20%/.test(c) && /Pocket-Margin LP/i.test(c)));
+  assert.ok(coaching.some((c) => /Detailed view/i.test(c) && /12–20%/.test(c) && /Pocket-Margin LP/i.test(c)));
 });
 
 test('ENG-5: Smooth Sandbox Material Quota 75–115%, €105->€130 tariff copy & SAF-aware hints', () => {
@@ -259,7 +261,8 @@ test('ENG-6: Q4 Defer Supplier Tail trims pipeline with exact conservation & Red
   for (let m = 0; m < 2; m += 1) gRed = commitIbpMonth(gRed, getDefaultMonthDecision(gRed)).game;
   const pBridge = previewMonthPlan(gRed, { shockOptionId: 'air_bridge', opsResponseId: null });
   const c = pBridge.constraints;
-  const expectedFreight = Math.round(c.oceanUnits * 0.85 + c.totalAirUnits * 6.15 + c.nearshoreUnits * 2.40);
+  const bunkerMult = Number(c.oceanDistanceDelta || 0) > 0 ? 1 + (Number(c.oceanDistanceDelta) / 18_500) * 0.45 : 1.0;
+  const expectedFreight = Math.round(c.oceanUnits * 0.85 * bunkerMult + c.totalAirUnits * 6.15 + c.nearshoreUnits * 2.40);
   assert.equal(pBridge.projectedMetrics.freightEur, expectedFreight);
   assert.equal(pBridge.bridge.residualEur, 0);
 });

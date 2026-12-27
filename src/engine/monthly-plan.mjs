@@ -51,6 +51,7 @@ export function evalStagePreview(game, actor, arena, shock, rawDecision, include
     actor, monthIdx: game.monthIndex, decision, consensusByFamily: baseConsensus.consensusByFamily,
     vintageConsensusUnits: baseConsensus.totalConsensusUnits, shock, shockFx, effLead, effCarbon, effAirScale, portfolio,
     horizonRmseUnits, domainId, weatherProfile: game.weatherProfile, labelPack: game.labelPack || null,
+    auditFeeEur: baseConsensus.auditFeeEur || 0,
   };
   const evaluated = evaluatePlanPhysics({
     ...physArgs, opsResponseId: decision.opsResponseId, skipPushbackOptions: !includeDebate, skipGraph: !includeDebate,
@@ -84,13 +85,14 @@ export function evalStagePreview(game, actor, arena, shock, rawDecision, include
 
 export function settleMonthPlan(game, actor, shock, plan, test = null) {
   const { monthIndex: m, domainId } = game;
-  const { decision, constraints, portfolio, multiConstraints, shockFx } = plan;
+  const { decision, constraints, portfolio, multiConstraints, shockFx, consensus } = plan;
   const actualByFam = resolveRealizedDemand({ rawActualByFam: test?.market ?? game.actualByFamily[m], portfolio });
   const effShockFx = resolveEffectiveShockFx(actor, shockFx);
   // The committed capacity limits stay fixed when the actual demand is revealed.
   const { projectedMetrics: realized, customerAllocation: realizedCustomerAlloc, fashionFlow } = settleSupplyWindow({
     actor, monthIdx: m, demandByFamily: actualByFam, dispatchLimit: test?.dispatchLimit, decision, constraints, portfolio, multiConstraints,
     shockFx: effShockFx, shockObj: buildEffectiveShock(shock, effShockFx), domainId, weatherProfile: game.weatherProfile,
+    auditFeeEur: consensus?.auditFeeEur || 0,
   });
   return { actualByFam, realized, realizedCustomerAlloc, fashionFlow };
 }

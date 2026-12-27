@@ -6,7 +6,7 @@ import { profitBridge } from './profit-bridge.mjs';
 
 const steps = ['Sales forecast', 'Team review', 'Results'];
 const advance = label => `<button type="button" class="btn btn-primary case-next" data-case="next">${label} ${iconSvg('arrowRight', 20)}</button>`;
-const euros = ['profit', 'capital', 'handling', 'plan'];
+const euros = ['profit', 'capital', 'handling', 'plan', 'fcf', 'wcDelta', 'cash'];
 const number = (key, value) => euros.includes(key) ? formatEur(value)
   : key === 'hub' || key === 'service' ? formatPct(value, key === 'hub' ? 1 : 2) : formatUnits(value);
 
@@ -63,17 +63,26 @@ function projection(first, plan) {
   const impact = plan.ordered - first.ordered;
   return `${comparison(first, plan, {
     forecast: 'Forecast units', ordered: 'Units to order', hub: 'Automated hub load',
-    handling: 'Overflow handling', capital: 'Working capital',
+    handling: 'Overflow handling', capital: 'Working capital', fcf: 'Free cash flow',
   }, 'August projection')}
   <p class="case-annotation">${impact ? `Buying would order <strong>${formatUnits(Math.abs(impact))} ${impact > 0 ? 'more' : 'fewer'} units</strong>.` : 'The order quantity is unchanged.'}
     ${change ? `Projected profit changes by <strong>${formatSignedExactEur(change)}</strong>.` : 'Projected profit is unchanged.'}
     Each plan assumes its own forecast comes true.</p>`;
 }
 
+function colleagueFacts(first, season) {
+  return `<div class="case-facts" role="region" aria-label="What each department sees">
+    <div class="card"><strong>Sales &amp; Buying</strong><p>Forecasts ${formatUnits(first.forecast)} units (Model ${formatUnits(first.model)} vs Sales ${formatUnits(first.sales)}).</p></div>
+    <div class="card"><strong>Logistics</strong><p>Automated hub sits at ${formatPct(first.hub, 1)}; proactive manual routing costs €1.65/u extra vs €2.75/u reactive overflow.</p></div>
+    <div class="card"><strong>Finance &amp; Merch</strong><p>Holds ${formatUnits(season.slowStock)} slow units. Working capital is ${formatEur(first.capital)} · August FCF ${formatEur(first.fcf)}.</p></div>
+  </div>`;
+}
+
 function teamReview(first, plan, draft, season, note) {
   return `<header class="case-caption">
     <h1>Can we deliver the plan?</h1>
     <p class="case-lead">Sales wants stock for the wholesale peak. The original plan puts the automated hub at ${formatPct(first.hub)} of capacity. What should the team change?</p>
+    ${colleagueFacts(first, season)}
   </header>
   <div class="case-columns">
     <section class="case-controls">
@@ -101,7 +110,7 @@ function teamReview(first, plan, draft, season, note) {
     <aside class="case-projection">
       <div id="case-metrics" aria-live="polite">${projection(first, plan)}</div>
       <div class="case-preset">
-        <button type="button" class="text-btn" data-case="example">Try 40% sales and 15% manual routing</button>
+        <button type="button" class="text-btn" data-case="example">Compare with a lower-risk mix</button>
         <button type="button" class="text-btn" data-case="reset">Reset</button>
       </div>
       ${advance('Reveal both outcomes')}
@@ -205,6 +214,7 @@ function results({ before, after, isolated }, period, season, first, draft, note
           ? { opening: 'Opening stock', sellable: 'Sellable units', capacity: 'Shipping capacity' } : {}),
         demand: 'Demand (units)', unfilled: 'Unfilled units', service: 'Service level',
         closing: 'Closing stock', capital: year ? 'Peak working capital' : 'Working capital',
+        fcf: 'Free cash flow', cash: 'Ending cash',
       }, month)}
     </section>
     <section>
@@ -221,12 +231,14 @@ function results({ before, after, isolated }, period, season, first, draft, note
     ${note ? `<p class="case-memo">${escapeHtml(note)}</p>` : ''}
   </div>
   <div class="case-actions">
+    <button class="btn btn-primary" type="button" data-case="launch-solo">Continue in Individual simulation ${iconSvg('arrowRight', 16)}</button>
+    <button class="btn" type="button" data-case="launch-workshop">Run as Team workshop ${iconSvg('arrowRight', 16)}</button>
     <button class="btn" type="button" data-case="print">Print decision record</button>
     <button class="btn" type="button" data-case="restart">Start again</button>
   </div>`;
 }
 
-export function createBuyingCase(root, { onMenu, getResume }) {
+export function createBuyingCase(root, { onMenu, getResume, onLaunchSolo, onLaunchWorkshop }) {
   const opening = prepareCase();
   const initial = () => ({ salesWeightPct: 75, proactiveOffloadPct: 0, skuClearancePct: 0 });
   let stage = 0, first = initial(), draft = { ...first }, note = '';
@@ -284,6 +296,8 @@ export function createBuyingCase(root, { onMenu, getResume }) {
     const { case: action, choice, value, period: selected, season: scenario } = button.dataset;
     if (action === 'menu') return onMenu();
     if (action === 'resume') return getResume()?.();
+    if (action === 'launch-solo') return onLaunchSolo?.({ scenarioId: season.scenarioId, seed: season.seed });
+    if (action === 'launch-workshop') return onLaunchWorkshop?.({ scenarioId: season.scenarioId, seed: season.seed });
     if (action === 'print') return window.print();
     if (choice) draft[choice] = Number(value);
     const target = button.dataset.jump || selected;
@@ -294,7 +308,7 @@ export function createBuyingCase(root, { onMenu, getResume }) {
       stage++;
     }
     if (stage === 2 && (action === 'next' || scenario)) {
-      season = scenario ? prepareCase(scenario) : season;
+      season = scenario ? prepareCase(scenario, { seed: opening.seed }) : season;
       branches = season.compare(first, draft);
     }
     if (action === 'back') {

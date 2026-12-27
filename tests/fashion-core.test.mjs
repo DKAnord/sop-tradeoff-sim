@@ -85,8 +85,8 @@ test('fashion-physics handling cost multipliers match 4.0x proactive and 1.5x (6
   assert.equal(AUTO_RENT_PER_UNIT_MO, 0.10);
   assert.ok(Math.abs(MANUAL_RENT_PER_UNIT_MO - AUTO_RENT_PER_UNIT_MO - 0.24) < 1e-9);
   assert.equal(MANUAL_OVERFLOW_SURCHARGE_EUR, 0.35);
-  assert.equal(PROACTIVE_CLEARANCE_COGS_MULT, 0.38);
-  assert.equal(FORCED_LIQ_COGS_MULT, 0.72);
+  assert.equal(PROACTIVE_CLEARANCE_COGS_MULT, 0.3514);
+  assert.equal(FORCED_LIQ_COGS_MULT, 0.86);
 });
 
 test('evaluateFashionFlow distinguishes AW wave-speed bind vs SS non-mover space bind and late-arrival cliff', () => {
@@ -379,9 +379,10 @@ test('v11.1.1 generateSalesInputs infers Fashion domain from scenarioId when dom
 });
 
 test('v12.0 fashion-physics helpers: unified auto wave cap, non-mover bounds, clearance inflow fix & reconciliation', () => {
-  assert.equal(getFashionAutoWaveCap(0), 46_000);
+  assert.equal(getFashionAutoWaveCap(0), 52_000);
   assert.equal(getFashionAutoWaveCap(5), 46_000);
-  assert.equal(getFashionAutoWaveCap(6), 68_000);
+  assert.equal(getFashionAutoWaveCap(6), 56_000);
+  assert.equal(getFashionAutoWaveCap(7), 64_000);
   assert.equal(getFashionAutoWaveCap(11, 0.9), Math.round(68_000 * 0.9));
   assert.equal(getFashionAutoWaveCap(-1), 68_000);
 
@@ -390,12 +391,12 @@ test('v12.0 fashion-physics helpers: unified auto wave cap, non-mover bounds, cl
   const m5 = evaluateFashionFlow({ monthIdx: 5, totalDemandUnits: 40_000, onHandUnits: 42_000, tailCutPct: 12, nonMoverStartUnits: 12_000 });
   assert.equal(m5.isClearanceMonth, true);
   assert.equal(m5.tailBloatInflow, m4.tailBloatInflow);
-  assert.equal(m5.tailBloatInflow, Math.round((32 - 12) * 85));
+  assert.equal(m5.tailBloatInflow, Math.round((32 - 12) * 85 * (40_000 / 50_000)));
 
   // NONMOVER_AVG_COGS_EUR = 16.93
   const clr10 = evaluateFashionFlow({ monthIdx: 5, totalDemandUnits: 36_000, onHandUnits: 30_000, skuClearancePct: 10, nonMoverStartUnits: 10_000 });
   assert.equal(clr10.proactiveClearedUnits, 1_000);
-  assert.equal(clr10.proactiveClearanceLossEur, Math.round(1_000 * 16.93 * 0.34));
+  assert.ok(Math.abs(clr10.proactiveClearanceLossEur - Math.round(1_000 * 16.93 * 0.3514)) <= 1);
 
   // Bound cleanNonMoverStart by onHandUnits & cap proactiveClearedUnits by availableClearanceCap
   const bounded = evaluateFashionFlow({
@@ -455,15 +456,15 @@ test('v12.0 supply-network, portfolio & inventory-science coherence fixes', () =
     domainId: 'fashion_house', monthIdx: 2, opsResponseId: 'overtime_3pl',
   });
   assert.ok(fhOtBase.absorbed3plUnits > 0, 'Expected Fashion AW spike to absorb 3PL units');
-  assert.equal(fhOtBase.opsResponseCostEur, Math.round(fhOtBase.overtimeUnits * 2.7));
+  assert.equal(fhOtBase.opsResponseCostEur, Math.round(fhOtBase.overtimeUnits * 2.7 + fhOtBase.absorbed3plUnits * 2.75));
 
   // Bug #18: instantAirUnits adds 0.72x to factoryLoad
   const noAir = evaluateSupplyConstraints({ totalConsensusUnits: 50_000, instantAirUnits: 0 });
   const withAir = evaluateSupplyConstraints({ totalConsensusUnits: 50_000, instantAirUnits: 10_000 });
   assert.equal(withAir.factoryLoad - noAir.factoryLoad, 7_200);
 
-  // CG weighted COGS = 18.00 in portfolio-engine and inventory-science
-  assert.equal(computeTailExitUnitLossEur('phased_2m', false), Math.round(Math.max(1.20, 18.00 - 42.20 * 0.30 + 1.40) * 100) / 100);
+  // CG weighted COGS = 18.00 in portfolio-engine and inventory-science (unified markdown curve)
+  assert.equal(computeTailExitUnitLossEur('phased_2m', false), Math.round(Math.max(1.50, 18.00 - (42.20 * (1 - 0.70) * 0.68 - 1.40)) * 100) / 100);
   assert.deepEqual(computeEconomicServiceTarget({}), computeEconomicServiceTarget({ unitCogsEur: 18.0 }));
 });
 

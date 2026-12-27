@@ -7,7 +7,7 @@
 
 import {
   FASHION_FAMILIES, FASHION_PRESOLD_DWELL_WEEKS, FASHION_PRESOLD_MONTH_MULTS,
-  getDomainCoverPolicy, getDomainWeightedCogs,
+  computeMarkdownUnitLossEur, getDomainCoverPolicy, getDomainWeightedCogs,
 } from './domain-packs.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 
@@ -21,8 +21,8 @@ export const REACTIVE_INCR_EUR = 2.75;
 export const MANUAL_RENT_PER_UNIT_MO = 0.34;
 export const MANUAL_OVERFLOW_SURCHARGE_EUR = 0.35;
 export const AUTO_RENT_PER_UNIT_MO = 0.10;
-export const PROACTIVE_CLEARANCE_COGS_MULT = 0.38;
-export const FORCED_LIQ_COGS_MULT = 0.72;
+export const PROACTIVE_CLEARANCE_COGS_MULT = 0.3514;
+export const FORCED_LIQ_COGS_MULT = 0.86;
 export const SHORT_NOTICE_RAMP_SURCHARGE_EUR = 0.55;
 export const WHOLESALE_REALIZATION_HAIRCUT_PCT = 0.045;
 
@@ -163,13 +163,13 @@ export function computeFashionCubeMetrics(monthIdx = 0, trailingAwShare = null) 
 
 /**
  * Single source of truth for Fashion Automated Hub monthly wave capacity.
- * AW (Aug–Jan, m=0..5) is wave-speed constrained (46k); SS (Feb–Jul, m=6..11) is 68k.
+ * Smoothed across Aug/Feb cube transitions so pallet mix blends match wave cap.
  */
 export function getFashionAutoWaveCap(monthIdx, hubCapMult = 1) {
   const m = ((Math.trunc(Number(monthIdx) || 0) % 12) + 12) % 12;
-  const seasonTag = m <= 5 ? 'AW' : 'SS';
+  const baseCap = m === 0 ? 52_000 : m <= 5 ? 46_000 : m === 6 ? 56_000 : m === 7 ? 64_000 : 68_000;
   const hm = clamp(Number(hubCapMult) || 1, 0.5, 1.3);
-  return Math.round((seasonTag === 'AW' ? 46_000 : 68_000) * hm);
+  return Math.round(baseCap * hm);
 }
 
 /**
@@ -196,6 +196,7 @@ export function computeFashionStepOutAging({
 export function reconcileFashionNonMovers({
   nonMoverStart = 0,
   proactiveClearedUnits = 0,
+  tailExitClearedUnits = 0,
   forcedLiquidatedUnits = 0,
   forcedLiqNonMoverShare = 1.0,
   newNonMoverInflowUnits = 0,
@@ -204,6 +205,7 @@ export function reconcileFashionNonMovers({
 } = {}) {
   let nm = Math.max(0, Math.round(Number(nonMoverStart) || 0));
   nm = Math.max(0, nm - Math.max(0, Math.round(Number(proactiveClearedUnits) || 0)));
+  nm = Math.max(0, nm - Math.max(0, Math.round(Number(tailExitClearedUnits) || 0)));
   const liqShare = clamp(Number(forcedLiqNonMoverShare ?? 1.0), 0, 1);
   const liqFromNm = Math.round(Math.max(0, Number(forcedLiquidatedUnits) || 0) * liqShare);
   nm = Math.max(0, nm - liqFromNm);
@@ -231,27 +233,28 @@ export function computeNonMoverStorageFee(nonMoverEndUnits = 0) {
 }
 
 /**
- * Volume-scaled proactive non-mover clearance economics:
+ * Volume-scaled proactive non-mover clearance economics unified on computeMarkdownUnitLossEur:
  * 0% hold, 1-15% controlled outlet (-60%), 16-30% bulk outlet (-70%), 31-50% fire sale (-85%).
  */
 export function getClearanceEconomics(skuClearancePct = 0) {
   const pct = clamp(Number(skuClearancePct) || 0, 0, 50);
-  if (pct <= 0) return { cogsMult: 0.34, discountOffListPct: 60, tierLabel: 'Hold' };
-  if (pct <= 15) return { cogsMult: 0.34, discountOffListPct: 60, tierLabel: 'Controlled Outlet (-60%)' };
-  if (pct <= 30) {
+  let discountOffListPct = 60;
+  let tierLabel = 'Hold';
+  if (pct > 0 && pct <= 15) {
+    discountOffListPct = 60;
+    tierLabel = 'Controlled Outlet (-60%)';
+  } else if (pct > 15 && pct <= 30) {
     const t = (pct - 15) / 15;
-    return {
-      cogsMult: round(0.34 + t * 0.10, 4),
-      discountOffListPct: Math.round(60 + t * 10),
-      tierLabel: 'Bulk Outlet (-70%)',
-    };
+    discountOffListPct = Math.round(60 + t * 10);
+    tierLabel = 'Bulk Outlet (-70%)';
+  } else if (pct > 30) {
+    const t = (pct - 30) / 20;
+    discountOffListPct = Math.round(70 + t * 15);
+    tierLabel = 'Fire Sale (-85%)';
   }
-  const t = (pct - 30) / 20;
-  return {
-    cogsMult: round(0.44 + t * 0.18, 4),
-    discountOffListPct: Math.round(70 + t * 15),
-    tierLabel: 'Fire Sale (-85%)',
-  };
+  const unitLossEur = computeMarkdownUnitLossEur(discountOffListPct, true);
+  const cogsMult = round(unitLossEur / NONMOVER_AVG_COGS_EUR, 4);
+  return { cogsMult, unitLossEur, discountOffListPct, tierLabel };
 }
 
 const WEATHER_REGIMES = Object.freeze({
@@ -330,7 +333,7 @@ export function evaluateFashionFlow({
   monthIdx = 0,
   totalDemandUnits = 50_000,
   onHandUnits = undefined,
-  wholesaleShare = 0.35,
+  wholesaleShare = null,
   proactiveOffloadPct = 0,
   skuClearancePct = 0,
   tailCutPct = 0,
@@ -343,6 +346,10 @@ export function evaluateFashionFlow({
   availableClearanceCap = null,
   demandByFamily = null,
   trailingAwShare = null,
+  hubShiftPct = 0,
+  equalizeHubs = false,
+  overflow3pl = false,
+  absorbed3plUnits = 0,
 } = {}) {
   const m = clamp(Math.trunc(Number(monthIdx) || 0), 0, 11);
   const seasonTag = m <= 5 ? 'AW' : 'SS';
@@ -356,7 +363,8 @@ export function evaluateFashionFlow({
   const hasOnHand = onHandUnits !== undefined && onHandUnits !== null;
   const cleanDemand = Math.max(0, Number(totalDemandUnits) || 0);
   const cleanOnHand = hasOnHand ? Math.max(0, Number(onHandUnits) || 0) : 30_000;
-  const cleanWholesaleShare = clamp(Number(wholesaleShare) || 0, 0, 1);
+  const rawWs = wholesaleShare === null || wholesaleShare === undefined ? orderbookSplit.preSoldShare : Number(wholesaleShare);
+  const cleanWholesaleShare = clamp(Number.isFinite(rawWs) ? rawWs : 0.35, 0, 1);
   const cleanProactivePct = clamp(Number(proactiveOffloadPct) || 0, 0, 40);
   const cleanClearancePct = clamp(Number(skuClearancePct) || 0, 0, 50);
   const cleanTailCutPct = clamp(Number(tailCutPct) || 0, 0, 40);
@@ -374,9 +382,15 @@ export function evaluateFashionFlow({
   );
   const proactiveOffloadUnits = Math.round((wholesaleWaveUnits * cleanProactivePct) / 100);
   const unroutedLoad = Math.round(cleanDemand + wholesaleWaveUnits * 0.35);
-  const autoWaveLoadUnits = Math.max(0, unroutedLoad - proactiveOffloadUnits);
+  const effHubShift = equalizeHubs ? Math.max(clamp(Number(hubShiftPct) || 0, 0, 35), 14) : clamp(Number(hubShiftPct) || 0, 0, 35);
+  const hubShiftDivertUnits = effHubShift > 0
+    ? Math.min(Math.max(0, unroutedLoad - proactiveOffloadUnits), Math.round(unroutedLoad * (effHubShift / 100) * 0.45))
+    : 0;
+  const autoWaveLoadUnits = Math.max(0, unroutedLoad - proactiveOffloadUnits - hubShiftDivertUnits);
   const autoWaveUtilPct = round((autoWaveLoadUnits / Math.max(1, autoWaveCap)) * 100, 1);
-  const reactiveOverflowUnits = Math.max(0, autoWaveLoadUnits - autoWaveCap);
+  const rawReactiveOverflow = Math.max(0, autoWaveLoadUnits - autoWaveCap);
+  const leased3plUnits = overflow3pl ? Math.min(rawReactiveOverflow, Math.max(0, Math.round(Number(absorbed3plUnits) || 0))) : 0;
+  const reactiveOverflowUnits = Math.max(0, rawReactiveOverflow - leased3plUnits);
 
   const hasPriorOff = priorProactiveOffloadPct !== null && priorProactiveOffloadPct !== undefined && Number.isFinite(Number(priorProactiveOffloadPct));
   const playerOffloadPct = Math.max(0, cleanProactivePct - Math.max(0, Number(shockOffloadBoostPct) || 0));
@@ -384,7 +398,8 @@ export function evaluateFashionFlow({
   const shortNoticeRampUnits = abruptRampPct > 0 ? Math.round((wholesaleWaveUnits * abruptRampPct) / 100) : 0;
   const shortNoticeRampFeeEur = Math.round(shortNoticeRampUnits * SHORT_NOTICE_RAMP_SURCHARGE_EUR);
 
-  const proactiveOffloadCostEur = Math.round(proactiveOffloadUnits * PROACTIVE_INCR_EUR) + shortNoticeRampFeeEur;
+  const hubShiftTransferFeeEur = (!equalizeHubs && hubShiftDivertUnits > 0) ? Math.round(hubShiftDivertUnits * 0.45) : 0;
+  const proactiveOffloadCostEur = Math.round(proactiveOffloadUnits * PROACTIVE_INCR_EUR) + shortNoticeRampFeeEur + hubShiftTransferFeeEur;
   const reactiveDoubleHandleCostEur = Math.round(reactiveOverflowUnits * REACTIVE_INCR_EUR);
   const manualOverflowCostEur = proactiveOffloadCostEur + reactiveDoubleHandleCostEur;
 
@@ -396,21 +411,21 @@ export function evaluateFashionFlow({
     : (hasOnHand ? cleanOnHand : Infinity);
   const proactiveClearedUnits = Math.min(rawClearedUnits, clearanceCap);
   const proactiveClearanceLossEur = Math.round(
-    proactiveClearedUnits * NONMOVER_AVG_COGS_EUR * clrEcon.cogsMult,
+    proactiveClearedUnits * clrEcon.unitLossEur,
   );
 
   const peakArrivalMonth = m === 2 || m === 3 || m === 4 || m === 8 || m === 9 || m === 10;
   const lateArrivalMissedUnits = cleanLead >= 44 && peakArrivalMonth
     ? Math.round(cleanDemand * clamp((cleanLead - 42) / 120, 0.03, 0.14))
     : 0;
-  const tailBloatInflow = Math.round(Math.max(0, 32 - cleanTailCutPct) * 85);
+  const tailBloatInflow = Math.round(Math.max(0, 32 - cleanTailCutPct) * 85 * clamp(cleanDemand / 50_000, 0.5, 1.8));
   const newNonMoverInflowUnits = tailBloatInflow + lateArrivalMissedUnits;
   const nonMoverEndUnits = Math.max(
     0,
     Math.round(cleanNonMoverStart - proactiveClearedUnits + newNonMoverInflowUnits),
   );
 
-  const stagedManualUnits = Math.round(proactiveOffloadUnits * 0.35 + reactiveOverflowUnits * 0.45);
+  const stagedManualUnits = Math.round((proactiveOffloadUnits + hubShiftDivertUnits) * 0.35 + reactiveOverflowUnits * 0.45);
   const manualSpaceUtilPct = round(((nonMoverEndUnits + stagedManualUnits) / manualStorageCap) * 100, 1);
   const {
     manualBaseRentEur,
@@ -427,7 +442,7 @@ export function evaluateFashionFlow({
   else if (manualSpaceUtilPct >= 95) bindingMode = 'ss_nonmover_space';
 
   // Compare handling bills at the same volume. Below capacity, diversion costs money.
-  const reactiveOnlyCostEur = Math.round(Math.max(0, unroutedLoad - autoWaveCap) * REACTIVE_INCR_EUR);
+  const reactiveOnlyCostEur = Math.round(Math.max(0, unroutedLoad - hubShiftDivertUnits - autoWaveCap - leased3plUnits) * REACTIVE_INCR_EUR) + hubShiftTransferFeeEur;
   const proactiveSavingsVsReactiveEur = reactiveOnlyCostEur - manualOverflowCostEur;
   const weatherDemandMult = Number(weatherProfile?.monthlyDemandMults?.[m] ?? 1.0);
 
@@ -441,6 +456,8 @@ export function evaluateFashionFlow({
     manualStorageCap,
     wholesaleWaveUnits,
     proactiveOffloadUnits,
+    hubShiftDivertUnits,
+    leased3plUnits,
     autoWaveLoadUnits,
     autoWaveUtilPct,
     reactiveOverflowUnits,
@@ -451,6 +468,7 @@ export function evaluateFashionFlow({
     proactiveClearedUnits,
     proactiveClearanceLossEur,
     clearanceCogsMult: clrEcon.cogsMult,
+    clearanceUnitLossEur: clrEcon.unitLossEur,
     clearanceDiscountPct: clrEcon.discountOffListPct,
     clearanceTierLabel: clrEcon.tierLabel,
     lateArrivalMissedUnits,
@@ -486,6 +504,7 @@ export function computeFaceVsAllInMargin({
   nonMoverStorageFeeEur = 0,
   liquidationLossEur = 0,
   holdingEur = 0,
+  baselineCtsEur = 0,
   fixedOpexEur = 0,
   ebtEur = 0,
   wholesaleShare = 0.35,
@@ -500,6 +519,7 @@ export function computeFaceVsAllInMargin({
   const nonMoverStorage = Number.isFinite(Number(nonMoverStorageFeeEur)) ? Number(nonMoverStorageFeeEur) : 0;
   const liq = Number.isFinite(Number(liquidationLossEur)) ? Number(liquidationLossEur) : 0;
   const holding = Number.isFinite(Number(holdingEur)) ? Number(holdingEur) : 0;
+  const baseCts = Number.isFinite(Number(baselineCtsEur)) ? Number(baselineCtsEur) : 0;
   const fixedOpex = Number.isFinite(Number(fixedOpexEur)) ? Number(fixedOpexEur) : 0;
   const ebt = Number.isFinite(Number(ebtEur)) ? Number(ebtEur) : 0;
   const otherLeak = Number.isFinite(Number(otherLeakageEur)) ? Number(otherLeakageEur) : 0;
@@ -517,7 +537,8 @@ export function computeFaceVsAllInMargin({
   const faceGrossMarginPct = rev > 0 ? round((faceGrossMarginEur / rev) * 100, 1) : 0;
   const allInNetEur = Math.round(ebt);
   const allInNetPct = rev > 0 ? round((allInNetEur / rev) * 100, 1) : 0;
-  const hiddenLeakageEur = Math.round(freight + carbon + manualOverflow + nonMoverStorage + liq + holding);
+  const netMarginPct = netInvoicedRevenueEur > 0 ? round((allInNetEur / netInvoicedRevenueEur) * 100, 1) : 0;
+  const hiddenLeakageEur = Math.round(freight + carbon + manualOverflow + nonMoverStorage + liq + holding + baseCts);
   const totalLeakageEur = Math.round(hiddenLeakageEur + wholesaleRealizationHaircutEur + otherLeak);
 
   const illusionAlert = faceGrossMarginPct >= 52
@@ -532,6 +553,7 @@ export function computeFaceVsAllInMargin({
     faceGrossMarginPct,
     allInNetEur,
     allInNetPct,
+    netMarginPct,
     hiddenLeakageEur,
     totalLeakageEur,
     otherLeakageEur: Math.round(otherLeak),
@@ -546,6 +568,7 @@ export function computeFaceVsAllInMargin({
       nonMoverStorageFeeEur: Math.round(nonMoverStorage),
       liquidationLossEur: Math.round(liq),
       holdingEur: Math.round(holding),
+      baselineCtsEur: Math.round(baseCts),
       fixedOpexEur: Math.round(fixedOpex),
     },
     illusionAlert,

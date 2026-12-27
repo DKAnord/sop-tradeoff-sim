@@ -6,7 +6,7 @@
  */
 
 import { ANNUAL_BASE_UNITS, FAMILIES, FAMILY_IDS } from './catalog.mjs';
-import { FASHION_BASE_SKU_COUNT, getDomainWeightedCogs } from './domain-packs.mjs';
+import { FASHION_BASE_SKU_COUNT, computeMarkdownUnitLossEur } from './domain-packs.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 
 export const BASE_SKU_COUNT = 1200;
@@ -35,12 +35,10 @@ export const TAIL_EXIT_CATALOG = Object.freeze({
 
 export function computeTailExitUnitLossEur(paceId, isFashion = false) {
   const pace = TAIL_EXIT_CATALOG[paceId] || TAIL_EXIT_CATALOG.phased_2m;
-  const avgList = isFashion ? 45.53 : 42.20;
-  const avgCogs = getDomainWeightedCogs(isFashion ? 'fashion_house' : 'consumer_goods');
-  return round(Math.max(1.20, avgCogs - avgList * pace.recoveryOfListFrac + 1.40), 2);
+  return computeMarkdownUnitLossEur(pace.discountOffListPct, isFashion);
 }
 
-const SLEEPER_UNIT_MARGIN_EUR = 19.5;
+const sleeperMarginEur = (isFashion) => (isFashion ? 28.6 : 21.5);
 const SLEEPER_TITLES = Object.freeze([
   'Merino Travel Zip',
   'Storm-Shell Parka',
@@ -126,7 +124,7 @@ export const PREPACK_CATALOG = Object.freeze({
   }),
 });
 
-const PARETO_CUT_POINTS = Object.freeze([0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40]);
+const PARETO_CUT_POINTS = Object.freeze([0, 4, 8, 12, 16, 20, 24, 28, 32, 35]);
 const MAX_COMPLEXITY_SAVED_EUR = 44_000;
 const HILL_P = 2.65;
 const HILL_K = 13.8;
@@ -301,7 +299,7 @@ export function evaluateSleeperBreakout({
       title: wave.title,
       cutThresholdPct: wave.cutThresholdPct,
       lostUnits,
-      missedMarginEur: Math.round(lostUnits * SLEEPER_UNIT_MARGIN_EUR),
+      missedMarginEur: Math.round(lostUnits * sleeperMarginEur(isFashion)),
       capturedUnits: 0,
       bonusMarginEur: 0,
       lockedOutByPriorCut: minAllowedTailCutPct >= wave.cutThresholdPct,
@@ -318,7 +316,7 @@ export function evaluateSleeperBreakout({
     lostUnits: 0,
     missedMarginEur: 0,
     capturedUnits,
-    bonusMarginEur: Math.round(capturedUnits * SLEEPER_UNIT_MARGIN_EUR),
+    bonusMarginEur: Math.round(capturedUnits * sleeperMarginEur(isFashion)),
     lockedOutByPriorCut: false,
     sleeperMissRiskPct,
   };
@@ -416,9 +414,10 @@ export function evaluatePortfolioPolicy({
     })();
   const { minAllowedTailCutPct, targetTailCutPct, effectiveTailCutPct: cleanCutPct, reintroPct } = tr;
   const { newCutPct, pendingExitCutPct, tailExitUnits, tailExitWriteOffEur, futureExitWriteOffEur, nextExitQueue } = tr;
-  const reintroSetupFeeEur = Math.round(reintroPct * SKU_REINTRO_FEE_PER_PCT_EUR);
+  const reintroRateEur = isFashion ? 5_000 : SKU_REINTRO_FEE_PER_PCT_EUR;
+  const reintroSetupFeeEur = Math.round(reintroPct * reintroRateEur);
   const policySwitchFeeEur = (priorPrepackRatio && PREPACK_MODES.includes(priorPrepackRatio) && cleanPrepack !== priorPrepackRatio ? PREPACK_SWITCH_FEE_EUR : 0)
-    + (priorNpiGate === 'defer_hold' && cleanNpiGate === 'full_launch' ? NPI_RELAUNCH_FEE_EUR : 0);
+    + (priorNpiGate === 'defer_hold' && cleanNpiGate !== 'defer_hold' ? NPI_RELAUNCH_FEE_EUR : 0);
   const sleeper = evaluateSleeperBreakout({ seed, monthIdx, scenarioId, tailCutPct: cleanCutPct, priorCommittedCutPct: cleanPrior, domainId });
   const npiMeta = NPI_CATALOG[cleanNpiGate];
   const prepackMeta = PREPACK_CATALOG[cleanPrepack];

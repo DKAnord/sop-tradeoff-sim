@@ -2,15 +2,17 @@
  * ChainCraft — End-of-Year Evaluation, Ranks, Archetypes, Coaching & IBP P&L Helpers
  */
 
-import { CHANNELS, FAMILIES, FAMILY_IDS } from './catalog.mjs';
+import { CHANNEL_BY_ID, CHANNELS, FAMILIES, FAMILY_IDS } from './catalog.mjs';
+import { allocateCustomerSupply } from './customer-cts.mjs';
 import { getDomainCoverPolicy, getDomainLogisticsProfile, getDomainPack, getDomainWeightedCogs } from './domain-packs.mjs';
-import { FORCED_LIQ_COGS_MULT, PROACTIVE_CLEARANCE_COGS_MULT, WHOLESALE_REALIZATION_HAIRCUT_PCT, computeFaceVsAllInMargin, computeFashionStepOutAging, computeNonMoverStorageFee, reconcileFashionNonMovers } from './fashion-physics.mjs';
+import { PROACTIVE_CLEARANCE_COGS_MULT, WHOLESALE_REALIZATION_HAIRCUT_PCT, computeFaceVsAllInMargin, computeFashionStepOutAging, computeNonMoverStorageFee, reconcileFashionNonMovers } from './fashion-physics.mjs';
+import { FAMILY_DRIVERS } from './forecast-models.mjs';
 import { getRegimeCarryShare } from './inventory-science.mjs';
 import { clamp, round } from './rng.mjs';
 import { summarizeVintageMetrics } from './vintage-fva.mjs';
 
 const CHANNEL_MARGIN_MULT = CHANNELS.reduce((s, c) => s + c.share * c.marginMult, 0);
-const WHOLESALE_SHARE = 0.35;
+const WHOLESALE_SHARE = CHANNEL_BY_ID.wholesale.share;
 const FIXED_OPEX_EUR = 740_000;
 const STOCKOUT_PENALTY_EUR = 6.5;
 export const BACKORDER_FEE_PER_UNIT_MO = 6.8;
@@ -19,9 +21,22 @@ const BASE_NPI_LIQ_MULT = 1.08;
 
 export const MARKDOWN_ACTIONS = Object.freeze({
   hold: Object.freeze({ id: 'hold', label: 'Hold Full Price', priceFactor: 1.0, demandLift: 1.0 }),
-  targeted: Object.freeze({ id: 'targeted', label: 'Targeted -15%', priceFactor: 0.85, demandLift: 1.12 }),
-  clearance: Object.freeze({ id: 'clearance', label: 'Clearance -30%', priceFactor: 0.70, demandLift: 1.28 }),
+  targeted: Object.freeze({ id: 'targeted', label: 'Targeted -15%', priceFactor: 0.85, demandLift: 1.18 }),
+  clearance: Object.freeze({ id: 'clearance', label: 'Clearance -30%', priceFactor: 0.70, demandLift: 1.34 }),
 });
+
+function computeMarkdownDemandLift(md, demandByFamily, rawDemSum) {
+  if (!md || md.id === 'hold') return 1.0;
+  const disc = md.id === 'targeted' ? 0.15 : 0.30;
+  const baseBoost = md.id === 'targeted' ? 0.05 : 0.08;
+  let weightedLift = 0;
+  for (const fid of FAMILY_IDS) {
+    const share = (Math.max(0, Number(demandByFamily?.[fid]) || 0)) / Math.max(1, rawDemSum);
+    const elast = Math.abs(FAMILY_DRIVERS[fid]?.priceElast ?? 0.9);
+    weightedLift += share * (1 + disc * elast + baseBoost);
+  }
+  return round(weightedLift || md.demandLift, 4);
+}
 
 export function sumProfitLines(ledgers) {
   const sums = {};
@@ -69,49 +84,73 @@ export function trimActorPipeline(actor, afterMonth, amount) {
 
 function calcIbpBalancedScore({
   ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur, co2PerUnitKg,
-  netFvaPp = 0, liquidatedUnits = 0, peakHubUtilPct = 0, trust = null, wcCapEur = 2_350_000, carbonCapTonnes = 82,
+  netFvaPp = 0, liquidatedUnits = 0, forcedLiquidatedUnits = null, peakHubUtilPct = 0, trust = null, wcCapEur = 2_350_000, carbonCapTonnes = 82,
+  freeCashFlowEur = null, fcfConversionRatio = null,
 }) {
   const wcScale = Math.max(0.5, (Number(wcCapEur) || 2_350_000) / 2_350_000);
   const normCo2Kg = co2PerUnitKg * (82 / Math.max(10, Number(carbonCapTonnes) || 82));
-  const m = clamp((ebtMarginPct / 20) * 100, 0, 100);
+  const m = clamp((ebtMarginPct / 15) * 100, 0, 100);
   const s = clamp(((serviceLevelPct - 78) / 22) * 100, 0, 100);
-  const w = clamp((((3_200_000 * wcScale) - peakWorkingCapitalEur) / (1_900_000 * wcScale)) * 100, 0, 100);
+  const w = clamp((((3_600_000 * wcScale) - peakWorkingCapitalEur) / (2_100_000 * wcScale)) * 100, 0, 100);
   const c = clamp(((3.2 - normCo2Kg) / 2.75) * 100, 0, 100);
+  const fcfRatio = fcfConversionRatio !== null && fcfConversionRatio !== undefined && Number.isFinite(Number(fcfConversionRatio))
+    ? Number(fcfConversionRatio)
+    : (freeCashFlowEur !== null && freeCashFlowEur !== undefined && Number.isFinite(Number(freeCashFlowEur))
+      ? Number(freeCashFlowEur) / Math.max(100_000, 250_000 * wcScale)
+      : null);
+  const fcfScore = fcfRatio !== null ? clamp(55 + fcfRatio * 40, 0, 100) : w;
   const fvaPen = netFvaPp < 0 ? clamp(-netFvaPp * 4.5, 0, 20) : 0;
-  const liqPen = liquidatedUnits > 3_000 ? clamp(((liquidatedUnits - 3_000) / 16_000) * 14, 0, 16) : 0;
+  const penLiq = forcedLiquidatedUnits !== null && forcedLiquidatedUnits !== undefined ? forcedLiquidatedUnits : liquidatedUnits;
+  const liqFloor = Math.round(4_000 * wcScale);
+  const liqSpan = Math.round(24_000 * wcScale);
+  const liqPen = penLiq > liqFloor ? clamp(((penLiq - liqFloor) / liqSpan) * 14, 0, 16) : 0;
   const hubPen = peakHubUtilPct > 105 ? clamp((peakHubUtilPct - 105) * 0.45, 0, 8) : 0;
   const trustPen = trust !== null && Number.isFinite(trust) && trust < 55 ? clamp((55 - trust) * 0.3, 0, 10) : 0;
-  return round(clamp(0.35 * m + 0.25 * s + 0.20 * w + 0.20 * c - fvaPen - liqPen - hubPen - trustPen, 0, 100), 1);
+  return round(clamp(0.30 * m + 0.25 * s + 0.15 * w + 0.15 * c + 0.15 * fcfScore - fvaPen - liqPen - hubPen - trustPen, 0, 100), 1);
 }
 
 export function buildBudgetBaseline(scenario) {
   const pack = getDomainPack(scenario?.id);
   const isFashion = pack.id === 'fashion_house';
+  const coverPol = getDomainCoverPolicy(pack.id);
   const logProf = getDomainLogisticsProfile(pack.id);
   const unitCogsEur = getDomainWeightedCogs(pack.id);
   const { seasonalityWeights: weights, families: fams, annualBaseUnits: annualBase } = pack;
+  const avgTrend = fams.reduce((s, f) => s + f.share * (FAMILY_DRIVERS[f.id]?.trendMonthly || 0), 0);
+  const baseNmStorageEur = isFashion ? computeNonMoverStorageFee(coverPol.initNonMoverUnits).nonMoverStorageFeeEur : 0;
   return Array.from({ length: 12 }, (_, m) => {
-    const total = Math.round((annualBase / 12) * weights[m]);
+    const trendMult = 1 + avgTrend * (12 + m);
+    const total = Math.round((annualBase / 12) * weights[m] * trendMult);
     const grossWholesaleRevenueEur = Math.round(fams.reduce((s, f) => s + total * f.share * f.aspEur * CHANNEL_MARGIN_MULT, 0));
-    const wholesaleRealizationMult = isFashion ? (1 - WHOLESALE_SHARE * WHOLESALE_REALIZATION_HAIRCUT_PCT) : 1;
+    const wsShare = isFashion ? 0.32 : WHOLESALE_SHARE;
+    const wholesaleRealizationMult = isFashion ? (1 - wsShare * WHOLESALE_REALIZATION_HAIRCUT_PCT) : 1;
     const revenueEur = isFashion ? Math.round(grossWholesaleRevenueEur * wholesaleRealizationMult) : grossWholesaleRevenueEur;
     const wholesaleRealizationHaircutEur = grossWholesaleRevenueEur - revenueEur;
     const cogsEur = Math.round(fams.reduce((s, f) => s + total * f.share * f.cogsEur, 0));
-    const freightEur = Math.round(total * 0.94 * logProf.oceanFreightEur + total * 0.06 * logProf.nearshoreFreightPremEur);
+    const freightEur = Math.round(total * 0.92 * logProf.oceanFreightEur + total * 0.08 * logProf.nearshoreFreightPremEur);
     const carbonCostEur = Math.round(((total * logProf.oceanKgCo2ePerUnit * 1.08) / 1000) * scenario.baseCarbonPriceEur);
-    const holdingEur = isFashion
-      ? Math.round(total * 3.25 * unitCogsEur * (logProf.annualWacc / 12) + total * 2.35 * logProf.holdingFeePerUnitMo)
-      : Math.round(total * 0.85 * unitCogsEur * (logProf.annualWacc / 12) + total * 0.65 * logProf.holdingFeePerUnitMo);
-    const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur - FIXED_OPEX_EUR;
+    const baseAlloc = allocateCustomerSupply({ totalDemandUnits: total, constrainedSupplyUnits: total, domainId: pack.id, annualWacc: logProf.annualWacc });
+    const baselineCtsEur = baseAlloc.totals.pickPackTotalEur + baseAlloc.totals.returnsTotalEur + baseAlloc.totals.lastMileTotalEur;
+    const arWcEur = baseAlloc.totals.receivablesWorkingCapEur;
+    const invWcEur = isFashion
+      ? Math.round(total * 3.10 * unitCogsEur)
+      : Math.round(total * 0.85 * unitCogsEur);
+    const holdingEur = Math.round(
+      (invWcEur + arWcEur) * (logProf.annualWacc / 12)
+      + (isFashion ? total * 2.35 : total * 0.65) * logProf.holdingFeePerUnitMo,
+    );
+    const fashionLogDeltaEur = baseNmStorageEur;
+    const portfolioCtsNetCostEur = fashionLogDeltaEur + baselineCtsEur;
+    const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur - portfolioCtsNetCostEur - FIXED_OPEX_EUR;
     return {
       monthIdx: m, unitsSold: total, avgAspEur: revenueEur / Math.max(1, total), revenueEur,
       grossWholesaleRevenueEur, wholesaleRealizationHaircutEur, cogsEur,
       freightEur, carbonCostEur, holdingEur, stockoutPenaltyEur: 0, liquidationLossEur: 0,
-      lateChurnTaxEur: 0, opsResponseCostEur: 0, shockFeeEur: 0, churnAndOpsEur: 0,
+      lateChurnTaxEur: 0, opsResponseCostEur: 0, shockFeeEur: 0, auditFeeEur: 0, churnAndOpsEur: 0,
       complexitySavedEur: 0, handlingCostDeltaEur: 0, reintroSetupFeeEur: 0,
-      tailExitWriteOffEur: 0, policySwitchFeeEur: 0, fashionLogDeltaEur: 0,
-      pickOvertimeCostEur: 0, customerNetBenefitEur: 0,
-      portfolioCtsNetCostEur: 0, fixedOpexEur: FIXED_OPEX_EUR, ebtEur,
+      tailExitWriteOffEur: 0, policySwitchFeeEur: 0, fashionLogDeltaEur,
+      pickOvertimeCostEur: 0, baselineCtsEur, customerNetBenefitEur: 0,
+      portfolioCtsNetCostEur, fixedOpexEur: FIXED_OPEX_EUR, ebtEur,
     };
   });
 }
@@ -122,8 +161,11 @@ export function computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx =
   const gateCap = getDomainCoverPolicy(domainId).gateCapUnits;
   const isSeasonalGate = monthIdx === 11 || (isFashion && monthIdx === 5);
   const md = MARKDOWN_ACTIONS[decision?.markdownAction] || MARKDOWN_ACTIONS.hold;
-  const baseDemMult = Number(shockFx?.demandMult ?? 1.0);
-  const demandMult = baseDemMult * md.demandLift;
+  const rawFamUnits = sumFamilyUnits(demandByFamily);
+  const mdLift = computeMarkdownDemandLift(md, demandByFamily, rawFamUnits);
+  const postPromoDip = clamp(Number(actor?.postPromoDipMult ?? 1.0), 0.85, 1.0);
+  const baseDemMult = Number(shockFx?.demandMult ?? 1.0) * postPromoDip;
+  const demandMult = baseDemMult * mdLift;
   const rawArrivalsThisMonth = FAMILY_IDS.reduce((s, f) => s + (actor.pipelineByFamily[f][monthIdx] || 0), 0);
   const delayShare = clamp(Number(shockFx?.delayArrivalsShare) || 0, 0, 0.5);
   const deferredArrivalUnits = delayShare > 0 ? Math.min(rawArrivalsThisMonth, Math.round(rawArrivalsThisMonth * delayShare)) : 0;
@@ -139,12 +181,14 @@ export function computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx =
   const physicalAvailable = onHandStart + arrivalsThisMonth + sameMonthOcean
     + constraints.airUnits + constraints.nearshoreUnits + instantAir;
   const sellableAvailable = Math.max(0, physicalAvailable - lockedNonMovers);
-  const preClearCap = Math.max(0, constraints.constrainedSupplyUnits + (onHandStart - lockedNonMovers) * 0.88);
-  const rawFamUnits = sumFamilyUnits(demandByFamily);
+  const rawPreClearCap = Math.max(0, constraints.constrainedSupplyUnits + (onHandStart - lockedNonMovers) * 0.88);
   const baseDemandTotal = Math.max(4_000, Math.round(rawFamUnits * baseDemMult));
+  const preClearCap = Number(constraints.rationShare || 0) > 0
+    ? Math.max(4_000, Math.min(rawPreClearCap, Math.round(baseDemandTotal * (1 - Number(constraints.rationShare) * 0.40))))
+    : rawPreClearCap;
   const decSurplus = isSeasonalGate ? Math.max(0, physicalAvailable - baseDemandTotal - gateCap) : 0;
-  const decClearCap = (isSeasonalGate && md.demandLift > 1 && preClearCap >= baseDemandTotal * 0.96)
-    ? decSurplus * 0.92 * ((md.demandLift - 1) / 0.28)
+  const decClearCap = (isSeasonalGate && mdLift > 1 && preClearCap >= baseDemandTotal * 0.96)
+    ? decSurplus * 0.92 * Math.min(1.2, (mdLift - 1) / 0.28)
     : 0;
   const baseThroughputCap = preClearCap + decClearCap;
   const carryShare = getRegimeCarryShare(decision?.demandRegime);
@@ -154,7 +198,7 @@ export function computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx =
   const trimmedPipelineUnits = Math.min(Math.max(0, rawPipeNow), Math.max(0, Number(shockFx?.trimPipelineUnits || 0)));
   const pipeNow = Math.max(0, rawPipeNow - trimmedPipelineUnits);
   return {
-    md, demandMult, arrivalsThisMonth, deferredArrivalUnits, onHandStart, lockedNonMovers, instantAir, leadMonths, carryShare, prevBacklog, isSeasonalGate,
+    md, mdLift, demandMult, arrivalsThisMonth, deferredArrivalUnits, onHandStart, lockedNonMovers, instantAir, leadMonths, carryShare, prevBacklog, isSeasonalGate,
     sameMonthOcean, physicalAvailable, sellableAvailable, baseThroughputCap, baseDemandTotal, demandTotal, pipeNow, trimmedPipelineUnits,
   };
 }
@@ -173,7 +217,7 @@ export function fulfilmentLimits(win, multiConstraints, dispatchLimit = Infinity
 export function computeMonthPnl({
   actor, monthIdx, demandByFamily, shockFx = {}, decision = {}, constraints, isDec = false,
   portfolio = null, multiConstraints = null, customerAllocation = null,
-  domainId = 'consumer_goods', fashionFlow = null,
+  domainId = 'consumer_goods', fashionFlow = null, auditFeeEur: auditFeeOverride = 0,
   win = computeSupplyWindow({ actor, monthIdx, demandByFamily, shockFx, decision, constraints, domainId }),
   limits = fulfilmentLimits(win, multiConstraints),
 }) {
@@ -218,37 +262,52 @@ export function computeMonthPnl({
   }
   const liquidated = proactiveClearedUnits + actualTailExitUnits + forcedLiquidated;
 
+  const offpriceAccessMult = clamp(Number(actor?.offpriceAccessMult ?? 1.0), 0.75, 1.0);
+  const offpricePenaltyMult = 1 + Math.max(0, 1 - offpriceAccessMult) * 0.60;
   let effPriceFactor = win.md.priceFactor;
-  if (isSeasonalGate && win.md.demandLift > 1 && salesTotal > win.baseDemandTotal) {
-    const baseSold = win.baseDemandTotal;
-    const liftSold = salesTotal - baseSold;
-    const prePromoOverhang = Math.max(0, win.physicalAvailable - baseSold - gateCap);
-    const fenceShare = clamp(Math.min(liftSold, Math.max(0, prePromoOverhang - 400)) / Math.max(1, liftSold), 0, 1);
-    const minLeak = win.md.id === 'targeted' ? 0.34 : 0.56;
-    const baseFactor = 1 - (1 - win.md.priceFactor) * (1 - (1 - minLeak) * fenceShare);
-    effPriceFactor = (baseSold * baseFactor + liftSold * win.md.priceFactor) / salesTotal;
+  if (win.md.priceFactor < 1 && salesTotal > 0) {
+    const wsFenceShare = isFashion
+      ? (fashionFlow?.orderbookSplit?.preSoldShare ?? 0.32) * 0.78
+      : 0.30;
+    const baseSold = Math.min(salesTotal, win.baseDemandTotal);
+    const liftSold = Math.max(0, salesTotal - baseSold);
+    const fencedUnits = Math.round(baseSold * wsFenceShare);
+    const discountedBase = Math.max(0, baseSold - fencedUnits);
+    if (isSeasonalGate && liftSold > 0) {
+      const prePromoOverhang = Math.max(0, win.physicalAvailable - win.baseDemandTotal - gateCap);
+      const gateFenceShare = clamp(Math.min(liftSold, Math.max(0, prePromoOverhang - 400)) / Math.max(1, liftSold), 0, 1);
+      const minLeak = win.md.id === 'targeted' ? 0.34 : 0.56;
+      const baseFactor = 1 - (1 - win.md.priceFactor) * (1 - (1 - minLeak) * gateFenceShare);
+      const blendedBase = Math.min(baseFactor, 1 - (1 - win.md.priceFactor) * (1 - wsFenceShare));
+      effPriceFactor = (baseSold * blendedBase + liftSold * win.md.priceFactor) / salesTotal;
+    } else {
+      effPriceFactor = (fencedUnits * 1.0 + (discountedBase + liftSold) * win.md.priceFactor) / salesTotal;
+    }
   }
   const glutHaircut = isSeasonalGate && forcedLiquidated > 0 ? clamp((forcedLiquidated - 18_000) / 20_000, 0, 1) * 14.5 : 0;
 
   let revenueEur = 0;
   let cogsEur = 0;
   let liquidationLossEur = 0;
+  const obsWeightSum = isFashion ? fams.reduce((s, f) => s + ((demandByFamily[f.id] || 0) / rawDemSum) * f.markdownLoss, 0) : 1;
   for (const fam of fams) {
     const share = (demandByFamily[fam.id] || 0) / rawDemSum;
     revenueEur += salesTotal * share * (fam.aspEur + priceBonus + aspMixDelta) * CHANNEL_MARGIN_MULT * effPriceFactor;
     cogsEur += salesTotal * share * fam.cogsEur;
     if (isFashion) {
       const clrMult = Number.isFinite(Number(fashionFlow.clearanceCogsMult)) ? Number(fashionFlow.clearanceCogsMult) : PROACTIVE_CLEARANCE_COGS_MULT;
-      liquidationLossEur += proactiveClearedUnits * share * fam.cogsEur * clrMult * effLiqMult;
-      const unitForcedWriteOff = Math.min(fam.cogsEur * 1.05, fam.cogsEur * FORCED_LIQ_COGS_MULT + 1.5 + glutHaircut * 0.35);
-      liquidationLossEur += forcedLiquidated * share * unitForcedWriteOff * effLiqMult;
+      liquidationLossEur += proactiveClearedUnits * share * fam.cogsEur * clrMult * effLiqMult * offpricePenaltyMult;
+      const obsShare = obsWeightSum > 0 ? (share * fam.markdownLoss) / obsWeightSum : share;
+      const unitForcedWriteOff = Math.min(fam.cogsEur * 1.05, fam.cogsEur * (0.45 + 0.65 * fam.markdownLoss) + 1.5 + glutHaircut * 0.35);
+      liquidationLossEur += forcedLiquidated * obsShare * unitForcedWriteOff * effLiqMult * offpricePenaltyMult;
     } else {
       const unitLiqWriteOff = Math.min(fam.cogsEur * 1.05, fam.cogsEur * (0.45 + 0.30 * fam.markdownLoss) + 1.8 + glutHaircut * 0.45);
-      liquidationLossEur += forcedLiquidated * share * unitLiqWriteOff * effLiqMult;
+      liquidationLossEur += forcedLiquidated * share * unitLiqWriteOff * effLiqMult * offpricePenaltyMult;
     }
   }
   const grossWholesaleRevenueEur = Math.round(revenueEur);
-  const wholesaleRealizationMult = isFashion ? (1 - WHOLESALE_SHARE * WHOLESALE_REALIZATION_HAIRCUT_PCT) : 1;
+  const wsHaircutShare = isFashion ? (fashionFlow?.orderbookSplit?.preSoldShare ?? WHOLESALE_SHARE) : WHOLESALE_SHARE;
+  const wholesaleRealizationMult = isFashion ? (1 - wsHaircutShare * WHOLESALE_REALIZATION_HAIRCUT_PCT) : 1;
   revenueEur = isFashion ? Math.round(grossWholesaleRevenueEur * wholesaleRealizationMult) : grossWholesaleRevenueEur;
   const wholesaleRealizationHaircutEur = grossWholesaleRevenueEur - revenueEur;
   cogsEur = Math.round(cogsEur);
@@ -259,29 +318,36 @@ export function computeMonthPnl({
   const orderedUnits = constraints.oceanUnits + constraints.airUnits + constraints.nearshoreUnits + win.instantAir;
   const logProf = getDomainLogisticsProfile(domainId);
   const airRateEur = round(Math.max(logProf.minAirRateEur, logProf.airFreightEur + Number(shockFx.airRateDelta || 0) * logProf.airBridgeDiscountScale), 2);
-  const freightEur = Math.round(constraints.oceanUnits * logProf.oceanFreightEur + (constraints.airUnits + win.instantAir) * airRateEur + constraints.nearshoreUnits * logProf.nearshoreFreightPremEur);
+  const bunkerMult = Number(constraints.oceanDistanceDelta || 0) > 0 ? 1 + (Number(constraints.oceanDistanceDelta) / 18_500) * 0.45 : 1.0;
+  const freightEur = Math.round(constraints.oceanUnits * logProf.oceanFreightEur * bunkerMult + (constraints.airUnits + win.instantAir) * airRateEur + constraints.nearshoreUnits * logProf.nearshoreFreightPremEur);
   const missingInstantAir = Math.max(0, win.instantAir - Number(constraints.instantAirUnits || 0));
   const co2Tonnes = round(constraints.co2Tonnes + (missingInstantAir * logProf.airKgCo2ePerUnit * airScale) / 1000, 2);
   const carbonCostEur = Math.round(co2Tonnes * effCarbon);
+  const caTotals = customerAllocation?.totals;
+  const baselineCtsEur = caTotals ? Math.round((caTotals.pickPackTotalEur || 0) + (caTotals.returnsTotalEur || 0) + (caTotals.lastMileTotalEur || 0)) : 0;
+  const receivablesWorkingCapEur = caTotals ? Math.round(caTotals.receivablesWorkingCapEur || 0) : 0;
   const invWorkingCapitalEur = Math.round((endOnHand + Math.max(0, win.pipeNow) * 0.82) * unitCogsEur);
-  const shortageDsoWcDelta = Math.round(customerAllocation?.totals?.dsoWorkingCapDeltaEur || 0);
+  const shortageDsoWcDelta = Math.round(caTotals?.dsoWorkingCapDeltaEur || 0);
   const waveDsoWcDelta = Math.round(customerAllocation?.waveDsoWcDeltaEur || 0);
   const dsoWcDeltaEur = shortageDsoWcDelta || waveDsoWcDelta;
-  const workingCapitalEur = Math.max(0, invWorkingCapitalEur + dsoWcDeltaEur);
+  const workingCapitalEur = Math.max(0, invWorkingCapitalEur + (caTotals ? receivablesWorkingCapEur : dsoWcDeltaEur));
   const whFactor = Number(shockFx.warehouseFactorSet ?? actor.warehouseFactor);
-  // Shortage receivables WACC is already accounted in pocketMarginTotalEur / portfolioCtsNetCostEur.
-  const holdingWcBaseEur = shortageDsoWcDelta !== 0 ? invWorkingCapitalEur : workingCapitalEur;
-  const holdingEur = Math.round(holdingWcBaseEur * (logProf.annualWacc / 12) + ((win.onHandStart + endOnHand) * 0.5) * logProf.holdingFeePerUnitMo * whFactor);
-  const stockoutPenaltyEur = carryShare > 0
-    ? Math.round(lostUnits * STOCKOUT_PENALTY_EUR) + backorderFeeEur
-    : Math.round(stockoutTotal * STOCKOUT_PENALTY_EUR);
+  const holdingWcBaseEur = workingCapitalEur;
+  const pullForwardHoldCostEur = Math.round(Number(constraints.pullForwardHoldCostEur) || 0);
+  const holdingEur = Math.round(holdingWcBaseEur * (logProf.annualWacc / 12) + ((win.onHandStart + endOnHand) * 0.5) * logProf.holdingFeePerUnitMo * whFactor) + pullForwardHoldCostEur;
+  const totalSlaShortUnits = (customerAllocation?.tiers || []).reduce((s, t) => s + (t.slaShortUnits || 0), 0);
+  const rawShortUnits = carryShare > 0 ? lostUnits : Math.round(stockoutTotal);
+  const nonSlaShortUnits = Math.max(0, rawShortUnits - totalSlaShortUnits);
+  const stockoutPenaltyEur = (carryShare > 0 ? backorderFeeEur : 0)
+    + Math.round(nonSlaShortUnits * (caTotals ? 3.5 : STOCKOUT_PENALTY_EUR));
   const lateChurnTaxEur = Math.round(constraints.frozenChurnTaxEur || 0);
   const opsResponseCostEur = Math.round(constraints.opsResponseCostEur || 0);
   const shockFeeEur = shockFx.cashDeltaEur ? -Math.round(shockFx.cashDeltaEur) : 0;
-  const churnAndOpsEur = lateChurnTaxEur + opsResponseCostEur + shockFeeEur;
+  const auditFeeEur = Math.max(0, Math.round(Number(auditFeeOverride) || 0));
+  const churnAndOpsEur = lateChurnTaxEur + opsResponseCostEur + shockFeeEur + auditFeeEur;
 
   const complexitySavedEur = Math.round(portfolio?.complexityCostSavedEur || 0);
-  const handlingCostDeltaEur = Math.round(salesTotal * Number(portfolio?.handlingDeltaPerUnitEur || 0));
+  const handlingCostDeltaEur = Math.round(salesTotal * Number(portfolio?.handlingDeltaPerUnitEur || 0) * (caTotals ? 0.30 : 1.0));
   const pickOvertimeCostEur = Math.round(multiConstraints?.pickOvertimeCostEur || 0);
   const reintroSetupFeeEur = Math.round(portfolio?.reintroSetupFeeEur || 0);
   const rawTailWriteOff = Math.round(portfolio?.tailExitWriteOffEur || 0);
@@ -289,14 +355,17 @@ export function computeMonthPnl({
     ? Math.round(rawTailWriteOff * (actualTailExitUnits / requestedTailExit))
     : rawTailWriteOff;
   const policySwitchFeeEur = Math.round(portfolio?.policySwitchFeeEur || 0);
-  const caTotals = customerAllocation?.totals;
   const slaChargebackEur = Math.round(caTotals?.slaChargebackEur || 0);
   const policyAdvantageEur = Math.round(caTotals?.policyAdvantageEur || 0);
-  const fairShareSlaEur = Math.round(caTotals?.fairShareSlaChargebackEur || 0);
-  const customerNetBenefitEur = caTotals ? (policyAdvantageEur - fairShareSlaEur) : 0;
+  const channelMixDeltaEur = (caTotals && customerAllocation.shortageUnits > 0)
+    ? Math.round((caTotals.grossMarginTotalEur || 0) - (caTotals.fairShareGrossMarginTotalEur ?? caTotals.grossMarginTotalEur ?? 0))
+    : 0;
+  const d2cErosionEur = Math.round(caTotals?.d2cErosionEur || 0);
+  const customerNetBenefitEur = caTotals ? (channelMixDeltaEur - slaChargebackEur - d2cErosionEur) : 0;
   const rawStartNm = Math.max(0, Number(actor.nonMoverUnits) || 0);
   const forcedLiqNmShare = isSeasonalGate ? 0.40 : 1.0;
-  const survivingNm = Math.max(0, Math.round(rawStartNm) - Math.round(proactiveClearedUnits) - Math.round(forcedLiquidated * forcedLiqNmShare));
+  const tailExitClearedUnits = Math.round(actualTailExitUnits * 0.75);
+  const survivingNm = Math.max(0, Math.round(rawStartNm) - Math.round(proactiveClearedUnits) - tailExitClearedUnits - Math.round(forcedLiquidated * forcedLiqNmShare));
   const stepOutAgedUnits = isFashion
     ? computeFashionStepOutAging({
       isSeasonalGate, endOnHand, survivingNonMovers: survivingNm, healthyCarryUnits: coverPol.healthyCarryUnits,
@@ -306,6 +375,7 @@ export function computeMonthPnl({
     ? reconcileFashionNonMovers({
       nonMoverStart: rawStartNm,
       proactiveClearedUnits,
+      tailExitClearedUnits,
       forcedLiquidatedUnits: forcedLiquidated,
       forcedLiqNonMoverShare: forcedLiqNmShare,
       newNonMoverInflowUnits: Math.max(0, Number(fashionFlow.newNonMoverInflowUnits) || 0),
@@ -322,14 +392,14 @@ export function computeMonthPnl({
     freight: -freightEur - carbonCostEur,
     handling: 0 - manualOverflowCostEur,
     inventory: -holdingEur - nonMoverStorageFeeEur - liquidationLossEur,
-    service: customerNetBenefitEur - stockoutPenaltyEur,
+    service: customerNetBenefitEur - baselineCtsEur - stockoutPenaltyEur,
     range: complexitySavedEur - handlingCostDeltaEur - pickOvertimeCostEur - reintroSetupFeeEur
       - tailExitWriteOffEur - policySwitchFeeEur,
     operations: 0 - churnAndOpsEur,
     overhead: -FIXED_OPEX_EUR,
   };
   const ebtEur = Object.values(profitLines).reduce((sum, line) => sum + line, 0);
-  const portfolioCtsNetCostEur = fashionLogDeltaEur - profitLines.range - customerNetBenefitEur;
+  const portfolioCtsNetCostEur = fashionLogDeltaEur - profitLines.range + baselineCtsEur - customerNetBenefitEur;
   const rawPrevWc = actor.prevWorkingCapitalEur;
   const prevWcEur = rawPrevWc !== null && rawPrevWc !== undefined && rawPrevWc !== '' && Number.isFinite(Number(rawPrevWc))
     ? Number(rawPrevWc)
@@ -341,7 +411,8 @@ export function computeMonthPnl({
   const co2PerUnitKg = round((co2Tonnes * 1000) / Math.max(1, orderedUnits), 2);
   const ebtMarginPct = revenueEur > 0 ? (ebtEur / revenueEur) * 100 : 0;
 
-  const otherLeakageEur = stockoutPenaltyEur + churnAndOpsEur + (portfolioCtsNetCostEur - fashionLogDeltaEur - tailExitWriteOffEur);
+  const otherLeakageEur = Math.max(0, stockoutPenaltyEur + churnAndOpsEur + pickOvertimeCostEur
+    + slaChargebackEur + d2cErosionEur + reintroSetupFeeEur + policySwitchFeeEur + Math.max(0, handlingCostDeltaEur));
   const fashionExtras = isFashion ? {
     manualOverflowCostEur,
     proactiveOffloadCostEur: Math.round(fashionFlow.proactiveOffloadCostEur || 0),
@@ -351,8 +422,8 @@ export function computeMonthPnl({
     proactiveClearedUnits: Math.round(proactiveClearedUnits),
     forcedLiquidatedUnits: Math.round(forcedLiquidated),
     faceVsAllIn: computeFaceVsAllInMargin({
-      revenueEur: grossWholesaleRevenueEur, wholesaleShare: WHOLESALE_SHARE,
-      wholesaleRealizationHaircutEur, otherLeakageEur,
+      revenueEur: grossWholesaleRevenueEur, wholesaleShare: wsHaircutShare,
+      wholesaleRealizationHaircutEur, otherLeakageEur, baselineCtsEur,
       cogsEur, freightEur, carbonCostEur,
       manualOverflowCostEur,
       nonMoverStorageFeeEur,
@@ -361,28 +432,28 @@ export function computeMonthPnl({
   } : {};
 
   return {
-    unitsSold: Math.round(salesTotal), exactSold: salesTotal, exactLiquidated: liquidated, exactEndOnHand: endOnHand,
+    unitsSold: Math.round(salesTotal), exactSold: salesTotal, exactLiquidated: liquidated, exactForcedLiquidated: forcedLiquidated, exactEndOnHand: endOnHand,
     exactSameMonthOcean: win.sameMonthOcean, orderedUnits,
     openingStock: Math.round(win.onHandStart), sellableUnits: Math.round(win.sellableAvailable),
     shippingCapacity: Math.round(limits.capacity),
     deferredArrivalUnits: Math.round(win.deferredArrivalUnits || 0),
-    demandUnits: win.demandTotal, stockoutUnits: Math.round(stockoutTotal), liquidatedUnits: Math.round(liquidated),
+    demandUnits: win.demandTotal, stockoutUnits: Math.round(stockoutTotal), liquidatedUnits: Math.round(liquidated), forcedLiquidatedUnits: Math.round(forcedLiquidated),
     freshDemandUnits, freshShortfallUnits, actualTailExitUnits,
     nextBacklogUnits, lostUnits, backorderFeeEur,
     endOnHand: Math.round(endOnHand), workingCapitalEur, prevWorkingCapitalEur: workingCapitalEur,
     wcDeltaEur, freeCashFlowEur, cashEur,
     revenueEur, grossWholesaleRevenueEur, wholesaleRealizationHaircutEur, cogsEur, freightEur, carbonCostEur,
-    holdingEur, stockoutPenaltyEur, liquidationLossEur, lateChurnTaxEur, opsResponseCostEur, shockFeeEur,
+    holdingEur, stockoutPenaltyEur, liquidationLossEur, lateChurnTaxEur, opsResponseCostEur, shockFeeEur, auditFeeEur,
     churnAndOpsEur, complexitySavedEur, handlingCostDeltaEur, pickOvertimeCostEur, reintroSetupFeeEur,
-    tailExitWriteOffEur, policySwitchFeeEur, fashionLogDeltaEur, customerNetBenefitEur,
+    tailExitWriteOffEur, policySwitchFeeEur, fashionLogDeltaEur, baselineCtsEur, customerNetBenefitEur, d2cErosionEur,
     slaChargebackEur, policyAdvantageEur, portfolioCtsNetCostEur,
     activeSkuCount: portfolio?.activeSkuCount ?? (domainId === 'fashion_house' ? 100_000 : 1200), fixedOpexEur: FIXED_OPEX_EUR,
     profitLines, ebtEur, ebtMarginPct: round(ebtMarginPct, 2), serviceLevelPct, co2Tonnes, co2PerUnitKg,
     ...fashionExtras,
     balancedScore: calcIbpBalancedScore({
       ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur: workingCapitalEur, co2PerUnitKg,
-      liquidatedUnits: liquidated, peakHubUtilPct: constraints.peakHubUtilPct || 0, wcCapEur: coverPol.wcCapEur,
-      carbonCapTonnes: logProf.carbonCorridorCapTonnes,
+      liquidatedUnits: liquidated, forcedLiquidatedUnits: forcedLiquidated, peakHubUtilPct: constraints.peakHubUtilPct || 0, wcCapEur: coverPol.wcCapEur,
+      carbonCapTonnes: logProf.carbonCorridorCapTonnes, freeCashFlowEur,
     }),
   };
 }
@@ -397,11 +468,13 @@ export function summarizeIbpActor(actor, domainId = 'consumer_goods') {
   const co2Tonnes = actor.cumCo2Kg / 1000;
   const co2PerUnitKg = actor.cumMoved > 0 ? actor.cumCo2Kg / actor.cumMoved : 0.5;
   const canonicalChurn = Math.round(vs.lateChurnTaxEur);
+  const cumFcf = actor.cashEur - 2_800_000;
+  const fcfConversionRatio = actor.cumEbtEur > 0 ? cumFcf / actor.cumEbtEur : (cumFcf >= 0 ? 1 : -1);
   const balancedScore = calcIbpBalancedScore({
     ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur: actor.peakWorkingCapitalEur, co2PerUnitKg,
-    netFvaPp: vs.consensusFvaPp, liquidatedUnits: actor.cumLiquidated,
+    netFvaPp: vs.consensusFvaPp, liquidatedUnits: actor.cumLiquidated, forcedLiquidatedUnits: actor.cumForcedLiquidated ?? actor.cumLiquidated,
     peakHubUtilPct: actor.peakHubUtilPct, trust: actor.trust, wcCapEur: coverPol.wcCapEur,
-    carbonCapTonnes: logProf.carbonCorridorCapTonnes,
+    carbonCapTonnes: logProf.carbonCorridorCapTonnes, fcfConversionRatio,
   });
   const onTargetShare = actor.decisionLog.filter((d) => d.status === 'ON_TARGET').length / Math.max(1, actor.decisionLog.length);
   const avgActiveSkus = actor.monthlyLog.length > 0
@@ -480,7 +553,7 @@ export function buildIbpCoaching(player, bot, monthlyLog, decisionLog, vintageSu
     const wcSign = wcDeltaEur >= 0 ? '+' : '-';
     const mdHint = isFashion ? 'trigger Jan / Jul seasonal clearance & proactive AW overflow earlier' : 'trigger Oct–Dec markdowns earlier';
     insights.push(
-      `Year-end liquidated ${player.totalLiquidated.toLocaleString('en-US')} excess units (peak WC €${(player.peakWorkingCapitalEur / 1_000_000).toFixed(2)}M, ${wcSign}€${Math.round(Math.abs(wcDeltaEur) / 1000).toLocaleString('en-US')}k vs OR Bot). Trim biased upside and ${mdHint}.`,
+      `Year-end liquidated ${player.totalLiquidated.toLocaleString('en-US')} excess units (peak WC €${(player.peakWorkingCapitalEur / 1_000_000).toFixed(2)}M, ${wcSign}€${Math.round(Math.abs(wcDeltaEur) / 1000).toLocaleString('en-US')}k vs computer plan). Trim biased upside and ${mdHint}.`,
     );
   }
   const avgSkus = Math.round(player.avgActiveSkus ?? player.activeSkuCount ?? baseSkus);
@@ -491,7 +564,7 @@ export function buildIbpCoaching(player, bot, monthlyLog, decisionLog, vintageSu
     if (slaTotal > 0) whyParts.push(`€${Math.max(1, Math.round(slaTotal / 1000)).toLocaleString('en-US')}k Key-Account OTIF SLA chargebacks`);
     const pruneBand = isFashion ? '18–30%' : '12–20%';
     insights.push(
-      `Ran with ${whyParts.join(' and ')}. Switch to Go Deeper: 6-Stage IBP to unlock Stage 1 ${pruneBand} SKU pruning and Stage 5 Pocket-Margin LP allocation — the Shadow OR Bot's core structural edge.`,
+      `Ran with ${whyParts.join(' and ')}. Switch to Detailed view to unlock Stage 1 ${pruneBand} SKU pruning and Stage 5 Pocket-Margin LP allocation — the computer plan's core structural edge.`,
     );
   }
   const peakHub = [...monthlyLog].sort((a, b) => (b.peakHubUtilPct || 0) - (a.peakHubUtilPct || 0))[0];
@@ -516,8 +589,8 @@ export function buildIbpCoaching(player, bot, monthlyLog, decisionLog, vintageSu
   const ebtDiff = player.ebtEur - bot.ebtEur;
   if (insights.length < 3) {
     insights.push(ebtDiff >= 0
-      ? `You outperformed the Shadow OR Bot by €${Math.round(ebtDiff / 1000).toLocaleString('en-US')}k EBT while keeping cross-functional alignment at ${player.orgAlignment}/100.`
-      : `The Shadow OR Bot led by €${Math.round(Math.abs(ebtDiff) / 1000).toLocaleString('en-US')}k EBT mainly through SKU pruning, Auto-Debias, and Pocket-Margin LP allocation.`);
+      ? `You outperformed the computer plan by €${Math.round(ebtDiff / 1000).toLocaleString('en-US')}k EBT while keeping cross-functional alignment at ${player.orgAlignment}/100.`
+      : `The computer plan led by €${Math.round(Math.abs(ebtDiff) / 1000).toLocaleString('en-US')}k EBT mainly through SKU pruning, Auto-Debias, and Pocket-Margin LP allocation.`);
   }
   if (insights.length < 3) {
     insights.push(`Net FVA ended at ${netFvaPp >= 0 ? '+' : ''}${netFvaPp.toFixed(1)} pp with ${player.serviceLevelPct.toFixed(1)}% fill rate and ${player.co2Tonnes.toFixed(1)} tCO₂e total freight emissions.`);

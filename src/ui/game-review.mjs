@@ -97,6 +97,14 @@ export function buildBoardroomReviewJson(gameState) {
       projectedEbtEur: Math.round(Number(row.projectedEbtEur ?? 0)),
       realizedEbtEur: Math.round(Number(row.realizedEbtEur ?? mRow.ebtEur ?? 0)),
       deltaEbtEur: Math.round(Number(row.deltaEbtEur ?? 0)),
+      revenueEur: Math.round(Number(mRow.revenueEur ?? 0)),
+      cogsEur: Math.round(Number(mRow.cogsEur ?? 0)),
+      baselineCtsEur: Math.round(Number(mRow.baselineCtsEur ?? 0)),
+      workingCapitalEur: Math.round(Number(mRow.workingCapitalEur ?? 0)),
+      wcDeltaEur: Math.round(Number(mRow.wcDeltaEur ?? 0)),
+      freeCashFlowEur: Math.round(Number(mRow.freeCashFlowEur ?? 0)),
+      cashEur: Math.round(Number(mRow.cashEur ?? 0)),
+      profitLines: mRow.profitLines || gameState?.monthResults?.[mIdx]?.actualProfit || null,
       projectedFillPct: Number(Number(row.projectedFillPct ?? 0).toFixed(1)),
       realizedFillPct: Number(Number(row.realizedFillPct ?? mRow.serviceLevelPct ?? 0).toFixed(1)),
       co2Tonnes: Number(Number(mRow.co2Tonnes ?? 0).toFixed(2)),
@@ -128,6 +136,7 @@ export function buildBoardroomReviewJson(gameState) {
       deltas: r.deltas || null,
     },
     decisions,
+    ...(Array.isArray(gameState?.roleplayLog) && gameState.roleplayLog.length ? { roleplayLog: gameState.roleplayLog } : {}),
   };
 }
 
@@ -147,6 +156,13 @@ export function buildDecisionLogCsv(gameState) {
     ['plan_ebt_eur', (d) => d.projectedEbtEur],
     ['actual_ebt_eur', (d) => d.realizedEbtEur],
     ['delta_ebt_eur', (d) => d.deltaEbtEur],
+    ['revenue_eur', (d) => d.revenueEur],
+    ['cogs_eur', (d) => d.cogsEur],
+    ['baseline_cts_eur', (d) => d.baselineCtsEur],
+    ['working_capital_eur', (d) => d.workingCapitalEur],
+    ['wc_delta_eur', (d) => d.wcDeltaEur],
+    ['free_cash_flow_eur', (d) => d.freeCashFlowEur],
+    ['cash_eur', (d) => d.cashEur],
     ['plan_fill_pct', (d) => d.projectedFillPct],
     ['actual_fill_pct', (d) => d.realizedFillPct],
     ['co2_tonnes', (d) => d.co2Tonnes],
@@ -183,7 +199,7 @@ export function syncReviewMpPodium(
   {
     mpRoom = null, mpSelfId = '', botSummary = null, mpIsHost = false, onMpRematch = null, onMpOpenRoom = null,
     rpSummary = null, rpSelfSeatIds = [], onRpRematch = null, labelPack = null,
-    rpReplayOppositeLabel = '', onRpReplayOpposite = null, rpSameSeedComparison = null,
+    rpReplayOppositeLabel = '', onRpReplayOpposite = null, rpSameSeedComparison = null, rpFogOverrideUsed = false,
   } = {},
 ) {
   const isRoleplayRoom = Boolean(mpRoom && mpRoom.config?.matchType === 'roleplay');
@@ -197,6 +213,7 @@ export function syncReviewMpPodium(
         labelPack,
         replayOppositeLabel: rpReplayOppositeLabel,
         sameSeedComparison: rpSameSeedComparison,
+        fogOverrideUsed: rpFogOverrideUsed,
       })
       : '';
     rpHost.innerHTML = rpHtml;
@@ -236,8 +253,13 @@ function businessReview({ review, monthResults }, canInspect) {
   const { player } = review;
   const planned = sumProfitLines(monthResults.map(m => m.planProfit));
   const delivered = sumProfitLines(monthResults.map(m => m.actualProfit));
+  const totalRevenue = monthResults.reduce((s, m) => s + (m.player?.revenueEur || 0), 0);
+  const totalFcf = monthResults.reduce((s, m) => s + (m.player?.freeCashFlowEur || 0), 0);
   const metrics = [
+    ['Net revenue', formatEur(totalRevenue)],
     ['Profit before tax', formatEur(player.ebtEur)],
+    ['Free cash flow', formatEur(totalFcf)],
+    ['Ending cash', formatEur(player.cashEur)],
     ['Service level', formatPct(player.serviceLevelPct, 2)],
     ['Unfilled units', formatUnits(player.totalStockouts)],
     ['Peak working capital', formatEur(player.peakWorkingCapitalEur)],
@@ -274,7 +296,7 @@ export function renderBoardroomReview(
     onNewRun = null, onReplay = null, onSwitchScenario = null, onInspectMonth = null,
     mpRoom = null, mpSelfId = '', mpIsHost = false, onMpRematch = null, onMpOpenRoom = null, onMpLeaveRoom = null,
     rpSelfSeatIds = [], onRpRematch = null, onRpExit = null, labelPack = null,
-    rpReplayOppositeLabel = '', onRpReplayOpposite = null, rpSameSeedComparison = null,
+    rpReplayOppositeLabel = '', onRpReplayOpposite = null, rpSameSeedComparison = null, rpFogOverrideUsed = false,
   } = {},
 ) {
   const r = gameState.review;
@@ -309,8 +331,8 @@ export function renderBoardroomReview(
   const missedCount = sleeperHits.filter((h) => h && !h.captured).length;
   const sleeperSummaryHtml = (missedBreakoutEur > 0 || sleeperHits.length > 0 || reintroFeeEur > 0)
     ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
-        ${missedBreakoutEur > 0 ? `<span class="badge badge-risk">Sleeper Breakouts Missed: ${missedCount || 1} (-${formatCompactEur(missedBreakoutEur, 1)})</span>` : ''}
-        ${capturedCount > 0 ? `<span class="badge badge-good">Sleepers Captured: ${capturedCount}</span>` : ''}
+        ${missedBreakoutEur > 0 ? `<span class="badge badge-risk">Sleeper Opportunity Missed (coaching note, not in P&amp;L): ${missedCount || 1} (~${formatCompactEur(missedBreakoutEur, 1)})</span>` : ''}
+        ${capturedCount > 0 ? `<span class="badge badge-good">Sleeper Opportunities Kept (coaching note): ${capturedCount}</span>` : ''}
         ${reintroFeeEur > 0 ? `<span class="badge badge-warn">SKU Re-Onboarding Fees: ${formatCompactEur(reintroFeeEur, 1)}</span>` : ''}
       </div>`
     : '';
@@ -474,7 +496,7 @@ export function renderBoardroomReview(
   syncReviewMpPodium(container, {
     mpRoom, mpSelfId, botSummary: r.bot, mpIsHost, onMpRematch, onMpOpenRoom,
     rpSummary, rpSelfSeatIds, onRpRematch, labelPack: effPack,
-    rpReplayOppositeLabel, onRpReplayOpposite, rpSameSeedComparison,
+    rpReplayOppositeLabel, onRpReplayOpposite, rpSameSeedComparison, rpFogOverrideUsed,
   });
 
   const canvas = container.querySelector('#scorecard-canvas');

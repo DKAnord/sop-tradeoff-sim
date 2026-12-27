@@ -25,6 +25,7 @@ export function normalizeConfig(raw = {}, prev = {}, validateScenario = true) {
   const matchType = raw?.matchType === 'roleplay' ? 'roleplay' : raw?.matchType === 'arena' ? 'arena' : (prev.matchType || 'arena');
   const fogMode = FOG_MODES.includes(raw?.fogMode) ? raw.fogMode : (prev.fogMode || 'workshop_arc');
   const fogOverride = raw?.fogOverride === 'fog' || raw?.fogOverride === 'clear' ? raw.fogOverride : raw?.fogOverride === null ? null : (prev.fogOverride ?? null);
+  const horizonMonths = Number(raw?.horizonMonths) === 6 ? 6 : Number(raw?.horizonMonths) === 12 ? 12 : (prev.horizonMonths === 6 ? 6 : 12);
   const paceMode = matchType === 'roleplay' ? 'sync' : (raw?.paceMode === 'race' ? 'race' : raw?.paceMode === 'sync' ? 'sync' : (prev.paceMode || 'sync'));
   return {
     scenarioId: validateScenario ? (SCENARIO_ID_RE.test(id) ? id : fallback) : cleanText(id, 40, fallback),
@@ -32,7 +33,7 @@ export function normalizeConfig(raw = {}, prev = {}, validateScenario = true) {
     paceMode,
     depthRule: raw?.depthRule === 'simple' ? 'simple' : raw?.depthRule === 'any' ? 'any' : (prev.depthRule || 'any'),
     timerSec: VALID_TIMERS.has(t) ? t : (prev.timerSec ?? 0),
-    matchType, fogMode, fogOverride,
+    matchType, fogMode, fogOverride, horizonMonths,
   };
 }
 
@@ -79,7 +80,7 @@ function sanitizeSeatDecision(raw = {}) {
       patch[k] = cp; count += 1;
     }
   }
-  return { patch, rationaleId: cleanText(src.rationaleId, 32), rationaleText: cleanText(src.rationaleText, 90) };
+  return { patch, rationaleId: cleanText(src.rationaleId, 32), rationaleText: cleanText(src.rationaleText, 140) };
 }
 
 const resetPlayerMetrics = (p, monthIndex = 0) => Object.assign(p, {
@@ -210,7 +211,7 @@ function buildStandings(room, monthIndex, includeSkipped) {
   return entries.map((e, i) => ({ ...e, roundRank: i + 1 }));
 }
 
-function applySubmission(p, monthIndex, sub) {
+function applySubmission(p, monthIndex, sub, maxMonths = 12) {
   if (sub) {
     Object.assign(p, {
       lastMonthEbtEur: sub.monthEbtEur, cumEbtEur: sub.cumEbtEur, serviceLevelPct: sub.serviceLevelPct,
@@ -222,21 +223,23 @@ function applySubmission(p, monthIndex, sub) {
   }
   p.monthIndex = Math.max(p.monthIndex, monthIndex + 1);
   p.readyForCurrentMonth = false;
-  p.finished = Boolean((sub && sub.finished) || p.monthIndex >= 12);
+  p.finished = Boolean((sub && sub.finished) || p.monthIndex >= maxMonths);
 }
 
 export function recordTeamMetrics(room, player, msg) {
+  const maxMonths = room.config?.horizonMonths === 6 ? 6 : 12;
   const month = Math.trunc(Number(msg.monthIndex));
   if (!player || (room.phase !== 'playing' && room.phase !== 'finished')
-    || !Number.isInteger(month) || month < 0 || month > 12 || month < (room.teamSummary?.monthIndex ?? 0)) return false;
+    || !Number.isInteger(month) || month < 0 || month > maxMonths || month < (room.teamSummary?.monthIndex ?? 0)) return false;
   room.teamSummary = normalizeTeamSummary(msg.summary || {}, month);
   return true;
 }
 
 export function recordArenaMonth(room, player, msg) {
+  const maxMonths = room.config?.horizonMonths === 6 ? 6 : 12;
   const month = Math.trunc(Number(msg.monthIndex));
   if (!player || room.phase !== 'playing' || room.config.matchType === 'roleplay'
-    || !Number.isInteger(month) || month < 0 || month > 11) return null;
+    || !Number.isInteger(month) || month < 0 || month >= maxMonths) return null;
   const sync = room.config.paceMode === 'sync';
   if (sync && (month !== room.currentMonth || player.readyForCurrentMonth)) return null;
   const summary = normalizeSummary(msg.summary || {});
@@ -245,7 +248,7 @@ export function recordArenaMonth(room, player, msg) {
     player.readyForCurrentMonth = true;
     return { sync };
   }
-  applySubmission(player, month, summary);
+  applySubmission(player, month, summary, maxMonths);
   room.currentMonth = Math.max(room.currentMonth, ...room.players.map(p => p.monthIndex));
   const connected = room.players.filter(p => p.connected);
   if (connected.length && connected.every(p => p.finished)) {
@@ -257,18 +260,20 @@ export function recordArenaMonth(room, player, msg) {
 }
 
 export function revealSyncMonth(room, revealMonth, computeDeadline) {
-  if (room.phase !== 'playing' || room.config.paceMode !== 'sync' || revealMonth !== room.currentMonth || revealMonth > 11) return null;
-  for (const p of room.players) applySubmission(p, revealMonth, p.submissions[revealMonth] || null);
+  const maxMonths = room.config?.horizonMonths === 6 ? 6 : 12;
+  if (room.phase !== 'playing' || room.config.paceMode !== 'sync' || revealMonth !== room.currentMonth || revealMonth >= maxMonths) return null;
+  for (const p of room.players) applySubmission(p, revealMonth, p.submissions[revealMonth] || null, maxMonths);
   const roundStandings = buildStandings(room, revealMonth, true);
   room.currentMonth = revealMonth + 1;
-  room.phase = room.currentMonth >= 12 ? 'finished' : 'playing';
+  room.phase = room.currentMonth >= maxMonths ? 'finished' : 'playing';
   room.turnDeadlineMs = room.phase === 'finished' ? null : computeDeadline(room.config);
   room.lastReveal = { monthIndex: revealMonth, roundStandings };
   return { type: 'month_revealed', monthIndex: revealMonth, roundStandings, room: toRoomSnapshot(room) };
 }
 
 export function revealRoleplayMonth(room, revealMonth, computeDeadline, includeDrafts = false) {
-  if (room.phase !== 'playing' || room.config.matchType !== 'roleplay' || revealMonth !== room.currentMonth || revealMonth > 11) return null;
+  const maxMonths = room.config?.horizonMonths === 6 ? 6 : 12;
+  if (room.phase !== 'playing' || room.config.matchType !== 'roleplay' || revealMonth !== room.currentMonth || revealMonth >= maxMonths) return null;
   const fogWasActive = isRoomFogActive(room.config, revealMonth);
   const locked = (room.roleSubmissions && room.roleSubmissions[revealMonth]) || {};
   const seatSubmissions = {};
@@ -283,7 +288,7 @@ export function revealRoleplayMonth(room, revealMonth, computeDeadline, includeD
   room.roleHistory.push({ fogWasActive, patches });
   room.roleDrafts = {};
   room.currentMonth = revealMonth + 1;
-  room.phase = room.currentMonth >= 12 ? 'finished' : 'playing';
+  room.phase = room.currentMonth >= maxMonths ? 'finished' : 'playing';
   room.turnDeadlineMs = room.phase === 'finished' ? null : computeDeadline(room.config);
   for (const p of room.players) { p.monthIndex = room.currentMonth; p.readyForCurrentMonth = false; p.finished = room.phase === 'finished'; }
   room.lastRoleReveal = { monthIndex: revealMonth, seatSubmissions, fogWasActive };
@@ -327,8 +332,9 @@ export function saveRoleDraft(room, player, msg) {
 }
 
 export function applyRoleTurnSubmission(room, player, msg) {
+  const maxMonths = room.config?.horizonMonths === 6 ? 6 : 12;
   const mIdx = Math.trunc(Number(msg.monthIndex));
-  if (!player || room.phase !== 'playing' || room.config.matchType !== 'roleplay' || !Number.isInteger(mIdx) || mIdx !== room.currentMonth || mIdx < 0 || mIdx > 11) {
+  if (!player || room.phase !== 'playing' || room.config.matchType !== 'roleplay' || !Number.isInteger(mIdx) || mIdx !== room.currentMonth || mIdx < 0 || mIdx >= maxMonths) {
     return { accepted: false, shouldReveal: false };
   }
   if (!room.roleSubmissions[mIdx]) room.roleSubmissions[mIdx] = {};

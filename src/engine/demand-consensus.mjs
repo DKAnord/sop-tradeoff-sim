@@ -91,21 +91,25 @@ export function generateMarketSignals({
     let trueSignalPct;
 
     if (person.id === 'sales_vp') {
-      // Chronically optimistic (CG +12.5% / Fashion +14.0% historical bias), rarely strong evidence.
-      evidenceQuality = shockInfo.kind === 'spike' && roll > 0.45 ? 'mixed' : roll > 0.78 ? 'mixed' : 'weak';
+      // Chronically optimistic (CG +12.5% / Fashion +14.0% historical bias), occasionally strong evidence on spikes.
+      evidenceQuality = (shockInfo.kind === 'spike' && roll > 0.72) ? 'strong' : (shockInfo.kind === 'spike' && roll > 0.40) || roll > 0.76 ? 'mixed' : 'weak';
       const baseOpt = (isFashion ? 16.5 : 15) + rng() * 9 + shockInfo.demandLift * 45;
       deltaPct = round(clamp(baseOpt, 4, 34), 1);
-      trueSignalPct = evidenceQuality === 'mixed'
-        ? round(clamp(deltaPct * 0.45 + shockInfo.demandLift * 25, -8, 18), 1)
-        : round(clamp(1.5 + rng() * 3.5 + shockInfo.demandLift * 35, -10, 14), 1);
+      trueSignalPct = evidenceQuality === 'strong'
+        ? round(clamp(deltaPct * (0.78 + rng() * 0.14), 2, 26), 1)
+        : evidenceQuality === 'mixed'
+          ? round(clamp(deltaPct * 0.45 + shockInfo.demandLift * 25, -8, 18), 1)
+          : round(clamp(1.5 + rng() * 3.5 + shockInfo.demandLift * 35, -10, 14), 1);
     } else if (person.id === 'ecom_lead') {
-      // High-FVA operator (CG +2.8% / Fashion +3.0%): predominantly strong, real signal.
-      evidenceQuality = roll > 0.22 ? 'strong' : 'mixed';
+      // High-FVA operator (CG +2.8% / Fashion +3.0%): predominantly strong, occasionally weak.
+      evidenceQuality = roll < 0.14 ? 'weak' : roll > 0.30 ? 'strong' : 'mixed';
       const lift = (isFashion ? 6.2 : 6) + rng() * 9 + shockInfo.demandLift * 55;
       deltaPct = round(clamp(lift, -6, 28), 1);
       trueSignalPct = evidenceQuality === 'strong'
         ? round(clamp(deltaPct * (0.86 + rng() * 0.14), -8, 26), 1)
-        : round(clamp(deltaPct * 0.55 + (rng() - 0.5) * 3, -8, 20), 1);
+        : evidenceQuality === 'weak'
+          ? round(clamp(1.0 + (rng() - 0.5) * 4 + shockInfo.demandLift * 25, -8, 14), 1)
+          : round(clamp(deltaPct * 0.55 + (rng() - 0.5) * 3, -8, 20), 1);
     } else {
       // Cautious sandbagger (CG -6.5% / Fashion -5.0% bias).
       evidenceQuality = shockInfo.kind === 'miss' && roll > 0.35 ? 'strong' : roll > 0.72 ? 'mixed' : 'weak';
@@ -172,7 +176,7 @@ function debiasProposalUnits(proposal, isAudited) {
 
   let adjustedDelta = deltaPct;
   if (historicalFvaPp < 0) {
-    // Strip chronic historical bias from negative-FVA submitters.
+    // Strip chronic historical bias from negative-FVA submitters without peeking at hidden evidence when unaudited.
     const stripFactor = isAudited
       ? evidenceQuality === 'weak' ? 1.0 : evidenceQuality === 'mixed' ? 0.85 : 0.45
       : 0.85;
@@ -182,10 +186,12 @@ function debiasProposalUnits(proposal, isAudited) {
       adjustedDelta *= 0.45;
     }
   } else if (deltaPct > 0) {
-    // Positive-FVA operators keep strong evidence-backed uplifts intact.
-    if (evidenceQuality === 'strong') {
+    // Positive-FVA operators keep strong evidence-backed uplifts intact once audited.
+    if (!isAudited) {
+      adjustedDelta = deltaPct - Math.max(0, historicalBiasPct) * 0.20;
+    } else if (evidenceQuality === 'strong') {
       adjustedDelta = deltaPct - Math.max(0, historicalBiasPct) * 0.10;
-    } else if (isAudited && evidenceQuality === 'weak') {
+    } else if (evidenceQuality === 'weak') {
       adjustedDelta = deltaPct * 0.50;
     } else {
       adjustedDelta = deltaPct - Math.max(0, historicalBiasPct) * 0.25;
@@ -295,8 +301,8 @@ export function computeConsensusDemand({
       else trustDelta += 1.6;
     } else if (p.evidenceQuality === 'weak') {
       if (wRaw < 0.25) {
-        trustDelta += isAudited ? 1.0 : -1.8;
-      } else if (wRaw > 0.65) {
+        trustDelta += isAudited ? 0.8 : -1.2;
+      } else if (wRaw >= 0.65) {
         if (autoDebias) trustDelta += isAudited ? 0.6 : 0.1;
         else trustDelta += isAudited ? -1.0 : -2.2;
       } else {
@@ -329,11 +335,12 @@ export function computeConsensusDemand({
       ? 'amber'
       : 'ok';
 
+  const highFvaLbl = isFashion ? 'Wholesale & E-com' : 'D2C';
   let fvaRiskNote = 'Balanced consensus aligned with statistical signal and evidence quality.';
   if (effectiveSalesSharePct < 1) {
     fvaRiskNote = autoDebias
       ? 'Statistical baseline adopted (0% Sales weight — Auto-Debias inactive on zero commercial input).'
-      : 'Statistical baseline adopted (0% Sales weight — verify strong D2C evidence isn’t ignored).';
+      : `Statistical baseline adopted (0% Sales weight — verify strong ${highFvaLbl} evidence isn’t ignored).`;
   } else if (unDebiasedOptimismUnits > totalStatUnits * 0.025) {
     const heroLbl = isFashion ? resolvePackLabel(labelPack, 'brands.hero', famMap.hero.name) : 'Hero';
     fvaRiskNote = `Un-debiased optimism inflates ${heroLbl}/channel plan by +${fmtInt(unDebiasedOptimismUnits)} units above market signal; markdown risk elevated.`;
@@ -342,12 +349,14 @@ export function computeConsensusDemand({
     const wf = isFashion ? resolvePackLabel(labelPack, `brands.${worstBiasFamilyId}`, rawWf) : rawWf;
     fvaRiskNote = `Opposing family biases cancel at aggregate level (${biasWarningPct >= 0 ? '+' : ''}${biasWarningPct.toFixed(1)}% net), masking ${wf} (${familyBiasById[worstBiasFamilyId] >= 0 ? '+' : ''}${familyBiasById[worstBiasFamilyId].toFixed(1)}%).`;
   } else if (biasWarningPct < -4) {
-    fvaRiskNote = 'Plan sits meaningfully below market signal — verify D2C uplift wasn’t zeroed out.';
+    fvaRiskNote = `Plan sits meaningfully below market signal — verify ${highFvaLbl} uplift wasn’t zeroed out.`;
   } else if (autoDebias) {
     fvaRiskNote = totalClippedUnits >= totalStatUnits * 0.005
-      ? `Auto-debiasing trimmed ${fmtInt(totalClippedUnits)} biased units while preserving evidence-backed D2C momentum.`
+      ? `Auto-debiasing trimmed ${fmtInt(totalClippedUnits)} biased units while preserving evidence-backed ${highFvaLbl} momentum.`
       : 'Auto-debiasing active — minor net offset across families at current commercial weight.';
   }
+
+  const auditFeeEur = Math.max(0, audited.size - 1) * 4_500;
 
   const hasBudget = budgetUnits !== null && budgetUnits !== undefined
     && Number.isFinite(Number(budgetUnits)) && Number(budgetUnits) > 0;
@@ -381,6 +390,7 @@ export function computeConsensusDemand({
     hasBiasOffsetMasking,
     biasSeverity,
     fvaRiskNote,
+    auditFeeEur,
     blindConsensus: isBlind,
     budgetUnits: resolvedBudgetUnits,
     budgetGapUnits,

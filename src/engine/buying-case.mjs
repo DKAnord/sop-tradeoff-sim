@@ -10,9 +10,9 @@ export const CASES = Object.freeze({
 // Limit the exercise to levers that cannot change market demand or assortment.
 // Only August differs. Carry inventory and cash forward on each branch, using
 // identical decisions from September onward, including disruption responses.
-export function prepareCase(scenarioId = 'fashion_balanced') {
+export function prepareCase(scenarioId = 'fashion_balanced', { seed = null } = {}) {
   if (!Object.hasOwn(CASES, scenarioId)) throw new RangeError('Unknown buying case');
-  const opening = createIbpGame({ scenarioId });
+  const opening = createIbpGame(seed !== null && seed !== undefined ? { scenarioId, seed } : { scenarioId });
   const defaults = getDefaultMonthDecision(opening);
   const { arena, shock } = getArenaAndShock(opening);
 
@@ -27,7 +27,8 @@ export function prepareCase(scenarioId = 'fashion_balanced') {
       forecast: plan.consensus.totalConsensusUnits, ordered: pm.orderedUnits,
       hub: flow.autoWaveUtilPct, overflow: flow.reactiveOverflowUnits, diverted: flow.proactiveOffloadUnits,
       handling: pm.manualOverflowCostEur, cleared: pm.proactiveClearedUnits,
-      capital: pm.workingCapitalEur, profit: pm.ebtEur,
+      capital: pm.workingCapitalEur, wcDelta: pm.wcDeltaEur, fcf: pm.freeCashFlowEur, cash: pm.cashEur,
+      profit: pm.ebtEur,
     };
   }
 
@@ -57,7 +58,8 @@ function summarizeBranch({ monthResults, review }) {
   const months = monthResults.map(m => ({
     opening: m.openingStock, capacity: m.shippingCapacity, sellable: m.sellableUnits, ordered: m.plannedOrders,
     month: m.monthLabel, demand: m.demandUnits, unfilled: m.stockoutUnits, closing: m.closingStock,
-    capital: m.player.workingCapitalEur, service: m.player.serviceLevelPct, profit: m.player.ebtEur,
+    capital: m.player.workingCapitalEur, wcDelta: m.player.wcDeltaEur, fcf: m.player.freeCashFlowEur,
+    cash: m.player.cashEur, service: m.player.serviceLevelPct, profit: m.player.ebtEur,
     ledger: m.actualProfit, event: m.shockTitle, forecast: m.planOrders, plan: m.planEbtEur,
   }));
   const sum = f => months.reduce((total, m) => total + f(m), 0);
@@ -66,7 +68,8 @@ function summarizeBranch({ monthResults, review }) {
     months,
     year: {
       demand: sum(m => m.demand), unfilled: review.player.totalStockouts, closing: months.at(-1).closing,
-      capital: review.player.peakWorkingCapitalEur, service: review.player.serviceLevelPct,
+      capital: review.player.peakWorkingCapitalEur, wcDelta: sum(m => m.wcDelta || 0),
+      fcf: sum(m => m.fcf || 0), cash: months.at(-1).cash, service: review.player.serviceLevelPct,
       profit: review.player.ebtEur, ledger,
     },
   };

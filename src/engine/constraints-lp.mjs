@@ -6,7 +6,7 @@
  */
 
 import { DEFAULT_HUBS, FACTORY_OVERTIME_CAP, FACTORY_REGULAR_CAP } from './catalog.mjs';
-import { getDomainLogisticsProfile } from './domain-packs.mjs';
+import { getDomainLogisticsProfile, getDomainPack } from './domain-packs.mjs';
 import { computeFashionCubeMetrics, computeFashionWorkloadMix } from './fashion-physics.mjs';
 import { clamp, round } from './rng.mjs';
 
@@ -25,11 +25,11 @@ const BASE_PICK_LABOR_CAP_HRS = 4_800;
 const TOUCHES_PER_LABOR_HR = 11.5;
 
 const SHADOW_PROFILES = Object.freeze({
-  tier2_material: Object.freeze({ base: 0.85, slope: 0.42, surgeSlope: 0.62, tailSlope: 0.22, cap: 36.00 }),
-  factory_hours: Object.freeze({ base: 0.75, slope: 0.38, surgeSlope: 0.56, tailSlope: 0.20, cap: 34.00 }),
-  dc_pallets: Object.freeze({ base: 0.65, slope: 0.35, surgeSlope: 0.50, tailSlope: 0.18, cap: 32.00 }),
-  dc_pick_labor: Object.freeze({ base: 0.70, slope: 0.36, surgeSlope: 0.52, tailSlope: 0.19, cap: 33.00 }),
-  working_cap_carbon: Object.freeze({ base: 0.55, slope: 0.32, surgeSlope: 0.45, tailSlope: 0.16, cap: 30.00 }),
+  tier2_material: Object.freeze({ base: 0.85, slope: 0.42, surgeSlope: 0.62, tailSlope: 0.85, cap: 48.00 }),
+  factory_hours: Object.freeze({ base: 0.75, slope: 0.38, surgeSlope: 0.56, tailSlope: 0.78, cap: 45.00 }),
+  dc_pallets: Object.freeze({ base: 0.65, slope: 0.35, surgeSlope: 0.50, tailSlope: 0.70, cap: 42.00 }),
+  dc_pick_labor: Object.freeze({ base: 0.70, slope: 0.36, surgeSlope: 0.52, tailSlope: 0.72, cap: 44.00 }),
+  working_cap_carbon: Object.freeze({ base: 0.55, slope: 0.32, surgeSlope: 0.45, tailSlope: 0.65, cap: 40.00 }),
 });
 
 function numOr(v, fallback) {
@@ -121,9 +121,10 @@ export function evaluateMultiConstraints({
   const extraPalletRelief = palletCapRelief / appliedPalletRelief;
 
   // 1. Tier-2 Specialty Material Quota
+  const domainScale = (getDomainPack(domainId).annualBaseUnits || 600_000) / 600_000;
   const tier2Mult = clamp(numOr(portfolioMeta?.tier2MaterialMult, 1.0), 0.55, 1.45);
   const tier2Load = rawOrder * tier2Mult;
-  const tier2Cap = Math.max(20_000, BASE_TIER2_MATERIAL_CAP * shockMatMult);
+  const tier2Cap = Math.max(20_000, BASE_TIER2_MATERIAL_CAP * domainScale * shockMatMult);
   const tier2Row = buildConstraintRow({
     id: 'tier2_material',
     label: 'Tier-2 Specialty Material Quota',
@@ -181,19 +182,24 @@ export function evaluateMultiConstraints({
     ? Math.max(basePalletsCap * 0.18, (Math.max(0, numOr(sf.absorbed3plUnits, 0)) / effUnitsPerPallet) * 1.15)
     : 0;
   const palletsCap = basePalletsCap + threePlBuffer;
+  const rawPeakHubPct = numOr(sf.peakHubUtilPct, combinedPalletUtilPct);
+  const adjPeakHubPct = rawPeakHubPct / extraPalletRelief;
+  const effPalletsLoad = isFashion && !sf.overflow3pl && adjPeakHubPct >= 115
+    ? Math.max(palletsLoad, palletsCap * (adjPeakHubPct / 100) * 0.92)
+    : palletsLoad;
   const palletsDriverNote = isFashion
     ? (sf.overflow3pl
       ? `Temporary 3PL overflow pallet lease buffering rack slots (${cubeMetrics.cubeLabel}).`
-      : `Cube-adjusted rack density (${round(combinedPalletUtilPct, 1)}%; peak hub ${round(numOr(sf.peakHubUtilPct, combinedPalletUtilPct), 1)}%) — ${cubeMetrics.cubeLabel} (AW 360 pcs/plt · 15 ctns×24 pcs vs SS 640 pcs/plt · 20 ctns×32 pcs).`)
+      : `Cube-adjusted rack density (${round(combinedPalletUtilPct, 1)}%; peak hub ${round(rawPeakHubPct, 1)}%) — ${cubeMetrics.cubeLabel} (AW 360 pcs/plt · 15 ctns×24 pcs vs SS 640 pcs/plt · 20 ctns×32 pcs).`)
     : (sf.overflow3pl
       ? 'Temporary 3PL overflow pallet lease buffering combined regional DC rack slots.'
-      : `Combined regional rack density (${round(combinedPalletUtilPct, 1)}%; peak hub ${round(numOr(sf.peakHubUtilPct, combinedPalletUtilPct), 1)}%) across North & Central DCs.`);
+      : `Combined regional rack density (${round(combinedPalletUtilPct, 1)}%; peak hub ${round(rawPeakHubPct, 1)}%) across North & Central DCs.`);
   const palletsRow = buildConstraintRow({
     id: 'dc_pallets',
     label: isFashion ? 'Regional Hub Pallet Slots (Automated + Manual)' : 'Regional DC Pallet Slots (North + Central)',
     shortLabel: 'DC Pallet Slots',
     unit: 'pallets',
-    load: palletsLoad,
+    load: effPalletsLoad,
     cap: palletsCap,
     driverNote: palletsDriverNote,
     reliefHint: 'Pull-Forward Peak, SKU Tail Cut, or 3PL Overflow (Stage 4)',
@@ -230,22 +236,29 @@ export function evaluateMultiConstraints({
   const wcPct = (effWcEur / effWcCapEur) * 100;
   const co2Pct = (effCo2 / effCarbonCap) * 100;
   const covenantLoad = Math.max(wcPct, co2Pct);
-  const covenantRow = buildConstraintRow({
-    id: 'working_cap_carbon',
-    label: 'Working Capital & Green Corridor Covenant',
-    shortLabel: 'WC & Carbon Cap',
-    unit: 'idx %',
-    load: covenantLoad,
-    cap: 100,
-    driverNote: wcPct >= co2Pct
-      ? `Working capital at ${round(wcPct, 1)}% of €${(effWcCapEur / 1_000_000).toFixed(2)}M ceiling (CO₂e ${round(co2Pct, 1)}%).`
-      : `Scope-3 freight CO₂e at ${round(co2Pct, 1)}% of ${Math.round(effCarbonCap)} t corridor cap (${safActive ? 'SAF active, ' : ''}WC ${round(wcPct, 1)}%).`,
-    reliefHint: wcPct >= co2Pct
-      ? 'SKU Tail Cut, D2C 3-Day DSO Mix, or Trim Pipeline Stock'
-      : (safActive
-        ? 'Lower Air-Chase % or Shift Volume to Ocean/Nearshore (SAF Active)'
-        : 'Lower Air-Chase %, Contract SAF, or Shift to Ocean/Nearshore'),
-  });
+  const covenantDualBreach = wcPct >= 100 && co2Pct >= 100;
+  const covenantRow = {
+    ...buildConstraintRow({
+      id: 'working_cap_carbon',
+      label: 'Working Capital & Green Corridor Covenant',
+      shortLabel: 'WC & Carbon Cap',
+      unit: 'idx %',
+      load: covenantLoad,
+      cap: 100,
+      driverNote: covenantDualBreach
+        ? `Dual breach: WC at ${round(wcPct, 1)}% (€${(effWcCapEur / 1_000_000).toFixed(2)}M cap) & CO₂e at ${round(co2Pct, 1)}% (${Math.round(effCarbonCap)} t cap).`
+        : wcPct >= co2Pct
+          ? `Working capital at ${round(wcPct, 1)}% of €${(effWcCapEur / 1_000_000).toFixed(2)}M ceiling (CO₂e ${round(co2Pct, 1)}%).`
+          : `Scope-3 freight CO₂e at ${round(co2Pct, 1)}% of ${Math.round(effCarbonCap)} t corridor cap (${safActive ? 'SAF active, ' : ''}WC ${round(wcPct, 1)}%).`,
+      reliefHint: wcPct >= co2Pct
+        ? 'SKU Tail Cut, D2C 3-Day DSO Mix, or Trim Pipeline Stock'
+        : (safActive
+          ? 'Lower Air-Chase % or Shift Volume to Ocean/Nearshore (SAF Active)'
+          : 'Lower Air-Chase %, Contract SAF, or Shift to Ocean/Nearshore'),
+    }),
+    wcUtilPct: round(wcPct, 1),
+    co2UtilPct: round(co2Pct, 1),
+  };
 
   const constraints = [tier2Row, factoryRow, palletsRow, pickRow, covenantRow];
   const bindingConstraints = constraints
@@ -262,7 +275,8 @@ export function evaluateMultiConstraints({
   let extraCapShortfallUnits = 0;
   if (matBreach || pickBreach || covBreach) {
     const matShort = matBreach ? Math.max(0, tier2Load - tier2Cap * 1.05) * 0.45 : 0;
-    const pickShort = pickBreach ? Math.max(0, pickLoadHrs - pickCapHrs * 1.05) * 4.0 : 0;
+    const pickUnitsPerHr = TOUCHES_PER_LABOR_HR / Math.max(0.5, 0.55 + 1.35 * d2cShare);
+    const pickShort = pickBreach ? Math.max(0, pickLoadHrs - pickCapHrs * 1.05) * pickUnitsPerHr : 0;
     const covShort = covBreach ? Math.min(effectiveDemand * 0.08, (covenantRow.utilPct - 135) * 28) : 0;
     const maxFunShortfall = Math.max(1_500, Math.min(9_500, Math.round(effectiveDemand * 0.16)));
     extraCapShortfallUnits = clamp(Math.max(1, Math.round(matShort + pickShort + covShort)), 1, maxFunShortfall);

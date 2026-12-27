@@ -50,15 +50,19 @@ export function createActor(scenario, onHandTotal, domainId = 'consumer_goods') 
     }
     pipelineByFamily[fam.id] = pipe;
   });
-  const prevWorkingCapitalEur = Math.round((onHandTotal + initialPipeline * 0.82) * unitCogsEur);
+  const initMonthlyDem = Math.round((annualBase / 12) * weights[0]);
+  const initArWcEur = allocateCustomerSupply({ totalDemandUnits: initMonthlyDem, constrainedSupplyUnits: initMonthlyDem, domainId }).totals.receivablesWorkingCapEur;
+  const prevWorkingCapitalEur = Math.round((onHandTotal + initialPipeline * 0.82) * unitCogsEur) + initArWcEur;
   return {
     cashEur: 2_800_000, prevWorkingCapitalEur, pendingHubCapMult: 1.0,
+    offpriceAccessMult: 1.0, postPromoDipMult: 1.0,
     onHandByFamily, pipelineByFamily, leadTimeDays: scenario.baseLeadTimeDays,
-    carbonPriceEur: scenario.baseCarbonPriceEur, airEmissionScale: 1.0, warehouseFactor: 1.0,
+    carbonPriceEur: scenario.baseCarbonPriceEur, airEmissionScale: 1.0, oceanEmissionScale: 1.0,
+    safMonthsLeft: 0, safAirUnitsLeft: 0, warehouseFactor: 1.0,
     frozenCommitmentUnits: Math.round((annualBase / 12) * weights[0] * 0.92),
     prevLag1Total: null, prevLag2Total: null, vintageHorizons: {}, trust: 72,
     initialInflow: onHandTotal + initialPipeline, cumOrdered: 0, cumTrimmed: 0,
-    cumRevenueEur: 0, cumEbtEur: 0, cumDemand: 0, cumStockouts: 0, cumSold: 0, cumLiquidated: 0,
+    cumRevenueEur: 0, cumEbtEur: 0, cumDemand: 0, cumStockouts: 0, cumSold: 0, cumLiquidated: 0, cumForcedLiquidated: 0,
     cumMoved: 0, cumCo2Kg: 0, cumChurnTaxEur: 0, cumSlaChargebacksEur: 0, cumCustomerAdvantageEur: 0,
     committedTailCutPct: 0, plannedTailCutPct: 0, tailExitQueue: [],
     cumTailExitWriteOffEur: 0, cumPolicySwitchFeeEur: 0,
@@ -78,7 +82,11 @@ export function cloneActor(a) {
     monthlyLog: [...a.monthlyLog], decisionLog: [...a.decisionLog],
     sleeperHits: (a.sleeperHits || []).map((h) => ({ ...h })),
     tailExitQueue: (a.tailExitQueue || []).map((t) => ({ ...t })),
-    vintageHorizons: Object.fromEntries(Object.entries(a.vintageHorizons || {}).map(([k, v]) => [k, { ...v }])),
+    vintageHorizons: Object.fromEntries(Object.entries(a.vintageHorizons || {}).map(([k, v]) => [k, {
+      ...v,
+      ...(v?.lag1ByFamily ? { lag1ByFamily: { ...v.lag1ByFamily } } : {}),
+      ...(v?.lag2ByFamily ? { lag2ByFamily: { ...v.lag2ByFamily } } : {}),
+    }])),
     vintage: { cycles: a.vintage.cycles.map((c) => ({ ...c })) },
   };
 }
@@ -125,24 +133,49 @@ export function resolveHorizonRmse(selectedModel) {
   );
 }
 
+function scaleFamilySharesToTotal(forecastByFamily, total) {
+  const cleanTotal = Math.max(0, Math.round(Number(total) || 0));
+  const fSum = FAMILY_IDS.reduce((s, fid) => s + Math.max(0, Number(forecastByFamily?.[fid]) || 0), 0);
+  const out = {};
+  let assigned = 0;
+  FAMILY_IDS.forEach((fid, idx) => {
+    if (idx === FAMILY_IDS.length - 1) {
+      out[fid] = Math.max(0, cleanTotal - assigned);
+    } else {
+      const share = fSum > 0 ? Math.max(0, Number(forecastByFamily?.[fid]) || 0) / fSum : 1 / FAMILY_IDS.length;
+      const val = Math.round(cleanTotal * share);
+      out[fid] = val;
+      assigned += val;
+    }
+  });
+  return out;
+}
+
 export function updateActorVintageHorizons(actor, monthIdx, selectedModel, consensusRatio = 1) {
   const horizons = actor.vintageHorizons || (actor.vintageHorizons = {});
   const band = selectedModel?.bandByMonth || [];
   const safeRatio = Number.isFinite(Number(consensusRatio)) && Number(consensusRatio) > 0 ? Number(consensusRatio) : 1;
+  const fByFam = selectedModel?.forecastByFamily || null;
   if (monthIdx + 1 < 12 && Number.isFinite(Number(band[1]?.p50))) {
     const t1 = monthIdx + 1;
     const prev1 = horizons[t1] || {};
+    const lag1Total = Math.max(0, Math.round(Number(band[1].p50) * safeRatio));
     horizons[t1] = {
       lag2: prev1.lag2 ?? prev1.lag1 ?? null,
-      lag1: Math.max(0, Math.round(Number(band[1].p50) * safeRatio)),
+      lag1: lag1Total,
+      lag2ByFamily: prev1.lag2ByFamily ?? prev1.lag1ByFamily ?? null,
+      lag1ByFamily: fByFam ? scaleFamilySharesToTotal(fByFam, lag1Total) : null,
     };
   }
   if (monthIdx + 2 < 12 && Number.isFinite(Number(band[2]?.p50))) {
     const t2 = monthIdx + 2;
     const prev2 = horizons[t2] || {};
+    const lag2Total = Math.max(0, Math.round(Number(band[2].p50) * safeRatio));
     horizons[t2] = {
       lag1: prev2.lag1 ?? null,
-      lag2: Math.max(0, Math.round(Number(band[2].p50) * safeRatio)),
+      lag2: lag2Total,
+      lag1ByFamily: prev2.lag1ByFamily ?? null,
+      lag2ByFamily: fByFam ? scaleFamilySharesToTotal(fByFam, lag2Total) : null,
     };
   }
 }
@@ -161,10 +194,15 @@ export function appendHistoryRow(historyByFamily, { monthIdx, monthName, actualR
   ]));
 }
 
-export function buildSignals(seed) {
+export function buildSignals(seed, domainId = 'consumer_goods') {
   const rng = createRng(seed ^ 0x51f1);
-  const promoSignals = Array.from({ length: 12 }, (_, m) =>
-    round(clamp((m === 10 || m === 11 ? 0.52 : m === 4 || m === 5 || m === 8 ? 0.28 : 0.08) + (rng() - 0.4) * 0.24, 0, 1), 3));
+  const isFashion = domainId === 'fashion_house';
+  const promoSignals = Array.from({ length: 12 }, (_, m) => {
+    const base = isFashion
+      ? (m === 3 ? 0.38 : m === 4 || m === 5 || m === 11 ? 0.34 : m === 9 ? 0.24 : 0.08)
+      : (m === 10 || m === 11 ? 0.52 : m === 4 || m === 5 || m === 8 ? 0.28 : 0.08);
+    return round(clamp(base + (rng() - 0.4) * 0.24, 0, 1), 3);
+  });
   const macroSignals = Array.from({ length: 12 }, (_, m) =>
     round(clamp(Math.sin((m + 1.2) * 0.65) * 0.55 + (rng() - 0.5) * 0.4, -1.2, 1.2), 3));
   return { promoSignals, macroSignals };
@@ -186,7 +224,9 @@ export function buildActualDemand({ scenario, promoSignals, macroSignals, seed, 
     const promo = promoSignals[m] ?? 0;
     const macro = macroSignals[m] ?? 0;
     const priceIdx = 1.0 - promo * 0.06;
-    const weatherMult = isFashion ? (weatherProfile?.monthlyDemandMults?.[m] ?? 1) : 1;
+    const weatherMult = isFashion && shockId !== 'aw_weather_delay' && shockId !== 'ss_cold_spring'
+      ? (weatherProfile?.monthlyDemandMults?.[m] ?? 1)
+      : 1;
     const out = {};
 
     for (const fam of fams) {
@@ -384,7 +424,7 @@ export function evaluateResolvedSupplyPnl({
   actor, monthIdx, demandByFamily,
   shockFx = {}, shockObj = null, decision, constraints, portfolio,
   effLead = null, effAirScale = null, domainId = 'consumer_goods',
-  weatherProfile = null, fashionFlow = null,
+  weatherProfile = null, fashionFlow = null, auditFeeEur = 0,
 }) {
   const unitCogsEur = getDomainWeightedCogs(domainId);
   const airScale = effAirScale ?? Number(constraints.airEmissionScale ?? actor?.airEmissionScale ?? 1.0);
@@ -409,7 +449,7 @@ export function evaluateResolvedSupplyPnl({
 
   return settleSupplyWindow({
     actor, monthIdx, decision, constraints, portfolio, multiConstraints, shockFx, shockObj, domainId,
-    demandByFamily, weatherProfile, fashionFlow, effLead,
+    demandByFamily, weatherProfile, fashionFlow, effLead, auditFeeEur,
     supplyWindow: winPlan, prelimAlloc,
   });
 }
@@ -427,7 +467,7 @@ function allocateSupply(totalDemandUnits, constrainedSupplyUnits, policy, custom
 // customer allocation and warehouse costs, given the demand for that evaluation.
 export function settleSupplyWindow({
   actor, monthIdx, decision, constraints, portfolio, multiConstraints, shockFx, shockObj, domainId,
-  demandByFamily, weatherProfile, fashionFlow = null, effLead = null,
+  demandByFamily, weatherProfile, fashionFlow = null, effLead = null, auditFeeEur = 0,
   supplyWindow = null, prelimAlloc = null, dispatchLimit = Infinity,
 }) {
   const isFashion = domainId === 'fashion_house';
@@ -440,14 +480,18 @@ export function settleSupplyWindow({
     : prelimAlloc;
   const effFashionFlow = isFashion ? (fashionFlow || evaluateFashionFlow({
     monthIdx, totalDemandUnits: winReal.demandTotal, onHandUnits: winReal.onHandStart,
-    wholesaleShare: 0.35, proactiveOffloadPct: effOffloadPct, skuClearancePct: decision.skuClearancePct,
+    wholesaleShare: null, proactiveOffloadPct: effOffloadPct, skuClearancePct: decision.skuClearancePct,
     tailCutPct: portfolio?.tailCutPct || 0, nonMoverStartUnits: actor.nonMoverUnits || 0, effLeadDays: lead,
     priorProactiveOffloadPct: monthIdx > 0 ? (actor.lastProactiveOffloadPct ?? null) : null,
     shockOffloadBoostPct: Math.max(0, Number(shockFx?.proactiveOffloadBoostPct) || 0),
     shock: shockObj, weatherProfile, demandByFamily,
+    hubShiftPct: Number(constraints?.selectedOpsEffects?.effectiveHubShiftPct ?? decision.hubShiftPct ?? 0),
+    equalizeHubs: Boolean(constraints?.selectedOpsEffects?.equalizeHubs),
+    overflow3pl: Boolean(constraints?.overflow3pl),
+    absorbed3plUnits: Number(constraints?.absorbed3plUnits || 0),
   })) : null;
   const projectedMetrics = computeMonthPnl({
-    actor, monthIdx, demandByFamily, shockFx, decision, constraints,
+    actor, monthIdx, demandByFamily, shockFx, decision, constraints, auditFeeEur,
     win: winReal, limits, portfolio, multiConstraints, customerAllocation, domainId, fashionFlow: effFashionFlow,
   });
   if (!effFashionFlow) return { multiConstraints, customerAllocation, projectedMetrics, fashionFlow: null };
@@ -466,7 +510,7 @@ export function evaluatePlanPhysics({
   actor, monthIdx, decision, consensusByFamily, vintageConsensusUnits,
   shock, shockFx, effLead, effCarbon, effAirScale, portfolio, opsResponseId, skipPushbackOptions,
   skipGraph = false, horizonRmseUnits = 0, domainId = 'consumer_goods', fashionFlow = null, weatherProfile = null,
-  labelPack = null,
+  labelPack = null, auditFeeEur = 0,
 }) {
   const effShockFx = resolveEffectiveShockFx(actor, shockFx);
   const effShockObj = buildEffectiveShock(shock, effShockFx);
@@ -477,10 +521,17 @@ export function evaluatePlanPhysics({
     onHandByFamily: actor.onHandByFamily, pipeline: actor.pipelineByFamily.core,
     leadTimeDays: effLead, airChasePct: decision.airChasePct, hubShiftPct: decision.hubShiftPct,
     pullForwardPct: decision.pullForwardPct, carbonPriceEur: effCarbon, airEmissionScale: effAirScale,
+    oceanEmissionScale: clamp(Number(effShockFx.oceanEmissionScale ?? actor?.oceanEmissionScale ?? 1.0), 0.5, 1.5),
+    safAirUnitsLeft: Number(effShockFx.safAirCapUnits) > 0
+      ? Number(effShockFx.safAirCapUnits)
+      : ((actor?.safMonthsLeft || 0) > 0 ? actor.safAirUnitsLeft : null),
     instantAirUnits: Number(effShockFx.instantAirUnits ?? 0), shock: effShockObj,
     frozenCommitmentUnits: actor.frozenCommitmentUnits,
     prevLag1Total: actor.vintageHorizons?.[monthIdx]?.lag1 ?? null,
-    prevLag2Total: actor.vintageHorizons?.[monthIdx]?.lag2 ?? null, useVintageChurn: true,
+    prevLag2Total: actor.vintageHorizons?.[monthIdx]?.lag2 ?? null,
+    prevLag1ByFamily: actor.vintageHorizons?.[monthIdx]?.lag1ByFamily ?? null,
+    prevLag2ByFamily: actor.vintageHorizons?.[monthIdx]?.lag2ByFamily ?? null, useVintageChurn: true,
+    vintageConsensusByFamily: consensusByFamily,
     vintageConsensusUnits, opsResponseId, skipPushbackOptions, skipGraph, portfolioMeta: portfolio,
     backlogUnits: decision.demandRegime === 'lost_sales' ? 0 : (actor.backlogUnits || 0),
     policyMaturity: decision.policyMaturity || 'default',
@@ -489,7 +540,7 @@ export function evaluatePlanPhysics({
   });
   const res = evaluateResolvedSupplyPnl({
     actor, monthIdx, demandByFamily: consensusByFamily, shockFx: effShockFx, shockObj: effShockObj,
-    decision, constraints, portfolio, effLead, effAirScale, domainId, fashionFlow, weatherProfile,
+    decision, constraints, portfolio, effLead, effAirScale, domainId, fashionFlow, weatherProfile, auditFeeEur,
   });
   return { constraints, ...res };
 }
@@ -585,7 +636,7 @@ function buildBaseBotDecision(actor, shock, monthIdx, isFashion) {
     salesWeightPct: 38,
     familyWeights: {},
     autoDebias: true,
-    auditedIds: ['sales_vp', 'ecom_lead', 'ka_dir'],
+    auditedIds: shock?.id?.includes('miss') || shock?.id?.includes('delay') || shock?.id?.includes('cold') ? ['sales_vp', 'ka_dir'] : ['sales_vp'],
     opsResponseId: 'rebalance_smooth',
     airChasePct: (actor?.carbonPriceEur ?? 85) >= 115 ? 2 : (actor?.leadTimeDays ?? 34) >= 46 ? 8 : 4,
     hubShiftPct: 5,

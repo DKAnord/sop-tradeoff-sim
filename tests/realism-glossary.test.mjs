@@ -122,9 +122,9 @@ test('fashion clearance intensity curve rewards paced 15% exits over 50% panic d
   const c15 = getClearanceEconomics(15);
   const c30 = getClearanceEconomics(30);
   const c50 = getClearanceEconomics(50);
-  assert.equal(c15.cogsMult, 0.34);
-  assert.equal(c30.cogsMult, 0.44);
-  assert.equal(c50.cogsMult, 0.62);
+  assert.equal(c15.cogsMult, 0.3514);
+  assert.equal(c30.cogsMult, 0.534);
+  assert.equal(c50.cogsMult, 0.8086);
   assert.ok(c0.cogsMult <= c15.cogsMult && c15.cogsMult < c30.cogsMult && c30.cogsMult < c50.cogsMult && c50.cogsMult < FORCED_LIQ_COGS_MULT);
 
   // Clearing 9,000 units: 3 months × 15% of 20k vs 1 month × 45% panic dump

@@ -11,10 +11,10 @@ function cleanMoney(v) {
   return Number.isFinite(n) ? Math.round(n) : 0;
 }
 
-const OPS_COSTS = ['lateChurnTaxEur', 'opsResponseCostEur', 'shockFeeEur'];
+const OPS_COSTS = ['lateChurnTaxEur', 'opsResponseCostEur', 'shockFeeEur', 'auditFeeEur'];
 const PORTFOLIO_COSTS = [
   'complexitySavedEur', 'handlingCostDeltaEur', 'reintroSetupFeeEur', 'tailExitWriteOffEur',
-  'policySwitchFeeEur', 'fashionLogDeltaEur', 'pickOvertimeCostEur', 'customerNetBenefitEur',
+  'policySwitchFeeEur', 'fashionLogDeltaEur', 'pickOvertimeCostEur', 'baselineCtsEur', 'customerNetBenefitEur',
 ];
 
 function normalizePnl(src = {}) {
@@ -27,11 +27,11 @@ function normalizePnl(src = {}) {
   const cogsEur = money('cogsEur'), freightEur = money('freightEur'), carbonCostEur = money('carbonCostEur');
   const holdingEur = money('holdingEur'), stockoutPenaltyEur = money('stockoutPenaltyEur');
   const liquidationLossEur = money('liquidationLossEur'), fixedOpexEur = money('fixedOpexEur');
-  const [lateChurnTaxEur, opsResponseCostEur, shockFeeEur] = OPS_COSTS.map(money);
-  const churnAndOpsEur = hasSplit ? lateChurnTaxEur + opsResponseCostEur + shockFeeEur : money('churnAndOpsEur');
+  const [lateChurnTaxEur, opsResponseCostEur, shockFeeEur, auditFeeEur] = OPS_COSTS.map(money);
+  const churnAndOpsEur = hasSplit ? lateChurnTaxEur + opsResponseCostEur + shockFeeEur + auditFeeEur : money('churnAndOpsEur');
   const portfolioExitNetEur = money('handlingCostDeltaEur') + money('reintroSetupFeeEur')
     + money('tailExitWriteOffEur') + money('policySwitchFeeEur') - money('complexitySavedEur');
-  const customerCtsNetEur = money('pickOvertimeCostEur') - money('customerNetBenefitEur');
+  const customerCtsNetEur = money('pickOvertimeCostEur') + money('baselineCtsEur') - money('customerNetBenefitEur');
   const fashionLogDeltaEur = money('fashionLogDeltaEur');
   const portfolioCtsNetCostEur = hasPortfolioSplit
     ? portfolioExitNetEur + fashionLogDeltaEur + customerCtsNetEur : money('portfolioCtsNetCostEur');
@@ -41,7 +41,7 @@ function normalizePnl(src = {}) {
   return {
     unitsSold, avgAspEur, revenueEur, cogsEur, freightEur, carbonCostEur, holdingEur,
     stockoutPenaltyEur, liquidationLossEur, hasSplit, lateChurnTaxEur, opsResponseCostEur,
-    shockFeeEur, churnAndOpsEur, hasPortfolioCts, hasPortfolioSplit, portfolioExitNetEur,
+    shockFeeEur, auditFeeEur, churnAndOpsEur, hasPortfolioCts, hasPortfolioSplit, portfolioExitNetEur,
     fashionLogDeltaEur, customerCtsNetEur, portfolioCtsNetCostEur, fixedOpexEur, ebtEur,
   };
 }
@@ -74,6 +74,8 @@ export function computeZeroPlugBridge({ budgetBaseline = {}, planMetrics = {} } 
     drivers.push({ id: 'ops_response', label: 'Ops Response', deltaEur: -(p.opsResponseCostEur - b.opsResponseCostEur) });
     const shockDelta = -(p.shockFeeEur - b.shockFeeEur);
     if (shockDelta !== 0) drivers.push({ id: 'shock_fee', label: 'Shock Action Fee', deltaEur: shockDelta });
+    const auditDelta = -(p.auditFeeEur - b.auditFeeEur);
+    if (auditDelta !== 0) drivers.push({ id: 'audit_fee', label: 'Consensus Audit', deltaEur: auditDelta });
   } else {
     drivers.push({ id: 'ops_churn', label: 'Ops & Churn Tax', deltaEur: -(p.churnAndOpsEur - b.churnAndOpsEur) });
   }
@@ -178,11 +180,16 @@ export function runExecutiveDebate({
   const wcDeltaEur = rawWcD !== null && rawWcD !== undefined && rawWcD !== '' && Number.isFinite(Number(rawWcD)) ? cleanMoney(rawWcD) : 0;
   const wcDragPenalty = (hasFcf && fcfEur < 0 ? 18 + Math.min(24, Math.abs(fcfEur) / 20_000) : 0)
     + (wcDeltaEur > 220_000 ? Math.min(18, (wcDeltaEur - 220_000) / 25_000) : 0);
-  const cfoScore = Math.round(clamp(74 + gapEur / 12_000 - churnTax / 14_000 - Math.max(0, biasPct - 4) * 2.2 - wcDragPenalty, 22, 98));
+  let cfoScore = Math.round(clamp(74 + gapEur / 12_000 - churnTax / 14_000 - Math.max(0, biasPct - 4) * 2.2 - wcDragPenalty, 22, 98));
   let cfoStance = stanceFromScore(cfoScore);
-  if (hasFcf && fcfEur < -180_000) cfoStance = 'block';
-  else if ((hasFcf && fcfEur < 0) || wcDeltaEur > 220_000) {
-    if (cfoStance === 'approve') cfoStance = 'caution';
+  if (hasFcf && fcfEur < -180_000) {
+    cfoStance = 'block';
+    cfoScore = Math.min(cfoScore, 50);
+  } else if ((hasFcf && fcfEur < 0) || wcDeltaEur > 220_000) {
+    if (cfoStance === 'approve') {
+      cfoStance = 'caution';
+      cfoScore = Math.min(cfoScore, 70);
+    }
   }
   const cfoHeadline = (hasFcf && fcfEur < 0)
     ? (ebtEur > 0 ? 'Cash Burn Despite Profit' : 'Negative Free Cash Flow')

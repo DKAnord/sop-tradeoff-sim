@@ -48,7 +48,43 @@ export function createVintageTracker() {
  * Canonical Late-Churn calculation shared by Stage 3 Supply, Stage 4 P&L/PVM,
  * Stage 5 Vintage Tracker, Coaching Insights, and Score Card.
  */
-export function computeLateChurn({ consensusUnits = 0, prevLag1Total = null, prevLag2Total = null, domainId = 'consumer_goods' } = {}) {
+export function computeLateChurn({
+  consensusUnits = 0, prevLag1Total = null, prevLag2Total = null,
+  consensusByFamily = null, prevLag1ByFamily = null, prevLag2ByFamily = null,
+  domainId = 'consumer_goods',
+} = {}) {
+  const famMap = getDomainFamMap(domainId);
+  const hasFamMaps = Boolean(consensusByFamily && (prevLag1ByFamily || prevLag2ByFamily));
+  if (hasFamMaps) {
+    let lag1ChurnUnits = 0;
+    let lag2ChurnUnits = 0;
+    let lateChurnTaxEur = 0;
+    const churnByFamily = {};
+    for (const fid of FAMILY_IDS) {
+      const c = Math.max(0, Math.round(Number(consensusByFamily[fid]) || 0));
+      const l1Raw = prevLag1ByFamily?.[fid];
+      const l2Raw = prevLag2ByFamily?.[fid];
+      const hasL1 = l1Raw !== null && l1Raw !== undefined && Number.isFinite(Number(l1Raw));
+      const hasL2 = l2Raw !== null && l2Raw !== undefined && Number.isFinite(Number(l2Raw));
+      const l1 = hasL1 ? Math.max(0, Math.round(Number(l1Raw))) : null;
+      const l2 = hasL2 ? Math.max(0, Math.round(Number(l2Raw))) : null;
+      const famLag1 = l1 !== null ? Math.abs(c - l1) : 0;
+      const famLag2 = l2 !== null ? (l1 !== null ? Math.abs(l1 - l2) : Math.abs(c - l2)) : 0;
+      const famCogs = famMap[fid]?.cogsEur ?? getAvgUnitCogs(domainId);
+      const famTax = Math.round(famLag1 * famCogs * CHURN_TAX_RATES.lag1 + famLag2 * famCogs * CHURN_TAX_RATES.lag2);
+      churnByFamily[fid] = famTax;
+      lag1ChurnUnits += famLag1;
+      lag2ChurnUnits += famLag2;
+      lateChurnTaxEur += famTax;
+    }
+    return {
+      lag1ChurnUnits: Math.round(lag1ChurnUnits),
+      lag2ChurnUnits: Math.round(lag2ChurnUnits),
+      totalChurnUnits: Math.round(lag1ChurnUnits + lag2ChurnUnits),
+      lateChurnTaxEur: Math.round(lateChurnTaxEur),
+      churnByFamily,
+    };
+  }
   const cUnits = Math.max(0, Math.round(Number(consensusUnits) || 0));
   const lag1ChurnUnits = prevLag1Total !== null && prevLag1Total !== undefined && Number.isFinite(Number(prevLag1Total))
     ? Math.abs(cUnits - Number(prevLag1Total))
@@ -80,6 +116,8 @@ export function recordCycleVintage(
     consensusByFamily = {},
     prevLag1Total = null,
     prevLag2Total = null,
+    prevLag1ByFamily = null,
+    prevLag2ByFamily = null,
     p10Total = null,
     p50Total = null,
     p90Total = null,
@@ -107,10 +145,13 @@ export function recordCycleVintage(
     ? Math.min(recP90, Math.max(recP10, Math.round(Number(p50Total ?? consensusUnits))))
     : null;
 
-  const { lag1ChurnUnits, lag2ChurnUnits, lateChurnTaxEur } = computeLateChurn({
+  const { lag1ChurnUnits, lag2ChurnUnits, lateChurnTaxEur, churnByFamily: exactChurnByFamily } = computeLateChurn({
     consensusUnits,
     prevLag1Total,
     prevLag2Total,
+    consensusByFamily: consensus,
+    prevLag1ByFamily,
+    prevLag2ByFamily,
     domainId: isFashion ? 'fashion_house' : 'consumer_goods',
   });
   const hasLag1Prev = prevLag1Total !== null && prevLag1Total !== undefined && Number.isFinite(Number(prevLag1Total));
@@ -121,21 +162,23 @@ export function recordCycleVintage(
   const lag2RevisionUnits = hasLag2Prev ? Math.round(consensusUnits - lag2Prev) : 0;
   const asOfDriftPct = lag1Prev > 0 ? round(((consensusUnits - lag1Prev) / lag1Prev) * 100, 1) : 0;
 
-  // Allocate churn tax across families proportional to adjustment magnitude (exact sum).
-  const churnByFamily = {};
-  const diffs = FAMILY_IDS.map((fid) => Math.abs(consensus[fid] - stat[fid]));
-  const diffSum = diffs.reduce((a, b) => a + b, 0);
-  let assignedChurn = 0;
-  FAMILY_IDS.forEach((fid, idx) => {
-    if (idx === FAMILY_IDS.length - 1) {
-      churnByFamily[fid] = round(lateChurnTaxEur - assignedChurn, 2);
-    } else {
-      const weight = diffSum > 0 ? diffs[idx] / diffSum : famMap[fid].share;
-      const alloc = Math.round(lateChurnTaxEur * weight);
-      churnByFamily[fid] = alloc;
-      assignedChurn += alloc;
-    }
-  });
+  // Use exact family-level churn when prior family maps exist; otherwise allocate proportionally.
+  const churnByFamily = exactChurnByFamily ? { ...exactChurnByFamily } : {};
+  if (!exactChurnByFamily) {
+    const diffs = FAMILY_IDS.map((fid) => Math.abs(consensus[fid] - stat[fid]));
+    const diffSum = diffs.reduce((a, b) => a + b, 0);
+    let assignedChurn = 0;
+    FAMILY_IDS.forEach((fid, idx) => {
+      if (idx === FAMILY_IDS.length - 1) {
+        churnByFamily[fid] = round(lateChurnTaxEur - assignedChurn, 2);
+      } else {
+        const weight = diffSum > 0 ? diffs[idx] / diffSum : famMap[fid].share;
+        const alloc = Math.round(lateChurnTaxEur * weight);
+        churnByFamily[fid] = alloc;
+        assignedChurn += alloc;
+      }
+    });
+  }
 
   const entry = {
     monthIdx: m,

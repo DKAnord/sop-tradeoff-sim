@@ -72,7 +72,10 @@ const PREPACK_LABOR_FALLBACK = Object.freeze({
 // Fashion House weighted-avg unit margin vs CG tier weighted-avg gross margin (20.35).
 const FASHION_MARGIN_RATIO = 28.61 / 20.35;
 const FASHION_TIER_CTS_OVERRIDES = Object.freeze({
-  d2c_flagship: Object.freeze({ pickPackEur: 1.65, returnRatePct: 28, returnCostEur: 3.35, lastMileEur: 2.80 }),
+  d2c_flagship: Object.freeze({ pickPackEur: 1.65, returnRatePct: 28, returnCostEur: 3.35, lastMileEur: 2.80, invoiceValueEur: 62 }),
+  key_accounts: Object.freeze({ invoiceValueEur: 46 }),
+  specialty_boutiques: Object.freeze({ invoiceValueEur: 52 }),
+  offprice_dist: Object.freeze({ invoiceValueEur: 30 }),
 });
 const FASHION_CUSTOMER_TIERS = Object.freeze(
   CUSTOMER_TIERS.map((t) => (FASHION_TIER_CTS_OVERRIDES[t.id] ? Object.freeze({ ...t, ...FASHION_TIER_CTS_OVERRIDES[t.id] }) : t)),
@@ -161,12 +164,12 @@ function allocateWaterfall(targetInt, caps, orderedIndices) {
 }
 
 /** Exact piecewise-linear LP maximizing sum(pocketMargin - slaChargeback). */
-function allocatePocketMarginLp(targetInt, caps, unitEcon) {
+function allocatePocketMarginLp(targetInt, caps, unitEcon, tiersCfg = CUSTOMER_TIERS) {
   if (targetInt <= 0) return new Array(caps.length).fill(0);
   if (targetInt >= caps.reduce((a, b) => a + b, 0)) return [...caps];
 
   const tranches = [];
-  CUSTOMER_TIERS.forEach((tier, idx) => {
+  tiersCfg.forEach((tier, idx) => {
     const cap = caps[idx];
     if (cap <= 0) return;
     const slaFloor = tier.slaTargetPct > 0 ? Math.min(cap, Math.ceil(cap * (tier.slaTargetPct / 100))) : 0;
@@ -193,11 +196,11 @@ function allocatePocketMarginLp(targetInt, caps, unitEcon) {
   return alloc;
 }
 
-function solvePolicyUnits(policyId, targetSupply, demandUnits, unitEcon, prioArray) {
+function solvePolicyUnits(policyId, targetSupply, demandUnits, unitEcon, prioArray, tiersCfg = CUSTOMER_TIERS) {
   const totalDemand = demandUnits.reduce((a, b) => a + b, 0);
   if (targetSupply >= totalDemand) return [...demandUnits];
   if (targetSupply <= 0) return new Array(demandUnits.length).fill(0);
-  if (policyId === 'pocket_margin_lp') return allocatePocketMarginLp(targetSupply, demandUnits, unitEcon);
+  if (policyId === 'pocket_margin_lp') return allocatePocketMarginLp(targetSupply, demandUnits, unitEcon, tiersCfg);
   if (policyId === 'sla_shield') return allocateWaterfall(targetSupply, demandUnits, [1, 2, 0, 3]);
   if (policyId === 'd2c_cash_first') {
     const d2cTake = Math.min(demandUnits[0], targetSupply);
@@ -297,8 +300,8 @@ export function allocateCustomerSupply({
   });
 
   const demandUnits = splitIntegerByWeights(totalDemand, effTiers.map((t) => t.demandShare));
-  const allocatedUnits = solvePolicyUnits(resolvedPolicy, targetSupply, demandUnits, unitEcon, prioArray);
-  const fairShareUnits = resolvedPolicy === 'fair_share' ? allocatedUnits : solvePolicyUnits('fair_share', targetSupply, demandUnits, unitEcon, prioArray);
+  const allocatedUnits = solvePolicyUnits(resolvedPolicy, targetSupply, demandUnits, unitEcon, prioArray, effTiers);
+  const fairShareUnits = resolvedPolicy === 'fair_share' ? allocatedUnits : solvePolicyUnits('fair_share', targetSupply, demandUnits, unitEcon, prioArray, effTiers);
   const activeEval = evaluateAllocationMetrics(allocatedUnits, demandUnits, unitEcon, prioMap, effTiers);
   const fairEval = resolvedPolicy === 'fair_share' ? activeEval : evaluateAllocationMetrics(fairShareUnits, demandUnits, unitEcon, prioMap, effTiers);
 
@@ -329,18 +332,25 @@ export function allocateCustomerSupply({
       ? Math.min(d2cShareAllocated, baseD2cShare)
       : (resolvedPolicy === 'd2c_cash_first' ? Math.max(d2cShareAllocated, baseD2cShare) : d2cShareAllocated);
   const waveD2cShare = shortageUnits === 0 ? baseD2cShare : round(clamp(waveAnchor + waveTilt, 0.15, 0.78), 4);
-  const waveDsoWcDeltaEur = shortageUnits === 0 ? 0 : Math.round(targetSupply * 38 * (waveDsoDaysDelta / 365));
+  const avgInvoiceEur = effTiers.reduce((acc, t) => acc + t.demandShare * t.invoiceValueEur, 0);
+  const waveDsoWcDeltaEur = shortageUnits === 0 ? 0 : Math.round(targetSupply * avgInvoiceEur * (waveDsoDaysDelta / 365));
 
+  const d2cTier = activeEval.tiers[0];
   const kaTier = activeEval.tiers[1];
+  const offpriceTier = activeEval.tiers[3];
+  const d2cErosionEur = shortageUnits === 0 ? 0 : Math.round(Math.max(0, d2cTier.demandUnits * 0.80 - d2cTier.allocatedUnits) * 2.40);
+  const offpriceStarvedPct = shortageUnits > 0 && offpriceTier.demandUnits > 0 ? round(Math.max(0, 100 - offpriceTier.fillPct), 1) : 0;
   const trustDelta = kaTier.slaBreached
     ? -3.5
-    : (shortageUnits > 0 && kaTier.demandUnits > 0 && kaTier.allocatedUnits === kaTier.demandUnits ? 1.5 : 0);
+    : (shortageUnits > 0 && kaTier.demandUnits > 0
+      ? (kaTier.allocatedUnits === kaTier.demandUnits ? 1.5 : (kaTier.fillPct < 96.5 ? -0.8 : 0))
+      : 0);
 
   const policyAdvantageEur = shortageUnits === 0 ? 0 : activeEval.netPocketContributionEur - fairEval.netPocketContributionEur;
   const dsoWorkingCapDeltaEur = shortageUnits === 0 ? 0 : activeEval.receivablesWorkingCapEur - fairEval.receivablesWorkingCapEur;
   const weightedDsoDays = targetSupply > 0
     ? round(activeEval.tiers.reduce((acc, t) => acc + t.allocatedUnits * t.dsoDays, 0) / targetSupply, 1)
-    : round(CUSTOMER_TIERS.reduce((acc, t) => acc + t.demandShare * t.dsoDays, 0), 1);
+    : round(effTiers.reduce((acc, t) => acc + t.demandShare * t.dsoDays, 0), 1);
 
   return {
     policy: resolvedPolicy, shortageUnits, overallFillPct, d2cShareAllocated,
@@ -354,7 +364,9 @@ export function allocateCustomerSupply({
       pocketMarginTotalEur: activeEval.pocketMarginTotalEur, slaChargebackEur: activeEval.slaChargebackEur,
       slaPenaltyTotalEur: activeEval.slaChargebackEur, slaBreachCount: activeEval.slaBreachCount,
       keyAccountSlaBreached: kaTier.slaBreached, netPocketContributionEur: activeEval.netPocketContributionEur,
+      fairShareGrossMarginTotalEur: fairEval.grossMarginTotalEur,
       fairShareNetEur: fairEval.netPocketContributionEur, fairShareSlaChargebackEur: fairEval.slaChargebackEur,
+      d2cErosionEur, offpriceStarvedPct,
       policyAdvantageEur, receivablesWorkingCapEur: activeEval.receivablesWorkingCapEur,
       fairShareWorkingCapEur: fairEval.receivablesWorkingCapEur, dsoWorkingCapDeltaEur,
       weightedDsoDays, trustDelta,

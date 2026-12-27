@@ -55,7 +55,9 @@ export const FAMILY_DRIVERS = Object.freeze({
   hero: { trendMonthly: 0.011, promoLift: 0.46, macroLift: 0.18, priceElast: -1.15 },
 });
 
-const DEFAULT_PROMO = (m) => (m === 10 || m === 11 ? 0.50 : m === 4 || m === 5 || m === 8 ? 0.28 : 0.08);
+const DEFAULT_PROMO = (m, domainId = 'consumer_goods') => (domainId === 'fashion_house'
+  ? (m === 3 ? 0.36 : m === 4 || m === 5 || m === 11 ? 0.34 : m === 9 ? 0.24 : 0.08)
+  : (m === 10 || m === 11 ? 0.50 : m === 4 || m === 5 || m === 8 ? 0.28 : 0.08));
 const wrapMonth = (m) => ((Math.trunc(m) % 12) + 12) % 12;
 
 function gaussian(rng) {
@@ -79,7 +81,7 @@ export function generateDemandHistory(seed = 2026, volatilityPct = 18, domainId 
 
     for (let t = 0; t < 24; t++) {
       const m = t % 12;
-      const promo = round(clamp(DEFAULT_PROMO(m) + (rng() - 0.35) * 0.5, 0, 1), 3);
+      const promo = round(clamp(DEFAULT_PROMO(m, domainId) + (rng() - 0.35) * 0.5, 0, 1), 3);
       const macro = round(clamp(Math.sin((t + 1.5) * 0.72) * 0.7 + gaussian(rng) * 0.35, -1.5, 1.5), 3);
       const priceIdx = round(clamp(1.0 - promo * 0.08 + (rng() - 0.5) * 0.05, 0.88, 1.12), 3);
       const trendMult = 1 + drv.trendMonthly * (t - 12);

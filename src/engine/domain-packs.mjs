@@ -160,10 +160,10 @@ const DOMAIN_LOGISTICS_PROFILES = frz({
     minAirRateEur: 1.60,
     airBridgeDiscountScale: 0.45,
     nearshoreFreightPremEur: 1.65,
-    threePlOverflowFeeEur: 0,
+    threePlOverflowFeeEur: 2.75,
     transferFeeEur: 0.45,
     overtimeFeeEur: 2.70,
-    oceanKgCo2ePerUnit: 0.24,
+    oceanKgCo2ePerUnit: 0.17,
     airKgCo2ePerUnit: 3.95,
     nearshoreKgCo2ePerUnit: 0.42,
     carbonCorridorCapTonnes: 36,
@@ -229,8 +229,8 @@ export const FASHION_SHOCK_DECK = defineShockDeck({
     options: [
       shockOption('absorb_scope3_fee', 'Pay Spot Carbon Allowances', 'Absorb €135/tCO₂e immediately across all ocean and express air replenishments.',
         { carbonPriceSet: 135, carbonPriceEur: 135, leadTimeDelta: 2, factoryCapMult: 0.94 }),
-      shockOption('green_corridor_cert', 'Book Low-Carbon Air & Ocean', 'Pre-fund €105k certified bio-bunker & SAF book to cut air intensity 25% at €118/t.',
-        { carbonPriceSet: 118, carbonPriceEur: 118, airDistanceScale: 0.75, cashDeltaEur: -105_000, factoryCapMult: 0.96 }),
+      shockOption('green_corridor_cert', 'Book Low-Carbon Air & Ocean', 'Pre-fund €105k 4-month certificate book (capped air tonnage, -15% ocean bio-bunker) at €118/t.',
+        { carbonPriceSet: 118, carbonPriceEur: 118, airDistanceScale: 0.75, oceanEmissionScale: 0.85, safMonths: 4, safAirCapUnits: 45_000, cashDeltaEur: -105_000, factoryCapMult: 0.96 }),
       shockOption('nearshore_core_shift', 'Shift Core Capsule Nearshore', 'Pay €120k mill reservation to trim transit noise and soften carbon price to €122/t.',
         { carbonPriceSet: 122, carbonPriceEur: 122, leadTimeDelta: -3, cashDeltaEur: -120_000, factoryCapMult: 0.98 }),
     ],
@@ -276,7 +276,7 @@ export const FASHION_SCENARIOS = frz([
     name: 'High-Margin Illusion & Scope 3 Cap',
     subtitle: '62% face gross margin eroded by express air, Scope 3 tariffs, and manual overflow.',
     difficulty: 'Expert', defaultSeed: 9120, baseLeadTimeDays: 40, baseVolatility: 24, baseCarbonPriceEur: 108,
-    shocksByMonth: frz({ 2: 'fashion_scope3_audit', 5: 'aw_weather_delay', 8: 'red_sea_reroute' }),
+    shocksByMonth: frz({ 1: 'aw_weather_delay', 3: 'fashion_scope3_audit', 8: 'red_sea_reroute' }),
   }),
 ]);
 
@@ -368,6 +368,20 @@ const averageCosts = Object.fromEntries(Object.values(DOMAIN_PACKS).map(({ id, f
 // Vintage error costs use the unrounded average, while monthly accounting uses cents.
 export const getAvgUnitCogs = domainId => averageCosts[getDomainPack(domainId).id];
 export const getDomainWeightedCogs = domainId => Math.round(getAvgUnitCogs(domainId) * 100) / 100;
+
+/**
+ * Unified markdown / clearance unit loss curve shared by Stage 1 tail exits
+ * and Fashion proactive non-mover clearance.
+ */
+export function computeMarkdownUnitLossEur(discountOffListPct = 60, isFashion = false) {
+  const avgList = isFashion ? 45.53 : 42.20;
+  const avgCogs = getDomainWeightedCogs(isFashion ? 'fashion_house' : 'consumer_goods');
+  const disc = Math.max(0, Math.min(95, Number(discountOffListPct) || 0));
+  const netWholesaleFactor = 0.68;
+  const handlingEur = 1.40;
+  const raw = avgCogs - (avgList * (1 - disc / 100) * netWholesaleFactor - handlingEur);
+  return Math.round(Math.max(1.50, raw) * 100) / 100;
+}
 
 export function getDomainCoverPolicy(idOrDomain = 'consumer_goods') {
   return DOMAIN_COVER_POLICIES[getDomainPack(idOrDomain).id];

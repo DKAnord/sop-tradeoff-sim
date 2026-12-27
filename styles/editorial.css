@@ -700,7 +700,27 @@ body:has(.buying-case) .footer-keys { display: none; }
   .comparison-table { font-size: .87rem; }
   .case-range label, .case-choice h3 { font-size: .92rem; }
 }
+.case-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-block: 14px 18px;
+}
+.case-facts > article {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.84rem;
+  line-height: 1.35;
+}
+.case-facts > article strong { color: var(--ink); font-size: 0.82rem; }
 @media (max-width: 800px) {
+  .case-facts { grid-template-columns: minmax(0, 1fr); }
   .case-columns, .case-method { grid-template-columns: minmax(0, 1fr); }
   .case-start { grid-template-columns: minmax(0, 1fr); gap: 22px; }
   .case-start .collection { grid-row: 1; aspect-ratio: auto; height: clamp(150px, 32vw, 240px); }

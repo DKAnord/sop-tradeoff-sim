@@ -66,9 +66,9 @@ export const FAMILY_BY_ID = Object.freeze(
 );
 
 export const CHANNELS = Object.freeze([
-  Object.freeze({ id: 'd2c', name: 'D2C E-Com', share: 0.42, marginMult: 1.12 }),
-  Object.freeze({ id: 'wholesale', name: 'Wholesale', share: 0.34, marginMult: 0.90 }),
-  Object.freeze({ id: 'retail', name: 'Retail Stores', share: 0.24, marginMult: 1.00 }),
+  Object.freeze({ id: 'd2c', name: 'D2C E-Com', share: 0.34, marginMult: 1.12 }),
+  Object.freeze({ id: 'wholesale', name: 'Wholesale', share: 0.46, marginMult: 0.90 }),
+  Object.freeze({ id: 'retail', name: 'Retail Stores', share: 0.20, marginMult: 1.00 }),
 ]);
 
 export const CHANNEL_BY_ID = Object.freeze(

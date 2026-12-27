@@ -47,7 +47,7 @@ function planningHeader(ui, mpHooks) {
     })}
     <header class="plan-heading">
       <div>
-        <div class="eyebrow">Month ${game.monthIndex + 1} of 12</div>
+        <div class="eyebrow">Month ${game.monthIndex + 1} of ${game.horizonMonths === 6 ? 6 : 12}</div>
         <h1 class="page-title">${escapeHtml(fullMonth(monthNameOf(game)))} plan</h1>
       </div>
       <div class="plan-calendar">${buildMonthTrackHtml(game)}</div>

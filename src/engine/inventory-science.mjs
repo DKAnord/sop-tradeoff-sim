@@ -89,7 +89,7 @@ export function computeEconomicServiceTarget({
   annualWacc = 0.085,
   holdingFeePerUnitMo = 0.22,
   stockoutPenaltyEur = 6.5,
-  backorderCostPerUnitMo = 3.2,
+  backorderCostPerUnitMo = 6.8,
   markdownSalvageRatio = 0.55,
 } = {}) {
   const lt = clamp(leadTimeDays, 1, 180);
@@ -99,7 +99,7 @@ export function computeEconomicServiceTarget({
   const wacc = clamp(annualWacc, 0, 0.8);
   const fee = Math.max(0, Number(holdingFeePerUnitMo) || 0);
   const pen = Math.max(0, Number(stockoutPenaltyEur) || 0);
-  const boCost = Math.max(0.5, Number(backorderCostPerUnitMo) || 3.2);
+  const boCost = Math.max(0.5, Number(backorderCostPerUnitMo) || 6.8);
   const salvage = clamp(markdownSalvageRatio, 0, 1);
 
   const riskHorizonMonths = Math.max(1, lt / 30 + rv);

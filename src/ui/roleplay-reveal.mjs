@@ -37,13 +37,21 @@ export function buildRoleplayMonthRevealHtml(report, selfSeatIds = [], { labelPa
 
 export function buildRoleplayYearDebriefHtml(summary, {
   isHost = false, isMultiplayer = false, selfSeatIds = [], labelPack = null,
-  replayOppositeLabel = '', sameSeedComparison = null,
+  replayOppositeLabel = '', sameSeedComparison = null, fogOverrideUsed = false,
 } = {}) {
   if (!summary?.seatSummaries) return '';
   const rows = summary.seatSummaries.map(s => `<tr>
     <th scope="row">${department(s, selfSeatIds, labelPack)}</th>
     <td>${s.higherProfitMonths ?? '—'}</td><td>${s.lowerProfitMonths ?? '—'}</td>
     <td class="rp-wrap-cell">${escapeHtml(s.question)}</td></tr>`).join('');
+  const mixedOverride = Boolean(
+    fogOverrideUsed
+    || sameSeedComparison?.previous?.fogOverrideUsed
+    || sameSeedComparison?.current?.fogOverrideUsed,
+  );
+  const overrideNoteHtml = mixedOverride
+    ? `<p class="v10-info-note" role="note">Note: Visibility was toggled mid-run, so this run mixes independent and shared months; replay both runs without mid-run toggles for a clean same-seed comparison.</p>`
+    : '';
   let compareHtml = '';
   if (sameSeedComparison?.previous && sameSeedComparison?.current) {
     const prev = sameSeedComparison.previous;
@@ -67,6 +75,7 @@ export function buildRoleplayYearDebriefHtml(summary, {
     <h2 class="card-title">What would we share next time?</h2>
     <p>We planned independently for ${summary.siloedMonths.length} months and shared plans for ${summary.integratedMonths.length}.
     Different seasons, disruptions and opening stock make the two periods unsuitable for measuring the effect of sharing.</p>
+    ${overrideNoteHtml}
     ${compareHtml}
     <div class="table-scroll"><table class="data-table rp-ripple-table">
       <thead><tr><th>Department</th><th>Months above default</th><th>Below default</th><th>Question for the next meeting</th></tr></thead>
