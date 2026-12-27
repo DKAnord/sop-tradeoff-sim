@@ -176,15 +176,16 @@ export function createIbpCockpit(rootEl, {
 
   const wantsCase = typeof window !== 'undefined'
     && /(?:[?&]case(?:=1|=true)?(?:&|$)|#(?:.*&)?case(?:=1|=true)?(?:&|$))/i.test(window.location.href || '');
-  let showCase = wantsCase && !hasInitChallenge && !skipLaunchMenu && !hashPack;
+  let showCase = wantsCase && !hasInitChallenge && !skipLaunchMenu;
   let renderCase;
   function renderLaunchpad() {
     if (showCase) {
       renderCase ??= createBuyingCase(rootEl, {
         onMenu: () => { showCase = false; renderLaunchpad(); scrollToTop(); },
         getResume: () => {
-          const id = sessions.getActiveScenarioId();
-          return id && sessions.hasProgress(id) ? () => resumeSavedRun(id) : null;
+          const activeId = sessions.getActiveScenarioId();
+          const id = (activeId && sessions.hasProgress(activeId)) ? activeId : ALL_SCENARIOS.find((s) => sessions.hasProgress(s.id))?.id;
+          return id ? () => resumeSavedRun(id) : null;
         },
       });
       renderCase();
@@ -280,6 +281,7 @@ export function createIbpCockpit(rootEl, {
 
   const bindMetaBar = () => bindMetaBarEvents(rootEl, ui, {
     onOpenMenu: openLaunchMenu,
+    onLeaveRoom: () => mpHooks?.leaveRoom?.(),
     onReopenLast: () => openInspectModal(ui.lastMonthResult?.monthIdx ?? null),
     onInspectMonth: (idx) => openInspectModal(idx),
   });

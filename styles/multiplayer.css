@@ -9,25 +9,25 @@
 }
 
 /* Topbar Trigger Button */
-.mp-open-btn {
-  border-color: var(--primary-border);
+.topbar .mp-open-btn {
+  border: 1px solid var(--primary-border);
   background: var(--primary-soft);
   color: var(--primary-ink);
   font-weight: 680;
 }
-.mp-open-btn:hover {
+.topbar .mp-open-btn:hover {
   border-color: var(--primary);
   background: var(--surface);
   color: var(--primary-ink);
 }
-.mp-open-btn.is-live {
+.topbar .mp-open-btn.is-live {
   border-color: var(--primary);
   background: var(--primary-soft);
   color: var(--primary-ink);
   box-shadow: var(--shadow-sm);
 }
-.mp-open-btn.is-connecting,
-.mp-open-btn.is-reconnecting {
+.topbar .mp-open-btn.is-connecting,
+.topbar .mp-open-btn.is-reconnecting {
   border-color: var(--amber-border);
   background: var(--amber-soft);
   color: var(--amber-ink);
@@ -87,7 +87,7 @@ html[data-theme="dark"] .mp-avatar.is-c7 { background: rgba(148, 163, 184, 0.22)
 .mp-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 130;
+  z-index: 230;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -585,8 +585,7 @@ button.rp-strip-card:hover { border-color: var(--primary); background: var(--sur
   .rp-option-grid, .rp-tier-sliders { grid-template-columns: minmax(0, 1fr); }
   .rp-intel-card { padding: 16px; }
   .rp-metrics-grid { overflow-wrap: anywhere; }
-  .rp-cycle-band .month-track { grid-template-columns: repeat(12, minmax(0,1fr)); gap: 2px; }
-  .rp-cycle-band .month-pip { font-size: .71rem; }
+  .rp-cycle-band .month-pip { font-size: .74rem; min-height: 44px; }
   .rp-seat-holder { width: 100%; justify-content: space-between; }
   .rp-vis-pill, #mp-start-solo-rp, #rp-rematch-btn, .rp-lock-cta, .rp-table-bar .btn {
     white-space: normal; text-align: center; line-height: 1.25; padding-top: 8px; padding-bottom: 8px; max-width: 100%;

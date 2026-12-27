@@ -67,7 +67,7 @@ const SHORT_MOBILE_LABELS = {
 
 const MOBILE_TIER_TITLES = ['Suppliers', 'Freight', 'Regional Hubs', 'Channels'];
 
-function shortHubLabel(fullLabel, maxLen = 14) {
+function shortHubLabel(fullLabel, maxLen = 12) {
   const s = String(fullLabel || '').replace(/\s+DC$/i, '').replace(/\s+Site$/i, '').trim();
   return s.length > maxLen ? `${s.slice(0, maxLen - 1).trim()}…` : s;
 }
@@ -349,12 +349,15 @@ export function renderSupplyGraph(container, graph, options = {}) {
       ? ''
       : `<g style="color:${st.fill}">${buildMiniArc(p.x + p.w - 17, p.y + 18, 8, info.barPct)}</g>`;
     const lx = p.x + (compact ? 7 : 10);
+    const glyph = n.status === 'red' ? '! ' : n.status === 'amber' ? '~ ' : '';
+    const clipId = `sg-clip-${escapeHtml(n.id)}`;
 
     return `
       <g class="sg-node" data-node-id="${escapeHtml(n.id)}" role="button" tabindex="0" aria-pressed="${isSel ? 'true' : 'false'}" aria-label="${escapeHtml(n.label)}, ${escapeHtml(info.ariaLabel)}, ${st.label}">
+        <clipPath id="${clipId}"><rect x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" width="${(p.w - 4).toFixed(1)}" height="${p.h.toFixed(1)}" rx="9"/></clipPath>
         ${pulseRect}
         <rect class="sg-node-box" x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" width="${p.w.toFixed(1)}" height="${p.h.toFixed(1)}" rx="9" fill="${bgFill}" stroke="${stroke}" stroke-width="${strokeW}"/>
-        <text x="${lx.toFixed(1)}" y="${(p.y + (compact ? 14.5 : 20)).toFixed(1)}" fill="var(--ink)" font-size="13.2" font-weight="700">${escapeHtml(labelStr)}</text>
+        <text clip-path="url(#${clipId})" x="${lx.toFixed(1)}" y="${(p.y + (compact ? 14.5 : 20)).toFixed(1)}" fill="var(--ink)" font-size="13.2" font-weight="700">${glyph}${escapeHtml(labelStr)}</text>
         ${arcSvg}
         <text x="${lx.toFixed(1)}" y="${(p.y + (compact ? 27.8 : 39)).toFixed(1)}" fill="${isRed ? 'var(--crimson-ink)' : 'var(--ink-secondary)'}" font-size="13" font-weight="600" class="tabular">${escapeHtml(info.text)}</text>
         <rect x="${lx.toFixed(1)}" y="${(p.y + p.h - (compact ? 7 : 14)).toFixed(1)}" width="${barW.toFixed(1)}" height="${compact ? 4 : 5.5}" rx="2.8" fill="var(--ring-track)"/>

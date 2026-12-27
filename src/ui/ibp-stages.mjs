@@ -103,25 +103,29 @@ export function impactFigures({ before, after, reference, marketUnits, dispatchL
   const basis = dispatchLimit
     ? `The carrier can ship at most ${formatUnits(dispatchLimit)} units against an opening estimate of ${formatUnits(marketUnits)}.`
     : marketUnits ? `Both plans face ${formatUnits(marketUnits)} units of demand before range, price and disruption effects.` : '';
-  return `<h2 class="eyebrow">${marketUnits ? 'Test' : 'Projected'} profit before tax</h2>
-    <output id="draft-profit" class="plan-amount" aria-live="polite">${formatEur(b.ebtEur)}</output>
-    <p class="profit-delta" data-direction="${Math.sign(delta)}">${delta
+  return {
+    profitText: formatEur(b.ebtEur),
+    bodyHtml: `<p class="profit-delta" data-direction="${Math.sign(delta)}">${delta
       ? `${formatSignedExactEur(delta)} vs the ${reference.toLowerCase()} plan`
       : `Same as the ${reference.toLowerCase()} plan`}</p>
     ${table(['This month', reference, 'Draft'], measures)}
-    ${basis ? `<p class="test-note">${basis} This test won’t affect the actual market.</p>` : ''}`;
+    ${basis ? `<p class="test-note">${basis} This test won’t affect the actual market.</p>` : ''}`,
+  };
 }
 
 export function impactPanel(comparison, stage, next, month, locked) {
   const { condition, reference, marketUnits } = comparison;
   const pinned = reference === 'Pinned';
+  const figures = impactFigures(comparison, stage);
   return `<aside class="projection plan-impact" aria-label="Company impact">
-    <label class="test-picker" for="test-market">Scenario
+    <label class="test-picker" for="test-market">Test market
       <select class="field-select" id="test-market">${CONDITIONS.map(({ id, name }) =>
         `<option value="${id}"${id === condition.id ? ' selected' : ''}>${name}</option>`).join('')}</select>
     </label>
-    <div id="impact-figures">${impactFigures(comparison, stage)}</div>
-    <p class="plain-hint">Pin a draft to compare it with another plan. At close, you’ll see how both would have performed in the same market.</p>
+    <h2 class="eyebrow">${marketUnits ? 'Test' : 'Projected'} profit before tax</h2>
+    <output id="draft-profit" class="plan-amount" aria-live="polite">${figures.profitText}</output>
+    <div id="impact-figures">${figures.bodyHtml}</div>
+    <p class="pin-hint">Pin a draft to compare it with another plan. At close, you’ll see how both would have performed in the same market.</p>
     <div class="compare-actions">
       <button type="button" class="text-btn" id="pin-draft" title="Compare changes against this draft and replay it at month close">${pinned ? 'Replace pin' : 'Pin draft'}</button>
       <button type="button" class="text-btn" id="restore-draft">Restore ${reference.toLowerCase()} plan</button>
@@ -263,14 +267,14 @@ export function renderOpsStage(host, { game, preview, comparison, decision: d, l
     ${range('s4-air', 'airChasePct', 'Air freight share', d.airChasePct, {
       max: 40, hint: `${formatUnits(c.totalAirUnits)} units by air including emergency shipments. All freight costs ${formatEur(m.freightEur)} and emits ${formatTons(m.co2Tonnes, 1)} CO₂e.`,
     })}
-    <div class="stage-field">${cap}</div>
+    <div class="stage-field">${cap}${table(['Change vs standard at forecast demand', 'Profit'], c.pushbackOptions.map(o => [RESPONSES[o.id], formatSignedExactEur(o.ebtDeltaEur)]))}</div>
     ${more('capacity-settings', 'Routing and production timing',
+      (flow ? '<p class="plain-hint">Wholesale wave offload (above) routes orders early before picking; shifting between warehouses (below) rebalances inbound receipts.</p>' : '') +
       range('s4-hub-shift', 'hubShiftPct', 'Shift between warehouses', d.hubShiftPct, {
         min: -30, max: 40, hint: `Move right to shift work from ${escapeHtml(hubs[0])} to ${escapeHtml(hubs[1])}.`,
       }) + range('s4-pull-fwd', 'pullForwardPct', 'Bring production forward', d.pullForwardPct, {
         max: 30, hint: 'Spread peak production across earlier weeks. Changes inside the fixed schedule may cost extra.',
-      }) + table(['Change vs standard at forecast demand', 'Profit'], c.pushbackOptions.map(o =>
-        [RESPONSES[o.id], formatSignedExactEur(o.ebtDeltaEur)])),
+      }),
       `Hub shift ${d.hubShiftPct > 0 ? `+${d.hubShiftPct}` : d.hubShiftPct}% · Pull-forward ${d.pullForwardPct}%`)}
     ${more('supply-policy', 'Backorders and stock buffers',
       field('Unfilled orders', 'demandRegime', d.demandRegime,
@@ -308,8 +312,8 @@ export function renderForecastStage(host, { game, preview, decision, stage2Horiz
   const bias = m => longer ? (byValue ? m.cumValueBiasPct : m.cumBiasPct) : (byValue ? m.valueBiasPct : m.biasPct);
   const row = m => `<button type="button" class="stage-option forecast-row" data-setting="modelId" data-option="${m.id}"
       aria-pressed="${m.id === selected.id}">
-      <strong>${MODELS[m.id]}</strong><span>${formatPct(error(m))}</span>
-      <span>${bias(m) == null ? '—' : formatSignedPct(bias(m))}</span><b>${formatUnits(m.totalUnits)}</b></button>`;
+      <strong><span class="sr-only">Model: </span>${MODELS[m.id]}</strong><span><span class="sr-only">Error: </span>${formatPct(error(m))}</span>
+      <span><span class="sr-only">Bias: </span>${bias(m) == null ? '—' : formatSignedPct(bias(m))}</span><b><span class="sr-only">${escapeHtml(preview.monthLabel)} units: </span>${formatUnits(m.totalUnits)}</b></button>`;
   host.innerHTML = `${introduction('Which forecast should guide the buy?',
     'Compare how each model would have performed on earlier months. Lower error means a closer fit. Positive bias means the model tended to overestimate demand.')}
     <div class="forecast-row option-heading"><span>Model</span><span>Error</span><span>Bias</span><span>${escapeHtml(preview.monthLabel)} units</span></div>

@@ -114,7 +114,8 @@ function drawZeroBar(ctx, x, y, w, h, val, minV, maxV, posColor, negColor, p) {
   if (bw >= 0.5) {
     const drawW = Math.max(4, bw);
     ctx.fillStyle = val < 0 ? negColor : posColor;
-    drawRoundRect(ctx, bx, y, Math.min(drawW, x + w - bx), h, Math.min(r, drawW / 2));
+    const drawX = val < 0 ? Math.max(x, zeroX - drawW) : bx;
+    drawRoundRect(ctx, drawX, y, Math.min(drawW, x + w - drawX), h, Math.min(r, drawW / 2));
     ctx.fill();
   }
   ctx.strokeStyle = p.muted;
@@ -332,7 +333,7 @@ export function renderScoreCardCanvas(canvas, review, options = {}) {
   ctx.textAlign = 'right';
   ctx.fillStyle = p.primary;
   ctx.font = `700 13.5px ${font}`;
-  ctx.fillText(isFashion ? `${pack.fiscalLabel} · vs. computer plan` : '€24M EU Baseline · vs. computer plan', 1120, 611);
+  ctx.fillText(fitText(ctx, isFashion ? `${pack.fiscalLabel} · vs. computer plan` : '€24M EU Baseline · vs. computer plan', 290), 1120, 611);
   ctx.textAlign = 'left';
 }
 

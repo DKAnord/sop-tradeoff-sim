@@ -6,7 +6,7 @@
   border-bottom: 1px solid var(--border); padding-bottom: 24px;
 }
 .launch-heading img { display: block; width: min(46%, 530px); height: auto; }
-html[data-theme="dark"] .launch-heading img { filter: invert(1) hue-rotate(180deg); }
+html[data-theme="dark"] .launch-heading img { filter: invert(1) hue-rotate(180deg); mix-blend-mode: lighten; opacity: 0.9; }
 .launch-heading .page-title { font-size: clamp(2.5rem, 4.4vw, 4rem); }
 .launch-heading .page-lead { max-width: 46ch; font-size: 1.08rem; text-wrap: pretty; }
 .resume-row { padding-block: 14px; flex-wrap: wrap; font-size: .9rem; }
@@ -165,8 +165,7 @@ summary::-webkit-details-marker { display: none; }
   .fold small { order: 2; width: 100%; }
   .mission-strip-actions .btn { padding-inline: 5px; }
   .plan-heading { padding-bottom: 0; border: 0; }
-  .plan-calendar .month-track { grid-template-columns: repeat(12, minmax(0,1fr)); gap: 2px; }
-  .plan-calendar .month-pip { font-size: .71rem; }
+  .plan-calendar .month-pip { font-size: .74rem; min-height: 44px; }
 }
 
 /* Use section rules for the planning worksheets and reporting pages. */
@@ -483,7 +482,7 @@ tr.is-clickable-row:focus-visible { outline: 2px solid var(--focus-ring); outlin
 tr.is-clickable-row:focus-visible td { background: var(--cobalt-soft); }
 
 .mc-backdrop {
-  position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center;
+  position: fixed; inset: 0; z-index: 220; display: flex; align-items: center; justify-content: center;
   padding: 10px; background: rgba(14, 18, 23, 0.56); backdrop-filter: blur(5px);
   animation: mc-backdrop-in 200ms var(--ease-out) both;
 }
@@ -694,7 +693,7 @@ html[data-theme="dark"] .mc-continue-btn { color: #06211D; }
   display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px;
   padding: 0; border: none; border-radius: 999px; background: transparent; color: inherit; font-size: 1rem; line-height: 1; cursor: pointer;
 }
-.mc-notice-dismiss:hover { background: rgba(37, 99, 235, 0.14); }
+.mc-notice-dismiss:hover { background: var(--primary-soft); color: var(--primary-ink); }
 
 @media (prefers-reduced-motion: reduce) {
   .mc-backdrop, .mc-sheet, .mc-stamp, .mc-winner-ribbon, .mc-view-tab,

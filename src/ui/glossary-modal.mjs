@@ -10,6 +10,7 @@ import {
   getGlossaryTerm,
   getGlossaryTerms,
 } from '../engine/glossary-data.mjs';
+import { installDialogFocus } from './controls.mjs';
 import { escapeHtml } from './format.mjs';
 import { iconSvg } from './icons.mjs';
 
@@ -60,7 +61,7 @@ function buildCadenceTableHtml() {
       <p class="glossary-lead">How fast each ChainCraft call takes effect in reality — and what it costs to change your mind between months.</p>
       <div class="glossary-table-scroll">
         <table class="glossary-cadence-table">
-          <thead><tr><th>Lever</th><th>Speed / Lag</th><th>Real-World Friction</th><th>Playbook Takeaway</th></tr></thead>
+          <thead><tr><th scope="col">Lever</th><th scope="col">Speed / Lag</th><th scope="col">Real-World Friction</th><th scope="col">Playbook Takeaway</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
@@ -130,38 +131,58 @@ export function renderGlossaryModal(hostEl, {
         </div>
         <div class="glossary-toolbar">
           <input id="gl-search" type="search" class="field-input glossary-search" placeholder="Search terms (e.g. WOS, Auto, -70%, gate, FVA)…" aria-label="Search glossary terms" autocomplete="off" />
-          <div class="glossary-cats" role="tablist" aria-label="Glossary categories">${catPillsHtml}</div>
+          <div class="glossary-cats" role="group" aria-label="Glossary categories">${catPillsHtml}</div>
         </div>
+        <p class="sr-only" id="gl-status" role="status" aria-live="polite"></p>
         <div class="glossary-body" id="gl-body">${buildTermCardsHtml(terms, searchQuery, activeCat)}</div>
         <p class="glossary-lead" style="margin-top:8px;font-size:0.78rem"><strong>Model math note:</strong> Stage 4 <code>constraints-lp.mjs</code> models analytical piecewise-linear dual shadow-price curves across 5 coupled bottlenecks (not a solved multi-constraint simplex LP). Stage 5 <code>customer-cts.mjs</code> solves an exact 1D piecewise-linear knapsack LP over SLA floors and margin tranches.</p>
       </div>
     </div>`;
 
   const bodyEl = hostEl.querySelector('#gl-body');
+  const statusEl = hostEl.querySelector('#gl-status');
   const searchEl = hostEl.querySelector('#gl-search');
+  const sheetEl = hostEl.querySelector('.glossary-modal');
   const backdrop = hostEl.querySelector('[data-gl-backdrop]');
 
   const refreshBody = () => {
     if (bodyEl) bodyEl.innerHTML = buildTermCardsHtml(terms, searchQuery, activeCat);
+    if (statusEl) {
+      const count = bodyEl ? bodyEl.querySelectorAll('[data-glossary-term]').length : 0;
+      statusEl.textContent = activeCat === 'timing' && !searchQuery.trim()
+        ? 'Showing decision timing table'
+        : `${count} ${count === 1 ? 'term' : 'terms'} found`;
+    }
   };
 
+  let closeCleanup = () => {};
   const closeModal = () => {
-    cleanup();
+    closeCleanup({ restoreFocus: true });
     hostEl.innerHTML = '';
     onClose?.();
   };
-  const onKeyDown = (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      closeModal();
+  let initialTarget = searchEl;
+  if (initialTermId) {
+    const safeId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(String(initialTermId))
+      : String(initialTermId).replace(/[^a-zA-Z0-9_-]/g, '');
+    const target = safeId ? hostEl.querySelector(`[data-glossary-term="${safeId}"]`) : null;
+    if (target) {
+      target.classList.add('is-highlighted');
+      target.setAttribute('tabindex', '-1');
+      target.scrollIntoView?.({ block: 'center' });
+      initialTarget = target;
+    } else {
+      initialTarget = hostEl.querySelector('#gl-close-btn') || searchEl;
     }
-  };
-  const cleanup = () => {
-    window.removeEventListener('keydown', onKeyDown);
+  }
+  const trapCleanup = installDialogFocus(hostEl, sheetEl, { onEscape: closeModal, initialFocusEl: initialTarget });
+  closeCleanup = (opts) => {
+    trapCleanup(opts);
     if (hostEl._glCleanup === cleanup) delete hostEl._glCleanup;
   };
+  const cleanup = () => closeCleanup({ restoreFocus: false });
   hostEl._glCleanup = cleanup;
-  window.addEventListener('keydown', onKeyDown);
 
   backdrop?.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
   hostEl.querySelector('#gl-close-btn')?.addEventListener('click', closeModal);
@@ -185,18 +206,6 @@ export function renderGlossaryModal(hostEl, {
     });
   });
 
-  if (initialTermId) {
-    const safeId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-      ? CSS.escape(String(initialTermId))
-      : String(initialTermId).replace(/[^a-zA-Z0-9_-]/g, '');
-    const target = safeId ? hostEl.querySelector(`[data-glossary-term="${safeId}"]`) : null;
-    if (target) {
-      target.classList.add('is-highlighted');
-      target.scrollIntoView({ block: 'center' });
-    }
-  } else {
-    searchEl?.focus({ preventScroll: true });
-  }
   return cleanup;
 }
 
@@ -218,7 +227,7 @@ export function showTermPopover(hostEl, triggerEl, {
 
   hostEl.innerHTML = `
     <div class="term-popover-backdrop" data-tp-backdrop="1"></div>
-    <div class="term-popover card" role="dialog" aria-modal="false" aria-labelledby="tp-title">
+    <div class="term-popover card" role="dialog" aria-modal="true" aria-labelledby="tp-title">
       <div class="term-popover-head">
         <div>
           <span class="badge badge-neutral">${escapeHtml(categoryLabelOf(term.category))}</span>
@@ -248,19 +257,27 @@ export function showTermPopover(hostEl, triggerEl, {
     if (placeAbove) pop.style.transform = 'translateY(-100%)';
   }
 
-  const closePop = () => dismissTermPopover(hostEl);
-  const onKey = (e) => { if (e.key === 'Escape') closePop(); };
-  const cleanup = () => {
-    window.removeEventListener('keydown', onKey);
+  let popCleanup = () => {};
+  const closePop = (restoreFocus = true) => {
+    popCleanup({ restoreFocus });
+    hostEl.innerHTML = '';
+  };
+  const trapCleanup = installDialogFocus(hostEl, pop, {
+    onEscape: () => closePop(true),
+    initialFocusEl: hostEl.querySelector('#tp-close'),
+    restoreTarget: triggerEl,
+  });
+  popCleanup = (opts) => {
+    trapCleanup(opts);
     if (hostEl._tpCleanup === cleanup) delete hostEl._tpCleanup;
   };
+  const cleanup = () => popCleanup({ restoreFocus: false });
   hostEl._tpCleanup = cleanup;
-  window.addEventListener('keydown', onKey);
 
-  hostEl.querySelector('#tp-close')?.addEventListener('click', closePop);
-  hostEl.querySelector('[data-tp-backdrop]')?.addEventListener('click', closePop);
+  hostEl.querySelector('#tp-close')?.addEventListener('click', () => closePop(true));
+  hostEl.querySelector('[data-tp-backdrop]')?.addEventListener('click', () => closePop(true));
   hostEl.querySelector('#tp-open-full')?.addEventListener('click', () => {
-    closePop();
+    closePop(false);
     onOpenGlossary?.(term.category, term.id);
   });
   return cleanup;

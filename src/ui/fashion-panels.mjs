@@ -6,7 +6,7 @@
 import {
   EXAMPLE_LABEL_PACK_TEMPLATE, encodeLabelPackHash, resolvePackLabel, sanitizeLabelPack,
 } from '../engine/label-pack.mjs';
-import { percentChoices } from './controls.mjs';
+import { installDialogFocus, percentChoices } from './controls.mjs';
 import { iconSvg } from './icons.mjs';
 import { escapeHtml, formatPct, formatUnits } from './format.mjs';
 
@@ -129,18 +129,19 @@ export function renderWorkshopPackModal(hostEl, { activePack = null, onApplyPack
     if (copyBtn) copyBtn.disabled = !validPack;
   };
 
-  const closeModal = () => { cleanup(); hostEl.innerHTML = ''; onClose?.(); };
-  const onKeyDown = (e) => { if (e.key === 'Escape') { e.preventDefault(); closeModal(); } };
+  const sheetEl = hostEl.querySelector('.workshop-pack-modal');
+  let trapCleanup = () => {};
+  const closeModal = (restore = true) => { trapCleanup({ restoreFocus: restore }); hostEl.innerHTML = ''; onClose?.(); };
   const cleanup = () => {
-    window.removeEventListener('keydown', onKeyDown);
+    trapCleanup({ restoreFocus: false });
     if (hostEl._wpCleanup === cleanup) delete hostEl._wpCleanup;
   };
+  trapCleanup = installDialogFocus(hostEl, sheetEl, { onEscape: () => closeModal(true), initialFocusEl: textarea });
   hostEl._wpCleanup = cleanup;
-  window.addEventListener('keydown', onKeyDown);
 
-  backdrop?.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
-  hostEl.querySelector('#wp-close-btn')?.addEventListener('click', closeModal);
-  hostEl.querySelector('#wp-cancel-btn')?.addEventListener('click', closeModal);
+  backdrop?.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(true); });
+  hostEl.querySelector('#wp-close-btn')?.addEventListener('click', () => closeModal(true));
+  hostEl.querySelector('#wp-cancel-btn')?.addEventListener('click', () => closeModal(true));
   textarea?.addEventListener('input', validateEditor);
   fileInput?.addEventListener('change', async (e) => {
     const file = e.target?.files?.[0];
@@ -169,11 +170,10 @@ export function renderWorkshopPackModal(hostEl, { activePack = null, onApplyPack
       setStatus('Copied #pack= link.');
     } catch { window.prompt('Copy shareable #pack= link:', url); setStatus('Share link ready.'); }
   });
-  hostEl.querySelector('#wp-clear-btn')?.addEventListener('click', () => { cleanup(); hostEl.innerHTML = ''; onClearPack?.(); });
-  applyBtn?.addEventListener('click', () => { if (!validPack) return; cleanup(); hostEl.innerHTML = ''; onApplyPack?.(validPack); });
+  hostEl.querySelector('#wp-clear-btn')?.addEventListener('click', () => { trapCleanup({ restoreFocus: true }); hostEl.innerHTML = ''; onClearPack?.(); });
+  applyBtn?.addEventListener('click', () => { if (!validPack) return; trapCleanup({ restoreFocus: true }); hostEl.innerHTML = ''; onApplyPack?.(validPack); });
 
   validateEditor();
-  textarea?.focus({ preventScroll: true });
   return cleanup;
 }
 

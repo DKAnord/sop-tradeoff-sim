@@ -289,7 +289,7 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
   });
 
   cockpit.attachMultiplayer({
-    isMatchActive: () => inMpMatch || rpController.isSoloActive(), isDepthLockedSimple, isTurnLocked,
+    isMatchActive: () => inMpMatch || rpController.isSoloActive(), isDepthLockedSimple, isTurnLocked, leaveRoom,
     renderRoleplay: (rootEl, ui, openInspectModal) => rpController.renderWorkbench(rootEl, ui, openInspectModal, inMpMatch),
     getMetaLock: () => { const rm = mpClient.getState().room; return inMpMatch && rm ? { roomCode: rm.roomCode, seed: rm.config?.seed } : null; },
     renderArenaBar: (rootEl, game) => {
@@ -310,7 +310,7 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
       const st = mpClient.getState();
       if (!inMpMatch || !st.room) return null;
       return {
-        mpRoom: st.room, mpSelfId: st.playerId, mpIsHost: st.isHost, onMpOpenRoom: () => openModal(),
+        mpRoom: st.room, mpSelfId: st.playerId, mpIsHost: st.isHost, onMpOpenRoom: () => openModal(), onMpLeaveRoom: () => leaveRoom(),
         onMpRematch: () => {
           const cfg = st.room.config || {};
           mpClient.rematch({ scenarioId: cfg.scenarioId, seed: rollFreshRunSeed(cockpit.getRunInfo().seed || cfg.seed || 2026), paceMode: cfg.paceMode, depthRule: cfg.depthRule, timerSec: cfg.timerSec });

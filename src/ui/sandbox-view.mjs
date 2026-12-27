@@ -20,6 +20,7 @@ import { solvePareto } from '../engine/optimizer.mjs';
 import { SANDBOX_PRESETS } from '../engine/shocks.mjs';
 import { BASE_SKU_COUNT } from '../engine/portfolio-engine.mjs';
 import { getResearchNote } from '../engine/decision-context.mjs';
+import { rememberFocus } from './controls.mjs';
 import { iconSvg } from './icons.mjs';
 import {
   fmtEurM, formatCompactEur, formatSignedEur, formatPct, formatSignedPct,
@@ -300,10 +301,12 @@ export function createSandboxView(rootEl) {
   }
 
   function refreshControls(presetId = null) {
+    const focus = rememberFocus(rootEl);
     state.activePresetId = presetId;
     syncLeverValues();
     renderPresets();
     update();
+    if (focus && !focus.active.isConnected) focus.restore();
   }
   refreshControls();
 
@@ -316,7 +319,10 @@ export function createSandboxView(rootEl) {
   }
   leversEl.addEventListener('input', onLeverChange);
   advDetailsEl.addEventListener('input', onLeverChange);
-  advDetailsEl.addEventListener('change', onLeverChange);
+  advDetailsEl.addEventListener('change', (e) => {
+    if (e.target?.type === 'range') return;
+    onLeverChange(e);
+  });
   autoDebiasEl.addEventListener('change', () => {
     state.levers.autoDebias = autoDebiasEl.checked;
     refreshControls();

@@ -81,12 +81,9 @@ html[data-theme="dark"] .research-pill-btn[aria-expanded="true"] { color: #09152
 /* 7. Lobby Modal Sticky Footer, Responsive SVG Font Floor & Sandbox Density */
 .sg-frame, .fva-panel { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .sg-svg.is-compact { min-width: 0; width: 100%; height: auto; }
-.svg-scroll-x > .chart-svg { min-width: 692px; }
-.svg-scroll-x > .chart-svg[viewBox^="0 0 560 "] { min-width: 544px; }
-.svg-scroll-x--wide > .chart-svg { min-width: 860px; }
 .fva-panel > .chart-svg { min-width: 342px; }
 
-.mp-modal-sheet { padding-bottom: 0; gap: 18px; }
+.mp-modal-sheet { gap: 18px; }
 .mp-modal-sheet .mp-modal-title, #gl-modal-title { font: 400 1.9rem/1.2 var(--font-serif); letter-spacing: -.03em; }
 .mp-form { gap: 16px; }
 .mp-form-actions, .mp-modal-footer {
@@ -217,7 +214,7 @@ html[data-theme="dark"] .sb-spiral-alert { background: var(--crimson-soft); }
 .mp-pack-include input { width: 16px; height: 16px; flex-shrink: 0; }
 
 .workshop-pack-backdrop {
-  position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center;
+  position: fixed; inset: 0; z-index: 210; display: flex; align-items: center; justify-content: center;
   padding: 14px; background: rgba(14, 18, 23, 0.62); backdrop-filter: blur(4px);
 }
 .workshop-pack-modal {
@@ -225,6 +222,9 @@ html[data-theme="dark"] .sb-spiral-alert { background: var(--crimson-soft); }
   display: flex; flex-direction: column; gap: 10px; padding: 16px;
   border: 1px solid var(--border-strong); background: var(--surface); box-shadow: var(--shadow-pop);
 }
+html[data-theme="dark"] .workshop-pack-modal,
+html[data-theme="dark"] .glossary-modal,
+html[data-theme="dark"] .term-popover { background: var(--surface-raised); }
 .wp-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .wp-file-btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; cursor: pointer; }
 .wp-file-btn input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
@@ -323,7 +323,7 @@ html.has-plain-hints .month-track-legend {
   gap: 5px;
   cursor: pointer;
 }
-.legend-swatch {
+.month-track-legend .legend-swatch {
   display: inline-block;
   width: 12px;
   height: 10px;
@@ -331,9 +331,54 @@ html.has-plain-hints .month-track-legend {
   border: 1.5px solid var(--amber-border);
   background: var(--surface-subtle);
 }
-.legend-swatch.is-gate { box-shadow: inset 0 -2px 0 var(--amber); }
-.legend-swatch.is-risk { border-style: dashed; border-color: var(--amber); }
-.legend-swatch.is-now { background: var(--primary); border-color: var(--primary); }
+.month-track-legend .legend-swatch.is-gate { box-shadow: inset 0 -2px 0 var(--amber); }
+.month-track-legend .legend-swatch.is-risk { border-style: dashed; border-color: var(--amber); }
+.month-track-legend .legend-swatch.is-now { background: var(--primary); border-color: var(--primary); }
+
+.exec-deep-cta, .pin-hint {
+  display: block;
+  margin: 8px 0 0;
+  font-size: 0.84rem;
+  line-height: 1.42;
+  color: var(--ink-secondary);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.brand-home-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.brand-home-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; border-radius: var(--radius-sm); }
+.copy-fallback-input {
+  width: min(320px, 100%);
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 0.8rem;
+  font-family: var(--font-mono);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+}
+.plain-status { font-size: 0.82rem; color: var(--ink-secondary); }
+.plain-status:empty { display: none; }
 
 button.month-pip[data-term] {
   cursor: pointer;
@@ -343,12 +388,12 @@ button.month-pip[data-term] {
 .term-popover-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 940;
+  z-index: 250;
   background: rgba(10, 16, 28, 0.22);
 }
 .term-popover {
   position: fixed;
-  z-index: 945;
+  z-index: 255;
   padding: 14px 16px;
   gap: 8px;
   display: flex;
@@ -407,7 +452,7 @@ button.month-pip[data-term] {
 .glossary-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 950;
+  z-index: 240;
   display: flex;
   align-items: center;
   justify-content: center;

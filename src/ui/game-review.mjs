@@ -272,7 +272,7 @@ export function renderBoardroomReview(
   {
     depth = 'simple', cardTheme = 'light', onThemeChange = null, onOpenMenu = null,
     onNewRun = null, onReplay = null, onSwitchScenario = null, onInspectMonth = null,
-    mpRoom = null, mpSelfId = '', mpIsHost = false, onMpRematch = null, onMpOpenRoom = null,
+    mpRoom = null, mpSelfId = '', mpIsHost = false, onMpRematch = null, onMpOpenRoom = null, onMpLeaveRoom = null,
     rpSelfSeatIds = [], onRpRematch = null, onRpExit = null, labelPack = null,
     rpReplayOppositeLabel = '', onRpReplayOpposite = null, rpSameSeedComparison = null,
   } = {},
@@ -320,7 +320,7 @@ export function renderBoardroomReview(
   const fva = result => `${formatSignedEur(result.netFvaEur)} (${formatSignedPp(result.netFvaPp)})`;
   const fmtSlaVal = (sla) => (sla === 0 ? '€0' : formatCompactEur(sla, 2));
   const fmtSkuDelta = (diff) => (diff === 0 ? '0 SKUs' : `${diff > 0 ? '+' : ''}${diff.toLocaleString('en-US')} SKUs`);
-  const rpActionsHtml = `${mpLocked && hasRoleplay ? `<button type="button" class="btn" id="rp-review-room-btn">${iconSvg('users', 15)} Invite / Seats</button>` : ''}${hasRoleplay && onRpExit ? `<button type="button" class="btn mp-btn-danger" id="rp-review-exit">${mpLocked ? 'Leave Room' : 'Exit Role-Play'}</button>` : ''}`;
+  const rpActionsHtml = `${mpLocked && hasRoleplay ? `<button type="button" class="btn" id="rp-review-room-btn">${iconSvg('users', 15)} Invite / Seats</button>` : ''}${mpLocked && !hasRoleplay && onMpLeaveRoom ? `<button type="button" class="btn mp-btn-danger" id="mp-review-leave">Leave room</button>` : ''}${hasRoleplay && onRpExit ? `<button type="button" class="btn mp-btn-danger" id="rp-review-exit">${mpLocked ? 'Leave Room' : 'Exit Role-Play'}</button>` : ''}`;
 
   const cardOpen = container.querySelector('#review-card')?.open;
   container.innerHTML = `
@@ -335,7 +335,8 @@ export function renderBoardroomReview(
       <div class="preset-row">
         ${rpActionsHtml}
         <button type="button" class="btn" id="rev-share-challenge" title="Copy zero-backend #challenge= scenario &amp; seed link">Copy scenario link</button>
-        ${hasRoleplay ? '' : `<button type="button" class="btn" id="rev-replay"${mpLockAttr}>${iconSvg('reset', 15)} Replay year</button>
+        <span id="rev-copy-status" class="plain-status" role="status" aria-live="polite"></span>
+        ${hasRoleplay ? (mpLocked ? '' : '<button type="button" class="btn btn-primary" id="rev-menu">All exercises</button>') : `<button type="button" class="btn" id="rev-replay"${mpLockAttr}>${iconSvg('reset', 15)} Replay year</button>
         <button type="button" class="btn btn-primary" id="rev-menu"${mpLockAttr}>All exercises</button>`}
       </div>
     </div>
@@ -511,13 +512,19 @@ export function renderBoardroomReview(
     });
     if (!shareUrl) return;
     const copied = await copyShareUrlToClipboard(shareUrl);
+    const statusEl = container.querySelector('#rev-copy-status');
     if (btn && copied) {
       const prev = btn.textContent;
       btn.textContent = 'Challenge Link Copied!';
+      if (statusEl) statusEl.textContent = 'Scenario link copied.';
       setTimeout(() => { if (btn.isConnected) btn.textContent = prev; }, 1800);
+    } else if (statusEl) {
+      statusEl.innerHTML = `Copy failed — select link: <input type="text" class="copy-fallback-input" readonly value="${escapeHtml(shareUrl)}" aria-label="Scenario link" />`;
+      const inp = statusEl.querySelector('input'); inp?.focus?.({ preventScroll: true }); inp?.select?.();
     }
   });
   container.querySelector('#rp-review-room-btn')?.addEventListener('click', () => onMpOpenRoom?.());
+  container.querySelector('#mp-review-leave')?.addEventListener('click', () => onMpLeaveRoom?.());
   container.querySelector('#rp-review-exit')?.addEventListener('click', () => onRpExit?.());
   container.querySelector('#rev-menu')?.addEventListener('click', () => onOpenMenu?.());
   container.querySelector('#rev-new-run')?.addEventListener('click', () => (onNewRun || onReplay)?.());

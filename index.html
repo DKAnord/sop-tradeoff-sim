@@ -16,15 +16,15 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand">
+      <button type="button" id="brand-home-btn" class="brand brand-home-btn" aria-label="ChainCraft — Planning exercises">
         <span class="brand-mark" aria-hidden="true">
           <svg width="29" height="25" viewBox="0 0 26 22" fill="currentColor"><path d="M0 21 7 1h4L4 21zM7 21l7-20h4l-7 20zM14 21l7-20h4l-7 20z"/></svg>
         </span>
-        <div class="brand-copy">
+        <span class="brand-copy">
           <span class="brand-name">ChainCraft</span>
           <span class="brand-sub">Integrated planning</span>
-        </div>
-      </div>
+        </span>
+      </button>
 
       <div class="topbar-nav-group">
         <nav class="mode-switch" role="tablist" aria-label="Simulation mode">
@@ -44,7 +44,7 @@
 
       <div class="topbar-actions">
         <button id="glossary-open-btn" class="icon-btn" type="button" aria-label="Open plain-English glossary and timing guide" title="Plain-English Terms &amp; Timing Guide (G)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15"/></svg><span>Glossary</span></button>
-        <button id="mp-open-btn" class="icon-btn mp-open-btn" type="button" aria-label="Host or join live multiplayer room" title="Host or Join Live Multiplayer Game"><span>Live room</span></button>
+        <button id="mp-open-btn" class="icon-btn mp-open-btn" type="button" aria-label="Live room — host or join a multiplayer game" title="Host or Join Live Multiplayer Game"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Live room</span></button>
         <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch color theme" title="Toggle Light / Dark (T)">
           <span id="theme-icon" aria-hidden="true"></span>
           <span class="theme-label">Dark</span>
@@ -53,7 +53,7 @@
     </div>
   </header>
 
-  <main id="main-content" class="app-main">
+  <main id="main-content" class="app-main" tabindex="-1">
     <section id="game-panel" class="mode-panel" role="tabpanel" aria-labelledby="tab-game"></section>
     <section id="sandbox-panel" class="mode-panel" role="tabpanel" aria-labelledby="tab-sandbox" hidden></section>
   </main>

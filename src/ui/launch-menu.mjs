@@ -1,5 +1,6 @@
 import { bindChoice, choiceSet, rememberFocus } from './controls.mjs';
 import { MONTH_NAMES } from '../engine/ibp-cycle.mjs';
+import { ALL_SCENARIOS } from '../engine/shocks.mjs';
 import { iconSvg } from './icons.mjs';
 import { escapeHtml } from './format.mjs';
 
@@ -63,11 +64,12 @@ export function renderLaunchMenu(rootEl, opts = {}) {
   } = opts;
 
   const activeSc = scenarios.find((s) => s.id === selectedScenarioId) || scenarios[0];
-  const resumeSlot = findResumeCandidate(scenarios, sessions);
-  const resumeSc = resumeSlot ? scenarios.find((s) => s.id === resumeSlot.scenarioId) : null;
+  const resumeSlot = findResumeCandidate(ALL_SCENARIOS, sessions);
+  const resumeSc = resumeSlot ? ALL_SCENARIOS.find((s) => s.id === resumeSlot.scenarioId) : null;
   const resumeIdx = resumeSlot?.game?.monthIndex ?? 0;
   const resumeMonthLbl = resumeSlot?.game?.monthNames?.[resumeIdx] || MONTH_NAMES[resumeIdx] || 'Jan';
-  const resumeStatus = resumeSlot?.game?.finished
+  const resumeDone = Boolean(resumeSlot?.game?.finished);
+  const resumeStatus = resumeDone
     ? 'Done'
     : `Month ${resumeIdx + 1}/12 (${resumeMonthLbl})`;
   const mode = PLAY_MODES.find(m => m.id === selectedMode) || PLAY_MODES[0];
@@ -122,14 +124,14 @@ export function renderLaunchMenu(rootEl, opts = {}) {
     </header>
     ${resumeSlot ? `<div class="resume-row">
       <span>${escapeHtml(resumeSc?.name || resumeSlot.scenarioId)} · ${escapeHtml(resumeStatus)} · Seed ${resumeSlot.seed}</span>
-      <button type="button" class="btn btn-sm" id="launch-resume-btn">Resume simulation ${iconSvg('arrowRight')}</button>
+      <button type="button" class="btn btn-sm" id="launch-resume-btn">${resumeDone ? 'View results' : 'Resume simulation'} ${iconSvg('arrowRight')}</button>
     </div>` : ''}
     <div class="setup-grid">
       <section aria-label="Exercise">
         <h2 class="eyebrow">Choose an exercise</h2>
         ${menu}
       </section>
-      <section class="setup-panel" aria-label="Simulation settings">
+      <section class="setup-panel" aria-label="${mode.id === 'case' ? 'Opening exercise' : mode.id === 'sandbox' ? 'Sandbox model' : 'Simulation settings'}">
         <h2 class="eyebrow">${mode.id === 'case' ? 'Opening exercise' : mode.id === 'sandbox' ? 'Sandbox model' : 'Simulation settings'}</h2>
         ${setup}
         ${mode.id === 'solo' && sessions?.hasProgress?.(activeSc?.id) ? '<p>Starting again will replace your saved run for this scenario.</p>' : ''}

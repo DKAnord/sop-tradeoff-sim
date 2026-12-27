@@ -294,7 +294,7 @@ export function createBuyingCase(root, { onMenu, getResume }) {
       stage++;
     }
     if (stage === 2 && (action === 'next' || scenario)) {
-      season = scenario ? prepareCase(scenario) : opening;
+      season = scenario ? prepareCase(scenario) : season;
       branches = season.compare(first, draft);
     }
     if (action === 'back') {
@@ -305,6 +305,7 @@ export function createBuyingCase(root, { onMenu, getResume }) {
     if (action === 'reset') draft = { ...first };
     if (action === 'restart') {
       stage = 0;
+      season = opening;
       draft = initial();
       note = '';
     }

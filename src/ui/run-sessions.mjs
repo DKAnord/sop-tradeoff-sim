@@ -124,15 +124,18 @@ export function stripPackFromHash(rawHash = '') {
 export async function copyShareUrlToClipboard(shareUrl, {
   win = typeof window !== 'undefined' ? window : null,
   nav = globalThis.navigator,
+  skipHistory = false,
 } = {}) {
   if (!shareUrl) return false;
-  try {
-    if (win?.history?.replaceState) {
-      const parsed = new URL(shareUrl);
-      win.history.replaceState(null, '', `${parsed.pathname}${parsed.search}${parsed.hash}`);
+  if (!skipHistory) {
+    try {
+      if (win?.history?.replaceState) {
+        const parsed = new URL(shareUrl);
+        win.history.replaceState(null, '', `${parsed.pathname}${parsed.search}${parsed.hash}`);
+      }
+    } catch {
+      /* ignore replaceState errors */
     }
-  } catch {
-    /* ignore replaceState errors */
   }
   if (typeof nav?.clipboard?.writeText !== 'function') return false;
   try {
@@ -187,7 +190,7 @@ export function buildMonthTrackHtml(game) {
     }
     if (idx === game.monthIndex) {
       const hasShockNow = Boolean(game.scenario.shocksByMonth?.[idx]);
-      return `<div aria-current="date" class="month-pip is-current${hasShockNow ? ' is-shock' : ''}${gateCls}" title="${label}${hasShockNow ? ' — Shock event' : ''}${gateNote}" aria-label="${label} (current${hasShockNow ? ', shock event' : ''}${gateNote})">${label}</div>`;
+      return `<div aria-current="date" class="month-pip is-current${hasShockNow ? ' is-shock' : ''}${gateCls}" title="${label}${hasShockNow ? ' — Shock event' : ''}${gateNote}">${label}<span class="sr-only"> (current${hasShockNow ? ', shock event' : ''}${gateNote})</span></div>`;
     }
     const rp = game.scenario.monthlyRiskProfile?.[idx];
     const hiCls = rp?.riskLevel === 'high' ? ' is-high-risk' : '';
@@ -197,7 +200,7 @@ export function buildMonthTrackHtml(game) {
       const termId = isGate ? 'clearance_gate' : 'high_risk_month';
       return `<button type="button" class="month-pip${hiCls}${gateCls}" data-term="${termId}" title="${escapeHtml(title)} — tap to explain" aria-label="${escapeHtml(aria)}">${label}</button>`;
     }
-    return `<div class="month-pip${hiCls}${gateCls}" title="${escapeHtml(title)}" aria-label="${escapeHtml(aria)}">${label}</div>`;
+    return `<div class="month-pip${hiCls}${gateCls}" title="${escapeHtml(title)}">${label}<span class="sr-only">${escapeHtml(aria.slice(label.length))}</span></div>`;
   }).join('');
   const legendHtml = `<div class="month-track-legend" aria-label="Calendar border legend">
     <span class="legend-chip"><span class="legend-swatch is-now"></span>Current</span>
@@ -217,26 +220,33 @@ export function buildShockBannerHtml(shock, activeOptId) {
 }
 
 export function bindMetaBarEvents(rootEl, ui, {
-  onReopenLast, onInspectMonth, onOpenMenu,
+  onReopenLast, onInspectMonth, onOpenMenu, onLeaveRoom,
 }) {
   bindChoice(rootEl, 'data-open-month', value => onInspectMonth?.(Number(value)));
   rootEl.querySelector('#gm-open-menu')?.addEventListener('click', () => onOpenMenu?.());
+  rootEl.querySelector('#gm-leave-room')?.addEventListener('click', () => onLeaveRoom?.());
   rootEl.querySelector('#gm-share-challenge')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const baseHref = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
     const shareUrl = buildChallengeUrl(baseHref, { scenarioId: ui.scenarioId, seed: ui.seed, depth: ui.depth });
     if (!shareUrl) return;
     const copied = await copyShareUrlToClipboard(shareUrl);
+    const statusEl = rootEl.querySelector('#gm-copy-status');
     if (btn && copied) {
       const prevTxt = btn.textContent;
       btn.textContent = 'Copied!';
+      if (statusEl) statusEl.textContent = 'Scenario link copied.';
       setTimeout(() => { if (btn.isConnected) btn.textContent = prevTxt; }, 1600);
+    } else if (statusEl) {
+      statusEl.innerHTML = `Copy failed — select link: <input type="text" class="copy-fallback-input" readonly value="${escapeHtml(shareUrl)}" aria-label="Scenario link" />`;
+      const inp = statusEl.querySelector('input'); inp?.focus?.({ preventScroll: true }); inp?.select?.();
     }
   });
   rootEl.querySelector('#mc-reopen-last')?.addEventListener('click', onReopenLast);
   rootEl.querySelector('#gm-notice-dismiss')?.addEventListener('click', () => {
     ui.sessionNotice = '';
     rootEl.querySelector('#gm-session-notice')?.remove();
+    rootEl.querySelector('#gm-open-menu')?.focus?.({ preventScroll: true });
   });
 }
 
@@ -275,7 +285,7 @@ export function buildCompactMissionStripHtml(ui, scenarios, { mpLock = null, adv
   const hintsOn = typeof document !== 'undefined' && document.documentElement?.classList?.contains('has-plain-hints');
   const helpControls = `<button type="button" class="btn btn-sm${hintsOn ? ' is-active' : ''}" id="gm-toggle-hints" aria-pressed="${Boolean(hintsOn)}" title="Toggle inline plain-English hints"><span class="hints-lbl">${hintsOn ? 'Hints: On' : 'Hints: Off'}</span></button>`;
   const rightAction = mpLock
-    ? `<span class="badge badge-neutral mp-mono" title="Locked to Live Room ${escapeHtml(mpLock.roomCode)} (Seed ${escapeHtml(String(mpLock.seed ?? ui?.seed ?? ''))})">ROOM ${escapeHtml(mpLock.roomCode)}</span>`
+    ? `<span class="badge badge-neutral mp-mono" title="Locked to Live Room ${escapeHtml(mpLock.roomCode)} (Seed ${escapeHtml(String(mpLock.seed ?? ui?.seed ?? ''))})">ROOM ${escapeHtml(mpLock.roomCode)}</span><button type="button" class="btn btn-sm" id="gm-leave-room">Leave room</button>`
     : `<button type="button" class="btn btn-sm" id="gm-share-challenge" title="Copy shareable #challenge= link for this scenario and seed">Share Seed</button>${helpControls}<button type="button" class="btn btn-sm" id="gm-open-menu" title="Open Game Menu to switch mode, scenario, or seed">${iconSvg('sliders', 14)} <span>Setup</span></button>`;
   return `<div class="mission-strip" role="region" aria-label="Scenario and settings">
     <div class="mission-strip-status">
@@ -285,7 +295,7 @@ export function buildCompactMissionStripHtml(ui, scenarios, { mpLock = null, adv
       ${radarPill}${lastChip}${advPill}
     </div>
     <div class="mission-strip-actions">${rightAction}</div>
-  </div>${noticeHtml}`;
+  </div><div id="gm-copy-status" class="plain-status" role="status" aria-live="polite"></div>${noticeHtml}`;
 }
 
 // --- Split-Key Run Sessions ---

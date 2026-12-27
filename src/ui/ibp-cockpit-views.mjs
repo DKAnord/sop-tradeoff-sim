@@ -35,7 +35,7 @@ const STAGES = [
 
 const MD_DEFAULT_LABELS = { hold: 'Hold List Price', targeted: 'Tactical Promo -15%', clearance: 'End-of-Season -30%' };
 const MD_OPTIONS = Object.values(MARKDOWN_ACTIONS);
-export const LOCK_SEL = '#exec-commit, .exec-controls-grid input, .exec-controls-grid button, #exec-shock-wrap button, .shock-banner button, #ibp-stage-host input, #ibp-stage-host select, #ibp-stage-host button, .compare-actions button, #s6-commit';
+export const LOCK_SEL = '#exec-commit, .exec-controls-grid input, .exec-controls-grid button:not(#exec-open-deep):not(.term-help-btn), #exec-shock-wrap button, .shock-banner button, #ibp-stage-host input, #ibp-stage-host select, #ibp-stage-host button:not(.term-help-btn):not(.season-note):not([data-setting="stage2Horizon"]):not([data-setting="stage2KpiLens"]):not([data-condition]), .compare-actions button, #s6-commit';
 
 const monthNameOf = (g) => g?.monthNames?.[g?.monthIndex] || MONTH_NAMES[g?.monthIndex] || 'Jan';
 
@@ -128,7 +128,14 @@ export function renderSimpleCockpitView(rootEl, ui, {
   rootEl.querySelector('#exec-close-research')?.addEventListener('click', () => toggleResearchDrawer(false));
   rootEl.querySelector('#exec-open-deep')?.addEventListener('click', () => setDepth?.('deep'));
   rootEl.querySelector('#exec-sales-weight').addEventListener('input', e => setDecision('salesWeightPct', Number(e.target.value), { persist: false }));
-  rootEl.querySelector('#exec-sales-weight').addEventListener('change', e => setDecision('salesWeightPct', Number(e.target.value), { persist: true }));
+  rootEl.querySelector('#exec-sales-weight').addEventListener('change', e => {
+    if (isTurnLocked()) return;
+    const focus = rememberFocus(rootEl);
+    ui.decision = { ...ui.decision, salesWeightPct: Number(e.target.value), familyWeights: {} };
+    markDirty();
+    updateExecDynamic();
+    if (focus && !focus.active.isConnected) focus.restore();
+  });
   rootEl.querySelector('#exec-autodebias').addEventListener('change', e => setDecision('autoDebias', e.target.checked));
   rootEl.querySelector('#exec-air-chase').addEventListener('input', e => setDecision('airChasePct', Number(e.target.value), { persist: false }));
   rootEl.querySelector('#exec-air-chase').addEventListener('change', e => setDecision('airChasePct', Number(e.target.value), { persist: true }));
@@ -193,9 +200,14 @@ export function renderDeepCockpitView(rootEl, ui, {
     onViewChange, onDecisionChange: changeDecision,
     onDraftDecision(patch) {
       if (isTurnLocked()) return;
-      // Preserve pointer capture. Only the results change until release.
+      // Preserve pointer capture and persistent aria-live output until release.
       const live = previewMonthPlan(game, { ...decision, ...patch });
-      rootEl.querySelector('#impact-figures').innerHTML = impactFigures(comparePlans(game, live, ui.comparison, ui.conditionId), stage);
+      const cmp = comparePlans(game, live, ui.comparison, ui.conditionId);
+      const fig = impactFigures(cmp, stage);
+      const outEl = rootEl.querySelector('#draft-profit');
+      if (outEl) outEl.textContent = fig.profitText;
+      const figEl = rootEl.querySelector('#impact-figures');
+      if (figEl) figEl.innerHTML = fig.bodyHtml;
       if (typeof updateStage === 'function') updateStage(live);
       syncAmount();
     },
@@ -208,9 +220,12 @@ export function renderDeepCockpitView(rootEl, ui, {
   bindChoice(rootEl, 'data-stage', value => goStage(Number(value)));
   bindChoice(rootEl, 'data-condition', setCondition);
   rootEl.querySelector('#test-market').addEventListener('change', e => setCondition(e.target.value));
-  const pin = pinned => update({ comparison: { ...ui.comparison, pinned } });
+  const pin = (pinned, focusId = '') => {
+    update({ comparison: { ...ui.comparison, pinned } });
+    if (focusId) rootEl.querySelector(`#${focusId}`)?.focus?.({ preventScroll: true });
+  };
   rootEl.querySelector('#pin-draft').addEventListener('click', () => pin(decision));
-  rootEl.querySelector('#unpin-draft')?.addEventListener('click', () => pin(null));
+  rootEl.querySelector('#unpin-draft')?.addEventListener('click', () => pin(null, 'pin-draft'));
   rootEl.querySelector('#restore-draft').addEventListener('click', () => update({ decision: comparison.before.decision }));
   rootEl.querySelector('#ibp-prev-stage')?.addEventListener('click', () => goStage(stage - 1));
   rootEl.querySelector('#ibp-next-stage')?.addEventListener('click', () => goStage(stage + 1));

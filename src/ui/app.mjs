@@ -4,6 +4,7 @@
  * (Executive Simple default / Deep IBP Workbench), persistent theme, and hotkeys.
  */
 
+import { wireRovingTabs } from './controls.mjs';
 import { iconSvg } from './icons.mjs';
 import { parseMultiplayerUrl } from '../engine/mp-client.mjs';
 import { createSandboxView } from './sandbox-view.mjs';
@@ -58,6 +59,7 @@ function boot() {
   const depthSwitch = document.getElementById('depth-switch');
   const depthSimple = document.getElementById('depth-simple');
   const depthDeep = document.getElementById('depth-deep');
+  const brandHomeBtn = document.getElementById('brand-home-btn');
   const mpOpenBtn = document.getElementById('mp-open-btn');
   const mpModalHost = document.getElementById('mp-modal-host');
   const glossaryOpenBtn = document.getElementById('glossary-open-btn');
@@ -160,6 +162,12 @@ function boot() {
 
   tabGame.addEventListener('click', () => setMode('game'));
   tabSandbox.addEventListener('click', () => setMode('sandbox'));
+  wireRovingTabs(tabGame.parentElement, '[role="tab"]', (tab) => setMode(tab.dataset.mode === 'sandbox' ? 'sandbox' : 'game'));
+  brandHomeBtn?.addEventListener('click', () => {
+    if (mpController?.isMatchActive?.() || isRoleplayActive) return;
+    setMode('game', { scroll: false });
+    cockpit?.openLaunchMenu?.();
+  });
   depthSimple.addEventListener('click', () => setDepth('simple'));
   depthDeep.addEventListener('click', () => setDepth('deep'));
   glossaryOpenBtn?.addEventListener('click', () => openGlossary('all', null));
@@ -174,8 +182,8 @@ function boot() {
 
   window.addEventListener('keydown', (e) => {
     if (shouldSuppressGlobalHotkey(e, { doc: document, modalOpen: Boolean(cockpit?.isModalOpen?.()) })) return;
-    if (e.key === '1') setMode('game');
-    else if (e.key === '2') setMode('sandbox');
+    if (e.key === '1' && !isLaunchMenuOpen) setMode('game');
+    else if (e.key === '2' && !isLaunchMenuOpen) setMode('sandbox');
     else if (e.key === 'g' || e.key === 'G') openGlossary('all', null);
     else if ((e.key === 'd' || e.key === 'D') && currentMode === 'game' && !isLaunchMenuOpen && !isGameFinished && !isRoleplayActive && !isDepthLockedSimple) {
       setDepth(currentDepth === 'deep' ? 'simple' : 'deep');

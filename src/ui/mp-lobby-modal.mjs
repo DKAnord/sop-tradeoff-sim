@@ -8,11 +8,11 @@ import { SEAT_IDS, getRoleplaySeatsForDomain } from '../engine/roleplay-silos.mj
 import { escapeHtml } from './format.mjs';
 import { iconSvg } from './icons.mjs';
 import { avatarColorClass, initialsOf } from './mp-hud.mjs';
-import { bindChoice, rememberFocus } from './controls.mjs';
+import { bindChoice, installDialogFocus, rememberFocus, wireRovingTabs } from './controls.mjs';
 import { ALL_SCENARIOS, SCENARIOS, getScenariosForDomain, rollFreshRunSeed } from '../engine/shocks.mjs';
 import { FOG_MODES } from '../engine/seat-rules.mjs';
 import { ROOM_CODE_RE, VALID_TIMERS } from '../engine/room-protocol.mjs';
-import { parseValidSeed } from './run-sessions.mjs';
+import { copyShareUrlToClipboard, parseValidSeed } from './run-sessions.mjs';
 import { renderQrSvg } from './qr-svg.mjs';
 
 // --- Role-Play Lobby Builders ---
@@ -100,7 +100,7 @@ function buildRoleplayHostOptionsHtml(draft = {}, opts = {}) {
   const domainId = resolveDomainId({ domainId: draft?.domainId || opts?.domainId, scenarioId: draft?.scenarioId });
   const labelPack = draft?.labelPack || opts?.labelPack || null;
   const seats = getOrderedSeatList(domainId, labelPack);
-  const activeFog = FOG_MODE_CARDS.some((f) => f.id === draft?.fogMode) ? draft.fogMode : 'workshop_arc';
+  const activeFog = FOG_MODE_CARDS.some((f) => f.id === draft?.fogMode) ? draft.fogMode : 'siloed';
   const rawSeat = draft?.initialSeatId || draft?.seatId || 'sales';
   const activeSeat = seats.find((s) => s.id === rawSeat) || seats[1] || seats[0];
 
@@ -194,11 +194,11 @@ function buildRoleplaySeatTableHtml(room, selfId = '', isHost = false, opts = {}
       if (isMe) {
         actionBtnsHtml = `<button type="button" class="btn btn-sm rp-seat-btn" data-rp-release="${escapeHtml(s.id)}" aria-label="Release ${escapeHtml(s.tableTitle)} seat to computer">Release role</button>`;
       } else if (!owner) {
-        actionBtnsHtml = `<button type="button" class="btn btn-sm btn-cobalt rp-seat-btn" data-rp-claim="${escapeHtml(s.id)}" aria-label="Take ${escapeHtml(s.tableTitle)} seat">Take role</button>`;
+        actionBtnsHtml = `<button type="button" class="btn btn-sm btn-cobalt rp-seat-btn" data-rp-claim="${escapeHtml(s.id)}" aria-label="Take role: ${escapeHtml(s.tableTitle)}">Take role</button>`;
       } else if (hostFlag || !isOnline) {
-        const takeBtn = `<button type="button" class="btn btn-sm rp-seat-btn" data-rp-claim="${escapeHtml(s.id)}" aria-label="Take ${escapeHtml(s.tableTitle)} seat">Take role</button>`;
+        const takeBtn = `<button type="button" class="btn btn-sm rp-seat-btn" data-rp-claim="${escapeHtml(s.id)}" aria-label="Take role: ${escapeHtml(s.tableTitle)}">Take role</button>`;
         const relBtn = hostFlag
-          ? `<button type="button" class="btn btn-sm rp-seat-btn" data-rp-release="${escapeHtml(s.id)}" aria-label="Release ${escapeHtml(s.tableTitle)} seat to computer">Release role</button>`
+          ? `<button type="button" class="btn btn-sm rp-seat-btn" data-rp-release="${escapeHtml(s.id)}" aria-label="Release role: ${escapeHtml(s.tableTitle)}">Release role</button>`
           : '';
         actionBtnsHtml = `${takeBtn}${relBtn}`;
       }
@@ -272,7 +272,7 @@ function ensureDraft(hostEl, ctx) {
       lastPrefill: cleanPrefill, hostName: String(ctx.playerName || '').slice(0, 24),
       joinName: String(ctx.playerName || '').slice(0, 24), joinCode: cleanPrefill,
       matchType: dc.matchType === 'roleplay' || ctx.matchType === 'roleplay' ? 'roleplay' : 'arena',
-      fogMode: FOG_MODES.includes(dc.fogMode) ? dc.fogMode : 'workshop_arc',
+      fogMode: FOG_MODES.includes(dc.fogMode) ? dc.fogMode : 'siloed',
       initialSeatId: SEAT_IDS.includes(dc.initialSeatId) ? dc.initialSeatId : 'sales',
       scenarioId: baseSc.id, seed: baseSeed, seedTouched: false,
       paceMode: dc.paceMode === 'race' ? 'race' : 'sync', depthRule: dc.depthRule === 'simple' ? 'simple' : 'any',
@@ -296,25 +296,29 @@ function formatPlayerLobbyStatus(p, room) {
 function buildDisconnectedHtml(draft, ctx) {
   const isHostTab = draft.tab !== 'join', isConnecting = ctx.status === 'connecting', isRoleplay = draft.matchType === 'roleplay';
   const errMsg = ctx.error || draft.localError || '';
-  const privacyNote = '<p class="mp-label-sub">Live rooms send names, decisions and notes through a relay. In shared planning, others see drafts as you edit. Use fictional data.</p>';
+  const privacyNote = `<p class="mp-label-sub">${isRoleplay ? 'Practising alone stays on this device. ' : ''}Live rooms send names, decisions and notes through a relay. In shared planning, others see drafts as you edit. Use fictional data.</p>`;
   const activeSc = ALL_SCENARIOS.find((s) => s.id === draft.scenarioId) || SCENARIOS[0];
   const isRace = !isRoleplay && draft.paceMode === 'race';
   const errorHtml = errMsg ? `<div class="mp-error-banner" id="mp-error-banner" role="alert">${iconSvg('alert', 16)}<span>${escapeHtml(errMsg)}</span></div>` : '';
-  const tabsHtml = `<div class="mp-tabs" role="tablist" aria-label="Multiplayer mode"><button type="button" class="mp-tab-btn${isHostTab ? ' is-active' : ''}" id="mp-tab-host" role="tab" aria-selected="${isHostTab}" data-mp-tab="host">${iconSvg('network', 15)} <span>Host</span></button><button type="button" class="mp-tab-btn${!isHostTab ? ' is-active' : ''}" id="mp-tab-join" role="tab" aria-selected="${!isHostTab}" data-mp-tab="join">${iconSvg('users', 15)} <span>Join with code</span></button></div>`;
+  const hasErr = Boolean(draft.localError);
+  const errAttrs = (bad) => (bad && errMsg ? ' aria-invalid="true" aria-describedby="mp-error-banner"' : '');
+  const tabsHtml = `<div class="mp-tabs" role="tablist" aria-label="Multiplayer mode"><button type="button" class="mp-tab-btn${isHostTab ? ' is-active' : ''}" id="mp-tab-host" role="tab" aria-selected="${isHostTab}" aria-controls="mp-host-panel" data-mp-tab="host">${iconSvg('network', 15)} <span>Host</span></button><button type="button" class="mp-tab-btn${!isHostTab ? ' is-active' : ''}" id="mp-tab-join" role="tab" aria-selected="${!isHostTab}" aria-controls="mp-join-panel" data-mp-tab="join">${iconSvg('users', 15)} <span>Join with code</span></button></div>`;
 
   if (!isHostTab) {
-    return `<header class="mp-modal-header"><div><span class="mp-eyebrow">Live room</span><h2 class="mp-modal-title" id="mp-modal-title">Join Live Multiplayer Room</h2></div><button type="button" class="mp-close-btn" id="mp-close-btn" aria-label="Close multiplayer modal">×</button></header>
+    const badCode = hasErr && /room code/i.test(draft.localError);
+    return `<header class="mp-modal-header"><div><span class="mp-eyebrow">Live room</span><h2 class="mp-modal-title" id="mp-modal-title">Join live room</h2></div><button type="button" class="mp-close-btn" id="mp-close-btn" aria-label="Close multiplayer modal">×</button></header>
       ${tabsHtml}${errorHtml}
+      <div id="mp-join-panel" role="tabpanel" aria-labelledby="mp-tab-join">
       <form class="mp-form" id="mp-join-form" novalidate>
-        <div class="mp-field"><label class="mp-label" for="mp-join-code">6-Character Room Code</label><input id="mp-join-code" class="field-input mp-code-input tabular" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7M4P2" value="${escapeHtml(draft.joinCode)}" /><span class="mp-hint">Enter the 6-character code shared by the Host or scan their invite QR code.</span></div>
+        <div class="mp-field"><label class="mp-label" for="mp-join-code">6-Character Room Code</label><input id="mp-join-code" class="field-input mp-code-input tabular" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7M4P2" value="${escapeHtml(draft.joinCode)}"${errAttrs(badCode)} /><span class="mp-hint">Enter the 6-character code shared by the Host or scan their invite QR code.</span></div>
         <div class="mp-field"><label class="mp-label" for="mp-join-name">Your name</label><input id="mp-join-name" class="field-input mp-text-input" type="text" maxlength="24" autocomplete="nickname" placeholder="e.g. Alex (Supply VP)" value="${escapeHtml(draft.joinName)}" /></div>
         ${privacyNote}
-        <div class="mp-form-actions"><button type="submit" class="btn btn-primary btn-lg mp-submit-btn" id="mp-join-submit"${isConnecting ? ' disabled' : ''}>${isConnecting ? 'Connecting...' : 'Join Live Arena →'}</button></div>
-      </form>`;
+        <div class="mp-form-actions"><button type="submit" class="btn btn-primary btn-lg mp-submit-btn" id="mp-join-submit"${isConnecting ? ' disabled' : ''}>${isConnecting ? 'Connecting...' : 'Join room →'}</button></div>
+      </form></div>`;
   }
 
   const renderScOpts = (list) => list.map((sc) => `<option value="${escapeHtml(sc.id)}"${sc.id === draft.scenarioId ? ' selected' : ''}>${escapeHtml(sc.name)} (${escapeHtml(sc.difficulty)})</option>`).join('');
-  const scSelectHtml = `<select id="mp-scenario-select" class="field-select" aria-label="Scenario"><optgroup label="Consumer Goods">${renderScOpts(getScenariosForDomain('consumer_goods'))}</optgroup><optgroup label="Multi-Brand Fashion House">${renderScOpts(getScenariosForDomain('fashion_house'))}</optgroup></select>`;
+  const scSelectHtml = `<select id="mp-scenario-select" class="field-select"><optgroup label="Consumer Goods">${renderScOpts(getScenariosForDomain('consumer_goods'))}</optgroup><optgroup label="Multi-Brand Fashion House">${renderScOpts(getScenariosForDomain('fashion_house'))}</optgroup></select>`;
   const timerBtnsHtml = TIMER_OPTIONS.map((t) => {
     const act = !isRace && draft.timerSec === t.sec;
     return `<button type="button" class="pill-btn mp-timer-btn${act ? ' is-active' : ''}" data-mp-timer="${t.sec}" aria-pressed="${act}"${isRace ? ' disabled' : ''}>${t.label}</button>`;
@@ -325,28 +329,30 @@ function buildDisconnectedHtml(draft, ctx) {
         <button type="button" class="mp-choice-card${isRace ? ' is-selected' : ''}" data-mp-pace="race" aria-pressed="${isRace}"><strong>Free-Pace Race</strong><span>Race all 12 months at your own speed on a live leaderboard</span></button>
       </div></div>
       <div class="mp-field"><span class="mp-label">Play Depth Rule</span><div class="mp-choice-grid" role="group" aria-label="Play depth rule">
-        <button type="button" class="mp-choice-card${draft.depthRule !== 'simple' ? ' is-selected' : ''}" data-mp-depth="any" aria-pressed="${draft.depthRule !== 'simple'}"><strong>Free Choice (Executive or Detailed)</strong><span>Planners switch freely between 4-lever Executive view and 6-Stage IBP</span></button>
+        <button type="button" class="mp-choice-card${draft.depthRule !== 'simple' ? ' is-selected' : ''}" data-mp-depth="any" aria-pressed="${draft.depthRule !== 'simple'}"><strong>Free Choice (Executive or Detailed)</strong><span>Planners switch freely between 1-screen Executive view and 6-Stage IBP</span></button>
         <button type="button" class="mp-choice-card${draft.depthRule === 'simple' ? ' is-selected' : ''}" data-mp-depth="simple" aria-pressed="${draft.depthRule === 'simple'}"><strong>Executive only</strong><span>Fast 10-minute group format locked to the 1-screen Executive cockpit</span></button>
       </div></div>`;
   const soloReturnBtn = ctx.soloRoleplay ? '<button type="button" class="btn btn-lg" id="mp-resume-solo-rp">Return to Solo Table →</button>' : '';
   const soloStartBtn = isRoleplay
     ? `<button type="button" class="btn btn-cobalt btn-lg mp-solo-submit-btn" id="mp-start-solo-rp">${iconSvg('play', 14)} Practice with four computer roles</button>`
     : '';
+  const badSeed = hasErr && /seed/i.test(draft.localError);
 
   return `<header class="mp-modal-header"><div><h2 class="mp-modal-title" id="mp-modal-title">${isRoleplay ? 'Team workshop' : 'Live competition'}</h2></div><button type="button" class="mp-close-btn" id="mp-close-btn" aria-label="Close multiplayer modal">×</button></header>
     ${tabsHtml}${errorHtml}
+    <div id="mp-host-panel" role="tabpanel" aria-labelledby="mp-tab-host">
     <form class="mp-form" id="mp-host-form" novalidate>
       ${buildMatchTypeSwitchHtml(draft)}
       <div class="mp-field-row">
         <div class="mp-field mp-field-grow"><label class="mp-label" for="mp-host-name">Your name</label><input id="mp-host-name" class="field-input mp-text-input" type="text" maxlength="24" autocomplete="nickname" placeholder="e.g. Sofia (Commercial)" value="${escapeHtml(draft.hostName)}" /></div>
-        <div class="mp-field"><label class="mp-label" for="mp-seed-input">Seed</label><div class="mp-seed-controls"><input id="mp-seed-input" class="field-input field-input-seed tabular" type="number" min="1" max="99999" step="1" inputmode="numeric" value="${escapeHtml(String(draft.seed))}" /><button type="button" class="btn btn-sm" id="mp-roll-seed">${iconSvg('spark', 14)} Random</button></div></div>
+        <div class="mp-field"><label class="mp-label" for="mp-seed-input">Seed</label><div class="mp-seed-controls"><input id="mp-seed-input" class="field-input field-input-seed tabular" type="number" min="1" max="99999" step="1" inputmode="numeric" value="${escapeHtml(String(draft.seed))}"${errAttrs(badSeed)} /><button type="button" class="btn btn-sm" id="mp-roll-seed">${iconSvg('spark', 14)} Random</button></div></div>
       </div>
       <div class="mp-field"><label class="mp-label" for="mp-scenario-select">Scenario <span class="mp-label-sub">(${escapeHtml(activeSc.difficulty)} · ${escapeHtml(activeSc.subtitle)})</span></label>${scSelectHtml}</div>
       ${isRoleplay ? buildRoleplayHostOptionsHtml(draft, { labelPack: ctx.activePack }) : ''}${arenaRulesHtml}
-      <div class="mp-field"><span class="mp-label">Time per month <span class="mp-label-sub">${isRace ? '(Untimed in Free-Pace Race)' : '(Shared deadline)'}</span></span><div class="mp-pill-row" role="group" aria-label="Turn timer">${timerBtnsHtml}</div></div>
+      <div class="mp-field"><span class="mp-label">Time per month <span class="mp-label-sub">${isRace ? '(Untimed in Free-Pace Race)' : isRoleplay ? '(Shared deadline · live rooms only)' : '(Shared deadline)'}</span></span><div class="mp-pill-row" role="group" aria-label="Turn timer">${timerBtnsHtml}</div></div>
       ${privacyNote}
       <div class="mp-form-actions">${soloReturnBtn}${soloStartBtn}<button type="submit" class="btn btn-primary btn-lg mp-submit-btn" id="mp-create-submit"${isConnecting ? ' disabled' : ''}>${escapeHtml(getHostSubmitButtonLabel(draft, isConnecting))}</button></div>
-    </form>`;
+    </form></div>`;
 }
 
 function buildConnectedLobbyHtml(hostEl, room, ctx) {
@@ -379,7 +385,7 @@ function buildConnectedLobbyHtml(hostEl, room, ctx) {
     const playerRowsHtml = players.map((p, idx) => {
       const isMe = Boolean(selfId && p.playerId === selfId), pHost = Boolean(p.isHost || p.playerId === room.hostPlayerId);
       const online = p.connected !== false, st = formatPlayerLobbyStatus(p, room);
-      return `<li class="mp-roster-row${isMe ? ' is-self' : ''}"><div class="mp-player-ident"><span class="mp-avatar ${avatarColorClass(p.colorIdx, idx)}" aria-hidden="true">${escapeHtml(initialsOf(p.name))}</span><span class="mp-player-name">${escapeHtml(p.name || 'Planner')}</span>${isMe ? '<span class="mp-you-tag">(You)</span>' : ''}${pHost ? '<span class="mp-host-tag">Host ★</span>' : ''}</div><div class="mp-player-meta"><span class="mp-conn-dot ${online ? 'is-online' : 'is-offline'}" title="${online ? 'Connected' : 'Disconnected'}" aria-label="${online ? 'Connected' : 'Disconnected'}"></span><span class="badge ${st.cls}">${escapeHtml(st.label)}</span></div></li>`;
+      return `<li class="mp-roster-row${isMe ? ' is-self' : ''}"><div class="mp-player-ident"><span class="mp-avatar ${avatarColorClass(p.colorIdx, idx)}" aria-hidden="true">${escapeHtml(initialsOf(p.name))}</span><span class="mp-player-name">${escapeHtml(p.name || 'Planner')}</span>${isMe ? '<span class="mp-you-tag">(You)</span>' : ''}${pHost ? '<span class="mp-host-tag">Host ★</span>' : ''}</div><div class="mp-player-meta"><span class="mp-conn-dot ${online ? 'is-online' : 'is-offline'}" role="img" title="${online ? 'Connected' : 'Disconnected'}" aria-label="${online ? 'Connected' : 'Disconnected'}"></span><span class="badge ${st.cls}">${escapeHtml(st.label)}</span></div></li>`;
     }).join('');
     rosterBodyHtml = `<div class="mp-roster-head"><h3 class="mp-section-title">Players (${players.length}) + Shadow OR Bot</h3></div>
       <ul class="mp-roster-list">${playerRowsHtml}<li class="mp-roster-row is-bot"><div class="mp-player-ident"><span class="mp-avatar is-bot" aria-hidden="true">${iconSvg('cpu', 15)}</span><div class="mp-bot-copy"><span class="mp-player-name">Shadow OR Optimizer Bot</span><span class="mp-bot-sub">AI Benchmark · Always competes on same seed</span></div></div><span class="badge badge-cobalt">Benchmark</span></li></ul>
@@ -404,6 +410,7 @@ function buildConnectedLobbyHtml(hostEl, room, ctx) {
         <span class="mp-eyebrow">Share Room Code</span>
         <div class="mp-big-code mp-mono tabular" id="mp-room-code-display">${escapeHtml(room.roomCode)}</div>
         <button type="button" class="btn ${isCopied ? 'is-adopted' : 'btn-cobalt'} mp-copy-btn" id="mp-copy-link">${isCopied ? '✓ Link Copied' : 'Copy Invite Link'}</button>
+        <p id="mp-copy-status" class="mp-hint" role="status" aria-live="polite"></p>
         <div class="mp-qr-frame">${safeQrHtml(inviteUrl, room.roomCode)}</div>
         ${packToggleHtml}
         <p class="mp-qr-caption">Scan with phone camera to join on the same seed</p>
@@ -415,14 +422,18 @@ function buildConnectedLobbyHtml(hostEl, room, ctx) {
 
 export function closeMpLobbyModal(hostEl) {
   if (!hostEl) return;
+  const opener = hostEl._mpOpener;
   hostEl._mpCleanup?.();
-  delete hostEl._mpDraft; delete hostEl._mpCopiedUntil;
+  delete hostEl._mpDraft; delete hostEl._mpCopiedUntil; delete hostEl._mpOpener;
   hostEl.innerHTML = '';
+  if (opener?.isConnected) opener.focus?.({ preventScroll: true });
 }
 
 export function renderMpLobbyModal(hostEl, ctx = {}) {
   if (!hostEl) return () => {};
   const wasOpen = Boolean(hostEl.querySelector('.mp-modal-sheet'));
+  const opener = wasOpen && hostEl._mpOpener ? hostEl._mpOpener : (typeof document !== 'undefined' ? document.activeElement : null);
+  hostEl._mpOpener = opener;
   const focus = wasOpen && rememberFocus(hostEl);
   hostEl._mpCleanup?.();
 
@@ -438,31 +449,35 @@ export function renderMpLobbyModal(hostEl, ctx = {}) {
     renderMpLobbyModal(hostEl, ctx);
     if (focusId) hostEl.querySelector(`#${focusId}`)?.focus?.({ preventScroll: true });
   };
-  const requestClose = () => { cleanup(); ctx.onClose?.(); };
-
-  const onKeyDown = (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); requestClose(); return; }
-    if (e.key === 'Tab' && sheet) {
-      const focusables = [...sheet.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')];
-      if (!focusables.length) return;
-      const first = focusables[0], last = focusables[focusables.length - 1];
-      if (e.shiftKey && (document.activeElement === first || document.activeElement === sheet)) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-    }
+  let trapCleanup = () => {};
+  const requestClose = () => {
+    const restoreTo = hostEl._mpOpener;
+    trapCleanup({ restoreFocus: false });
+    if (hostEl._mpCleanup === cleanup) delete hostEl._mpCleanup;
+    delete hostEl._mpOpener;
+    ctx.onClose?.();
+    if (restoreTo?.isConnected && !hostEl.querySelector('.mp-modal-sheet')) restoreTo.focus?.({ preventScroll: true });
   };
 
+  trapCleanup = installDialogFocus(hostEl, sheet, {
+    onEscape: requestClose,
+    restoreTarget: opener,
+  });
   const cleanup = () => {
     if (copyTimer && typeof clearTimeout === 'function') clearTimeout(copyTimer);
-    if (typeof window !== 'undefined') window.removeEventListener('keydown', onKeyDown, true);
+    trapCleanup({ restoreFocus: false });
     if (hostEl._mpCleanup === cleanup) delete hostEl._mpCleanup;
   };
   hostEl._mpCleanup = cleanup;
-  if (typeof window !== 'undefined') window.addEventListener('keydown', onKeyDown, true);
 
   backdrop?.addEventListener('click', (e) => { if (e.target === backdrop) requestClose(); });
   hostEl.querySelector('#mp-close-btn')?.addEventListener('click', requestClose);
 
   if (!ctx.room) {
+    wireRovingTabs(hostEl.querySelector('.mp-tabs'), '[role="tab"]', (tab) => {
+      draft.tab = tab.dataset.mpTab === 'join' ? 'join' : 'host'; draft.localError = '';
+      rerender(draft.tab === 'join' ? 'mp-tab-join' : 'mp-tab-host');
+    });
     bindChoice(hostEl, 'data-mp-tab', value => {
       draft.tab = value === 'join' ? 'join' : 'host'; draft.localError = '';
       rerender(draft.tab === 'join' ? 'mp-join-code' : 'mp-host-name');
@@ -485,12 +500,18 @@ export function renderMpLobbyModal(hostEl, ctx = {}) {
     hostEl.querySelector('#mp-resume-solo-rp')?.addEventListener('click', requestClose);
     hostEl.querySelector('#mp-host-name')?.addEventListener('input', (e) => { draft.hostName = e.target.value.slice(0, 24); });
     hostEl.querySelector('#mp-join-name')?.addEventListener('input', (e) => { draft.joinName = e.target.value.slice(0, 24); });
+    const clearFieldError = (inputEl) => {
+      draft.localError = '';
+      inputEl?.removeAttribute?.('aria-invalid');
+      inputEl?.removeAttribute?.('aria-describedby');
+      hostEl.querySelector('#mp-error-banner')?.remove?.();
+    };
     hostEl.querySelector('#mp-join-code')?.addEventListener('input', (e) => {
       const clean = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
       if (e.target.value !== clean) e.target.value = clean;
-      draft.joinCode = clean; draft.localError = '';
+      draft.joinCode = clean; clearFieldError(e.target);
     });
-    hostEl.querySelector('#mp-seed-input')?.addEventListener('input', (e) => { draft.seed = e.target.value; draft.seedTouched = true; draft.localError = ''; });
+    hostEl.querySelector('#mp-seed-input')?.addEventListener('input', (e) => { draft.seed = e.target.value; draft.seedTouched = true; clearFieldError(e.target); });
     hostEl.querySelector('#mp-roll-seed')?.addEventListener('click', () => {
       draft.seed = rollFreshRunSeed(parseValidSeed(draft.seed) ?? 2026); draft.seedTouched = true; draft.localError = ''; rerender('mp-roll-seed');
     });
@@ -520,13 +541,21 @@ export function renderMpLobbyModal(hostEl, ctx = {}) {
     });
   } else {
     const inviteUrl = ctx.inviteUrl || fallbackInviteUrl(ctx.room.roomCode);
-    hostEl.querySelector('#mp-copy-link')?.addEventListener('click', (e) => {
+    hostEl.querySelector('#mp-copy-link')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
-      try { navigator.clipboard?.writeText?.(inviteUrl)?.catch?.(() => {}); } catch { /* ignore */ }
-      hostEl._mpCopiedUntil = Date.now() + 2000;
-      btn.textContent = '✓ Link Copied'; btn.classList.add('is-adopted'); btn.classList.remove('btn-cobalt');
-      if (copyTimer) clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => { if (hostEl.contains(btn)) { btn.textContent = 'Copy Invite Link'; btn.classList.remove('is-adopted'); btn.classList.add('btn-cobalt'); } }, 2000);
+      const statusEl = hostEl.querySelector('#mp-copy-status');
+      const copied = await copyShareUrlToClipboard(inviteUrl, { skipHistory: true });
+      if (!hostEl.contains(btn)) return;
+      if (copied) {
+        hostEl._mpCopiedUntil = Date.now() + 2000;
+        btn.textContent = '✓ Link Copied'; btn.classList.add('is-adopted'); btn.classList.remove('btn-cobalt');
+        if (statusEl) statusEl.textContent = 'Invite link copied to clipboard.';
+        if (copyTimer) clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => { if (hostEl.contains(btn)) { btn.textContent = 'Copy Invite Link'; btn.classList.remove('is-adopted'); btn.classList.add('btn-cobalt'); } }, 2000);
+      } else if (statusEl) {
+        statusEl.innerHTML = `Copy failed — select link: <input type="text" class="copy-fallback-input" readonly value="${escapeHtml(inviteUrl)}" aria-label="Invite link" />`;
+        const inp = statusEl.querySelector('input'); inp?.focus?.({ preventScroll: true }); inp?.select?.();
+      }
     });
     hostEl.querySelector('#mp-include-pack')?.addEventListener('change', (e) => {
       ctx.onToggleIncludePack?.(Boolean(e.target.checked));

@@ -158,7 +158,7 @@ export function buildSimpleCockpitGridHtml({ decision, mName, mdBtns, turnLocked
           <div class="seg-group" role="group" aria-label="Pricing">${mdBtns}</div>
         </div>
       </details>
-      ${canGoDeep ? '<p class="plain-hint">Need range, forecast models, or customer allocation? <button type="button" class="text-btn" id="exec-open-deep">Switch to Detailed 6-stage view →</button></p>' : ''}
+      ${canGoDeep ? '<p class="exec-deep-cta">Need range, forecast models, or customer allocation? <button type="button" class="text-btn" id="exec-open-deep">Switch to Detailed 6-stage view →</button></p>' : ''}
     </section>
     <aside class="projection" aria-label="Projected result">
       <h2 class="eyebrow">Projected profit before tax</h2>

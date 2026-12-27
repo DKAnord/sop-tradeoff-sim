@@ -2,6 +2,7 @@
  * ChainCraft — Month-End Actuals Reveal Modal & Recap Cards
  */
 
+import { installDialogFocus } from './controls.mjs';
 import { profitBridge } from './profit-bridge.mjs';
 import { MONTH_NAMES } from '../engine/ibp-cycle.mjs';
 import {
@@ -173,7 +174,7 @@ function buildAttributionSection(r) {
     ${rows.length ? `<details class="fold"><summary>What if we changed one decision?</summary>
       <p>Each row replays this month with one alternative. The last column shows our profit less that alternative.
       Effects can overlap, so adding them would double count some changes.</p>
-      <table class="comparison-table"><thead><tr><th>Alternative</th><th>Profit</th><th>Our advantage</th></tr></thead>
+      <table class="comparison-table"><thead><tr><th scope="col">Alternative</th><th scope="col">Profit</th><th scope="col">Our advantage</th></tr></thead>
       <tbody>${alternatives}</tbody></table></details>` : ''}`;
 }
 
@@ -223,7 +224,7 @@ function comparisonTable(r) {
       <td>${hasPlan && hasActual ? difference(actual - plan) : '—'}</td></tr>`;
   };
   return `<table class="results-table" aria-label="Plan compared with simulated actuals">
-    <thead><tr><th>Measure</th><th>Plan</th><th>Actual</th><th>Difference</th></tr></thead>
+    <thead><tr><th scope="col">Measure</th><th scope="col">Plan</th><th scope="col">Actual</th><th scope="col">Difference</th></tr></thead>
     <tbody>
       ${row('Profit before tax', r.planEbtEur, p.ebtEur, formatEur, formatSignedExactEur)}
       ${row('Demand (units)', p.consensusTotal, p.actualTotal, formatUnits,
@@ -241,12 +242,12 @@ function pinnedComparison({ pinned, player, planEbtEur, actualProfit }) {
   return `<details class="fold pinned-result">
     <summary>${result} the pinned plan</summary>
     <p>Both plans faced the same market this month. Only the submitted plan carries forward.</p>
-    <table class="results-table"><thead><tr><th>Measure</th><th>Pinned</th><th>Submitted</th></tr></thead>
+    <table class="results-table"><thead><tr><th scope="col">Measure</th><th scope="col">Pinned</th><th scope="col">Submitted</th></tr></thead>
       <tbody>
-        <tr><th>Projected profit</th><td>${formatEur(pinned.planEbtEur)}</td><td>${formatEur(planEbtEur)}</td></tr>
-        <tr><th>Actual profit</th><td>${formatEur(pinned.ebtEur)}</td><td>${formatEur(player.ebtEur)}</td></tr>
-        <tr><th>Service level</th><td>${formatPct(pinned.serviceLevelPct)}</td><td>${formatPct(player.serviceLevelPct)}</td></tr>
-        <tr><th>Working capital</th><td>${formatEur(pinned.workingCapitalEur)}</td><td>${formatEur(player.workingCapitalEur)}</td></tr>
+        <tr><th scope="row">Projected profit</th><td>${formatEur(pinned.planEbtEur)}</td><td>${formatEur(planEbtEur)}</td></tr>
+        <tr><th scope="row">Actual profit</th><td>${formatEur(pinned.ebtEur)}</td><td>${formatEur(player.ebtEur)}</td></tr>
+        <tr><th scope="row">Service level</th><td>${formatPct(pinned.serviceLevelPct)}</td><td>${formatPct(player.serviceLevelPct)}</td></tr>
+        <tr><th scope="row">Working capital</th><td>${formatEur(pinned.workingCapitalEur)}</td><td>${formatEur(player.workingCapitalEur)}</td></tr>
       </tbody>
     </table>
     ${profitBridge(pinned.profitLines, actualProfit, 'Submitted less pinned')}
@@ -328,11 +329,16 @@ export function renderMonthCloseModal(
     ? `<span class="mc-nav-hint">${canSwitch ? `Use ← / → for months${hasTabs ? ' · 1 / 2 for views' : ''}` : 'Historical closing snapshot'}</span>`
     : (hasTabs ? '<span class="mc-nav-hint">Keys 1 / 2 switch views</span>' : '');
 
+  const preservedOpener = hostEl._mcOpener || (typeof document !== 'undefined' ? document.activeElement : null);
+  hostEl._mcOpener = preservedOpener;
+  const preferredFocusId = hostEl._mcFocusId || '';
+  delete hostEl._mcFocusId;
+
   hostEl.innerHTML = `<div class="mc-backdrop" data-mc-backdrop="1">
     <div class="mc-sheet" role="dialog" aria-modal="true" aria-labelledby="mc-title" tabindex="-1">
       <header class="mc-header">
         <div class="mc-title-wrap"><span class="mc-eyebrow">${eyebrowTxt}</span><h2 class="mc-title" id="mc-title">${escapeHtml(fullMonth(r.monthLabel || p.month || 'Month'))} results</h2></div>
-        <div class="mc-stamp-wrap">${navHtml}<span class="mc-stamp ${stamp.stampCls}">${escapeHtml(stamp.label)}</span></div>
+        <div class="mc-stamp-wrap">${navHtml}<span class="mc-stamp ${stamp.stampCls}">${escapeHtml(stamp.label)}</span><button type="button" class="btn btn-sm" id="mc-close-btn" aria-label="Close results">×</button></div>
       </header>
       ${comparisonTable(r)}
       ${pinnedComparison(r)}
@@ -371,6 +377,7 @@ export function renderMonthCloseModal(
       const sel = btn.dataset.mcTab === tabId;
       btn.classList.toggle('is-active', sel);
       btn.setAttribute('aria-selected', String(sel));
+      btn.setAttribute('tabindex', sel ? '0' : '-1');
       if (focusTab && sel) btn.focus({ preventScroll: true });
     });
     const p1 = hostEl.querySelector('#mc-pane-primary'), p2 = hostEl.querySelector('#mc-pane-impact');
@@ -378,92 +385,83 @@ export function renderMonthCloseModal(
     if (p2) p2.hidden = tabId !== 'impact';
     if (sheetEl) sheetEl.scrollTop = 0;
   };
-  hostEl.querySelectorAll('[data-mc-tab]').forEach((btn) => btn.addEventListener('click', () => setTab(btn.dataset.mcTab)));
-
-  const getTrapTargets = () => {
-    if (!sheetEl?.querySelectorAll) return [];
-    const nodes = sheetEl.querySelectorAll('summary, button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])');
-    return Array.from(nodes).filter((el) => !el.hidden && !el.closest?.('[hidden]') && (el.tagName === 'SUMMARY' || !el.closest?.('details:not([open])')));
-  };
+  hostEl.querySelectorAll('[data-mc-tab]').forEach((btn) => {
+    btn.setAttribute('tabindex', btn.dataset.mcTab === activeTab ? '0' : '-1');
+    btn.addEventListener('click', () => setTab(btn.dataset.mcTab));
+  });
 
   let closed = false;
-  const switchMonth = (targetRes, fallbackPos) => {
+  let trapCleanup = () => {};
+  const switchMonth = (targetRes, fallbackPos, focusId = '') => {
     if (closed || !targetRes || typeof onSelectMonth !== 'function') return;
     const targetIdx = Number.isInteger(targetRes.monthIdx) ? targetRes.monthIdx : fallbackPos;
-    cleanup();
-    onSelectMonth(targetIdx, targetRes);
-  };
-  const onKeyDown = (e) => {
-    if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
-      const focusables = getTrapTargets();
-      if (!focusables.length) {
-        e.preventDefault();
-        sheetEl?.focus?.({ preventScroll: true });
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = hostEl.ownerDocument?.activeElement ?? (typeof document !== 'undefined' ? document.activeElement : null);
-      const inside = active && (sheetEl.contains?.(active) || focusables.includes(active));
-      if (e.shiftKey) {
-        if (!inside || active === first || active === sheetEl) {
-          e.preventDefault();
-          last.focus?.({ preventScroll: true });
-        }
-      } else if (!inside || active === last) {
-        e.preventDefault();
-        first.focus?.({ preventScroll: true });
-      }
-      return;
-    }
-    if (e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.key === '1' || e.key === '2') {
-      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
-      if (hasTabs) setTab(e.key === '1' ? 'primary' : 'impact');
-      return;
-    }
-    if (e.key === 'd' || e.key === 'D' || e.key === 't' || e.key === 'T' || e.key === 'g' || e.key === 'G') {
-      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
-      return;
-    }
-    if (hasTabs && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target?.closest?.('.mc-view-tabs')) {
-      e.preventDefault(); e.stopPropagation();
-      setTab(activeTab === 'primary' ? 'impact' : 'primary', true);
-      return;
-    }
-    if (canSwitch && e.key === 'ArrowLeft') {
-      if (prevRes) { e.preventDefault(); e.stopPropagation(); switchMonth(prevRes, pos - 1); }
-      return;
-    }
-    if (canSwitch && e.key === 'ArrowRight') {
-      if (nextRes) { e.preventDefault(); e.stopPropagation(); switchMonth(nextRes, pos + 1); }
-      return;
-    }
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAndContinue(); return; }
-    if (e.key === 'Enter') {
-      if (e.target?.closest?.('button, summary, .mc-skip-row, .mc-view-tabs')) return;
-      e.preventDefault(); e.stopPropagation(); closeAndContinue();
-    }
-  };
-  const cleanup = () => {
-    if (typeof window !== 'undefined') window.removeEventListener('keydown', onKeyDown, true);
+    if (focusId) hostEl._mcFocusId = focusId;
+    trapCleanup({ restoreFocus: false });
     if (hostEl._mcCleanup === cleanup) delete hostEl._mcCleanup;
+    onSelectMonth(targetIdx, targetRes);
   };
   const closeAndContinue = () => {
     if (closed) return;
     closed = true;
     delete hostEl._mcActiveTab;
-    cleanup();
+    delete hostEl._mcFocusId;
+    delete hostEl._mcOpener;
+    trapCleanup({ restoreFocus: true });
+    if (hostEl._mcCleanup === cleanup) delete hostEl._mcCleanup;
     onContinue?.();
+  };
+  const keyFilter = (e) => {
+    if (e.key === 'Tab' || e.key === 'Escape') return false;
+    if (e.altKey || e.ctrlKey || e.metaKey) return true;
+    if (e.key === '1' || e.key === '2') {
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
+      if (hasTabs) setTab(e.key === '1' ? 'primary' : 'impact');
+      return true;
+    }
+    if (e.key === 'd' || e.key === 'D' || e.key === 't' || e.key === 'T' || e.key === 'g' || e.key === 'G') {
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
+      return true;
+    }
+    if (hasTabs && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target?.closest?.('.mc-view-tabs')) {
+      e.preventDefault(); e.stopPropagation();
+      setTab(activeTab === 'primary' ? 'impact' : 'primary', true);
+      return true;
+    }
+    if (canSwitch && e.key === 'ArrowLeft' && e.target?.closest?.('.mc-month-nav')) {
+      if (prevRes) { e.preventDefault(); e.stopPropagation(); switchMonth(prevRes, pos - 1, 'mc-prev-month'); }
+      return true;
+    }
+    if (canSwitch && e.key === 'ArrowRight' && e.target?.closest?.('.mc-month-nav')) {
+      if (nextRes) { e.preventDefault(); e.stopPropagation(); switchMonth(nextRes, pos + 1, 'mc-next-month'); }
+      return true;
+    }
+    if (e.key === 'Enter') {
+      if (e.target?.closest?.('button, summary, .mc-skip-row, .mc-view-tabs')) return true;
+      e.preventDefault(); e.stopPropagation(); closeAndContinue();
+      return true;
+    }
+    return false;
+  };
+  let initialEl = continueBtn;
+  if (preferredFocusId === 'mc-prev-month') initialEl = (!prevBtn?.disabled && prevBtn) || (!nextBtn?.disabled && nextBtn) || continueBtn;
+  else if (preferredFocusId === 'mc-next-month') initialEl = (!nextBtn?.disabled && nextBtn) || (!prevBtn?.disabled && prevBtn) || continueBtn;
+  trapCleanup = installDialogFocus(hostEl, sheetEl, {
+    onEscape: closeAndContinue,
+    initialFocusEl: initialEl,
+    restoreTarget: preservedOpener,
+    keyFilter,
+  });
+  const cleanup = () => {
+    trapCleanup({ restoreFocus: false });
+    if (hostEl._mcCleanup === cleanup) delete hostEl._mcCleanup;
   };
 
   hostEl._mcCleanup = cleanup;
-  if (typeof window !== 'undefined') window.addEventListener('keydown', onKeyDown, true);
   backdrop?.addEventListener('click', (e) => { if (e.target === backdrop) closeAndContinue(); });
+  hostEl.querySelector('#mc-close-btn')?.addEventListener('click', closeAndContinue);
   continueBtn?.addEventListener('click', closeAndContinue);
   skipToggle?.addEventListener('change', (e) => onToggleSkip?.(Boolean(e.target.checked)));
-  prevBtn?.addEventListener('click', () => switchMonth(prevRes, pos - 1));
-  nextBtn?.addEventListener('click', () => switchMonth(nextRes, pos + 1));
-  continueBtn?.focus?.({ preventScroll: true });
+  prevBtn?.addEventListener('click', () => switchMonth(prevRes, pos - 1, 'mc-prev-month'));
+  nextBtn?.addEventListener('click', () => switchMonth(nextRes, pos + 1, 'mc-next-month'));
   return cleanup;
 }

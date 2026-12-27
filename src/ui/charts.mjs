@@ -37,7 +37,9 @@ function bindTooltip(container, { maxWidth, fallbackWidth, gap = 8 }) {
     const maxL = Math.max(6, wrap.scrollLeft + wRect.width - tipW - 6);
     const rawL = wrap.scrollLeft + (eRect.left - wRect.left) + eRect.width / 2 - tipW / 2;
     tip.style.left = `${Math.min(maxL, Math.max(wrap.scrollLeft + 6, rawL))}px`;
-    tip.style.top = `${Math.max(6, eRect.top - wRect.top - tip.offsetHeight - gap)}px`;
+    const aboveTop = eRect.top - wRect.top - tip.offsetHeight - gap;
+    const belowTop = eRect.bottom - wRect.top + gap;
+    tip.style.top = `${aboveTop >= 6 ? aboveTop : belowTop}px`;
   };
   container.querySelectorAll('[data-tip]').forEach((el) => {
     el.addEventListener('pointerenter', () => show(el));
@@ -809,16 +811,16 @@ function formatTickEur(val) {
 function splitLabel(text, maxChars = 12) {
   const words = String(text || '').split(/\s+/).filter(Boolean);
   if (words.length <= 1 || String(text).length <= maxChars) return [String(text || '')];
-  let line1 = '';
-  let line2 = '';
+  const lines = [];
+  let cur = '';
   for (const w of words) {
-    if (!line1 || (line1.length + w.length + 1 <= maxChars && !line2)) {
-      line1 = line1 ? `${line1} ${w}` : w;
-    } else {
-      line2 = line2 ? `${line2} ${w}` : w;
-    }
+    if (!cur) cur = w;
+    else if (cur.length + w.length + 1 <= maxChars) cur = `${cur} ${w}`;
+    else if (lines.length < 2) { lines.push(cur); cur = w; }
+    else cur = `${cur} ${w}`;
   }
-  return line2 ? [line1, line2] : [line1];
+  if (cur) lines.push(cur);
+  return lines.map((ln) => (ln.length > maxChars + 4 ? `${ln.slice(0, maxChars + 3).trim()}…` : ln));
 }
 
 /**
@@ -859,9 +861,9 @@ export function renderPvmBridgeChart(container, bridge) {
   const padMax = rawMax + rawSpan * 0.15;
   const { ticks: yTicks, min: yMin, max: yMax } = niceTicks(padMin, padMax, 5);
 
-  const W = bars.length > 11 ? 940 : 900;
-  const H = 338;
-  const pad = { top: 26, right: 20, bottom: 78, left: 72 };
+  const pad = { top: 26, right: 20, bottom: 96, left: 72 };
+  const W = Math.max(900, pad.left + pad.right + bars.length * 78);
+  const H = 356;
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
   const sy = linearScale(yMin, yMax, pad.top + plotH, pad.top);
@@ -903,7 +905,7 @@ export function renderPvmBridgeChart(container, bridge) {
     const exactText = (b.kind === 'start' || b.kind === 'end') ? formatEur(Math.round(b.val), 0) : formatSignedExactEur(b.val);
     const valColor = isZeroDelta ? 'var(--ink-muted)' : b.kind === 'negative' ? 'var(--crimson-ink)' : b.kind === 'positive' ? 'var(--primary-ink)' : 'var(--ink)';
     const labelAbove = b.kind === 'negative' ? false : b.val >= 0;
-    const labelY = labelAbove ? Math.max(15, yTop - 6) : Math.min(pad.top + plotH + 11, yBot + 15);
+    const labelY = labelAbove ? Math.max(15, yTop - 6) : Math.min(pad.top + plotH + 10, yBot + 15);
 
     const tip = escapeHtml(
       `<strong>${b.step.label}</strong><br/>` +
@@ -914,9 +916,9 @@ export function renderPvmBridgeChart(container, bridge) {
     barsSvg += `<rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="${fill}" opacity="0.92" data-tip="${tip}" aria-label="${escapeHtml(b.step.label)}: ${escapeHtml(exactText)}" tabindex="0" class="pareto-dot"/>`;
     barsSvg += `<text x="${cx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" fill="${valColor}" font-size="12.2" font-weight="700" class="tabular">${escapeHtml(valText)}</text>`;
 
-    const lines = splitLabel(b.step.label, bars.length > 10 ? 8 : bars.length > 8 ? 10 : 12);
+    const lines = splitLabel(b.step.label, 11);
     lines.forEach((ln, li) => {
-      barsSvg += `<text x="${cx.toFixed(1)}" y="${(pad.top + plotH + 25 + li * 17.5).toFixed(1)}" text-anchor="middle" fill="var(--ink-muted)" font-size="12.2">${escapeHtml(ln)}</text>`;
+      barsSvg += `<text x="${cx.toFixed(1)}" y="${(pad.top + plotH + 29 + li * 16).toFixed(1)}" text-anchor="middle" fill="var(--ink-muted)" font-size="11.8">${escapeHtml(ln)}</text>`;
     });
 
     if (idx < bars.length - 1) {

@@ -133,7 +133,7 @@ export function createRoleplayController({
     activeSeatId = SEAT_IDS.includes(initialSeat) ? initialSeat : 'sales';
     draftMonthIdx = -1; seatDrafts = emptySeatMap(); carryBySeat = emptySeatMap();
     soloTouchedSeats.clear(); soloPlayedSeats = new Set([activeSeatId]);
-    optimisticLocked.clear(); autoSubmittedMonth = -1; lastRenderSig = '';
+    optimisticLocked.clear(); autoSubmittedMonth = -1; lastRenderSig = ''; submissionError = '';
   }
 
   // Publish every held role on entry to a shared round, including unchanged
@@ -185,14 +185,14 @@ export function createRoleplayController({
     return seatDrafts[sid];
   }
 
-  function startSoloMatch({ scenarioId, seed, fogMode = 'workshop_arc', initialSeatId = 'sales' } = {}) {
+  function startSoloMatch({ scenarioId, seed, fogMode = 'siloed', initialSeatId = 'sales' } = {}) {
     const sc = ALL_SCENARIOS.find((s) => s.id === scenarioId) || ALL_SCENARIOS[0];
     const cleanSeed = parseValidSeed(seed) ?? sc.defaultSeed;
     const seatId = SEAT_IDS.includes(initialSeatId) ? initialSeatId : 'sales';
     cockpit.backupSoloSession();
     soloRp = {
       scenarioId: sc.id, seed: cleanSeed, fogOverride: null, primarySeatId: seatId,
-      fogMode: ['workshop_arc', 'siloed', 'integrated'].includes(fogMode) ? fogMode : 'workshop_arc',
+      fogMode: ['workshop_arc', 'siloed', 'integrated'].includes(fogMode) ? fogMode : 'siloed',
     };
     resetMatchState(seatId);
     closeModal?.(); syncRules?.(); setAppMode?.('game');
@@ -306,6 +306,7 @@ export function createRoleplayController({
       cockpit.rerender();
       return;
     }
+    submissionError = '';
     const sig = roomSignature(room);
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     if (activeEl && rootEl?.contains(activeEl) && activeEl.matches?.('input[type="range"], #rp-rationale-note') && sig === lastRenderSig) {
