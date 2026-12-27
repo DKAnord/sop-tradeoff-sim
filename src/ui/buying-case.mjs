@@ -10,10 +10,21 @@ const euros = ['profit', 'capital', 'handling', 'plan', 'fcf', 'wcDelta', 'cash'
 const number = (key, value) => euros.includes(key) ? formatEur(value)
   : key === 'hub' || key === 'service' ? formatPct(value, key === 'hub' ? 1 : 2) : formatUnits(value);
 
+const HIGHER_BETTER = new Set(['profit', 'plan', 'service', 'fcf', 'cash', 'capacity', 'sellable']);
+const LOWER_BETTER = new Set(['unfilled', 'capital', 'handling', 'hub']);
+
 function comparison(before, after, rows, header) {
   function row(key, label) {
+    let cls = '';
+    if (after[key] !== before[key]) {
+      const isBetter = (HIGHER_BETTER.has(key) && after[key] > before[key])
+        || (LOWER_BETTER.has(key) && after[key] < before[key]);
+      const isWorse = (HIGHER_BETTER.has(key) && after[key] < before[key])
+        || (LOWER_BETTER.has(key) && after[key] > before[key]);
+      cls = isBetter ? 'changed is-better' : isWorse ? 'changed is-worse' : 'changed';
+    }
     return `<tr><th scope="row">${label}</th><td>${number(key, before[key])}</td>
-      <td class="${after[key] !== before[key] ? 'changed' : ''}">${number(key, after[key])}</td></tr>`;
+      <td class="${cls}">${number(key, after[key])}</td></tr>`;
   }
   return `<table class="comparison-table">
     <thead><tr><th>${header}</th><th>Original</th><th>Revised</th></tr></thead>
