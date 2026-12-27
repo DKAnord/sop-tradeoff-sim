@@ -9,14 +9,14 @@ import { fmtEurM, formatPct, formatSignedEur, formatTons } from './format.mjs';
 
 const PALETTES = {
   light: {
-    bg: '#f3f1ec', card: '#fdfcf9', subtle: '#f3f1ec', border: '#dbd8d1', ink: '#201f1d', muted: '#67635d',
-    primary: '#772937', primarySoft: '#f6ecec', cobalt: '#3d6270', cobaltSoft: '#ebf0f1',
-    amber: '#924010', amberSoft: '#fbf1e2', crimson: '#ba4130', crimsonSoft: '#fbeee9', track: '#e7e3dc',
+    bg: '#ecebe7', card: '#faf9f7', subtle: '#ecebe7', border: '#d5d3cb', ink: '#242320', muted: '#625f58',
+    primary: '#224a5d', primarySoft: '#e3edf2', cobalt: '#525949', cobaltSoft: '#eaede6',
+    amber: '#6e580d', amberSoft: '#f6f2df', crimson: '#7a303e', crimsonSoft: '#f5e5e8', track: '#dfddd6',
   },
   dark: {
-    bg: '#191918', card: '#1e1e1d', subtle: '#292826', border: '#44423e', ink: '#f7f5ef', muted: '#bbb7b0',
-    primary: '#f3afb8', primarySoft: '#40272b', cobalt: '#95bfcd', cobaltSoft: '#213238',
-    amber: '#ffc084', amberSoft: '#382b1f', crimson: '#ffa590', crimsonSoft: '#3d2824', track: '#4e4b46',
+    bg: '#161819', card: '#1c2022', subtle: '#24282b', border: '#3a3f42', ink: '#ecebe7', muted: '#a6a39a',
+    primary: '#90b4ca', primarySoft: '#1d3542', cobalt: '#b4c2a3', cobaltSoft: '#272c24',
+    amber: '#ede399', amberSoft: '#312e1d', crimson: '#f0bcc4', crimsonSoft: '#382026', track: '#3e4346',
   },
 };
 
