@@ -11,10 +11,25 @@ import test from 'node:test';
 
 import { commitIbpMonth, createIbpGame, getDefaultMonthDecision, previewMonthPlan } from '../src/engine/ibp-cycle.mjs';
 import { evaluatePlanPhysics, pickBotDecision, reconcilePushbackOptions, resolveHorizonRmse } from '../src/engine/ibp-helpers.mjs';
+import { evaluateSupplyConstraints } from '../src/engine/supply-network.mjs';
+import { renderMonthCloseModal } from '../src/ui/month-close.mjs';
 import { createIbpCockpit } from '../src/ui/ibp-cockpit.mjs';
 import {
   bindMetaBarEvents, copyShareUrlToClipboard, decodeChallengeUrl, stripPackFromHash,
 } from '../src/ui/run-sessions.mjs';
+
+test('fast projections count the same bottlenecks and warnings as the supply graph', () => {
+  for (const domainId of ['fashion_house', 'consumer_goods']) {
+    for (const airChasePct of [0, 12, 20]) {
+      const plan = { domainId, airChasePct, leadTimeDays: 48, totalConsensusUnits: 95_000, opsResponseId: 'ration_defer' };
+      const { graph } = evaluateSupplyConstraints(plan);
+      const fast = evaluateSupplyConstraints({ ...plan, skipGraph: true });
+      const count = status => graph.nodes.filter(node => node.status === status).length;
+      assert.equal(fast.bottleneckCount, count('red'));
+      assert.equal(fast.tightCount, count('amber'));
+    }
+  }
+});
 
 test('evaluatePlanPhysics & reconcilePushbackOptions skip SVG graph builds without altering P&L', () => {
   const game = createIbpGame({ scenarioId: 'red_sea_squeeze', seed: 2026 });
@@ -52,7 +67,7 @@ test('evaluatePlanPhysics & reconcilePushbackOptions skip SVG graph builds witho
   assert.ok(Array.isArray(reconciled.pushbackOptions));
   for (const opt of reconciled.pushbackOptions) {
     assert.ok(Number.isFinite(opt.ebtDeltaEur));
-    assert.ok(Number.isFinite(opt.netEnterpriseDeltaEur));
+    assert.ok(Number.isFinite(opt.pipelineDeltaUnits));
   }
 
   const shockWithMultiOpts = {
@@ -154,12 +169,7 @@ test('bindMetaBarEvents awaits clipboard resolution before showing Copied! and s
       },
     });
     const { rootEl, btn, handlers } = makeBtnRoot();
-    bindMetaBarEvents(rootEl, { scenarioId: 'balanced_year', seed: 2026, depth: 'deep' }, {
-      hasMidRunProgress: () => false,
-      armConfirm: () => {},
-      switchScenario: () => {},
-      startRun: () => {},
-    });
+    bindMetaBarEvents(rootEl, { scenarioId: 'balanced_year', seed: 2026, depth: 'deep' }, {});
     const clickPromise = handlers.click({ currentTarget: btn });
     assert.equal(btn.textContent, 'Share Seed', 'Label must not say Copied! before writeText resolves');
     resolveClip();
@@ -172,12 +182,7 @@ test('bindMetaBarEvents awaits clipboard resolution before showing Copied! and s
       value: { clipboard: { writeText: () => Promise.reject(new Error('denied')) } },
     });
     const rej = makeBtnRoot();
-    bindMetaBarEvents(rej.rootEl, { scenarioId: 'balanced_year', seed: 2026, depth: 'simple' }, {
-      hasMidRunProgress: () => false,
-      armConfirm: () => {},
-      switchScenario: () => {},
-      startRun: () => {},
-    });
+    bindMetaBarEvents(rej.rootEl, { scenarioId: 'balanced_year', seed: 2026, depth: 'simple' }, {});
     await rej.handlers.click({ currentTarget: rej.btn });
     assert.equal(rej.btn.textContent, 'Share Seed');
   } finally {
@@ -185,34 +190,64 @@ test('bindMetaBarEvents awaits clipboard resolution before showing Copied! and s
   }
 });
 
-test('createIbpCockpit.loadChallenge honors depth changes and Boardroom Review shares active depth', async () => {
-  const makeStubEl = () => {
-    const el = {
-      innerHTML: '',
-      style: {},
-      dataset: {},
-      hidden: false,
-      textContent: '',
-      isConnected: true,
-      _handlers: {},
-      addEventListener(ev, fn) { this._handlers[ev] = fn; },
-      setAttribute() {},
-      getAttribute: () => null,
-      appendChild() {},
-      remove() {},
-      contains: () => false,
-      getContext: () => null,
-      querySelectorAll: () => [],
-      querySelector(sel) {
-        if (sel === '#mc-modal-host') return null;
-        if (!this._children) this._children = new Map();
-        if (!this._children.has(sel)) this._children.set(sel, makeStubEl());
-        return this._children.get(sel);
-      },
-    };
-    return el;
+function makeStubEl() {
+  const el = {
+    innerHTML: '',
+    style: {},
+    dataset: {},
+    hidden: false,
+    textContent: '',
+    isConnected: true,
+    _handlers: {},
+    addEventListener(ev, fn) { this._handlers[ev] = fn; },
+    setAttribute() {},
+    getAttribute: () => null,
+    appendChild() {},
+    remove() {},
+    contains: () => false,
+    getContext: () => null,
+    querySelectorAll: () => [],
+    querySelector(sel) {
+      if (sel === '#mc-modal-host') return null;
+      if (!this._children) this._children = new Map();
+      if (!this._children.has(sel)) this._children.set(sel, makeStubEl());
+      return this._children.get(sel);
+    },
   };
+  return el;
+}
 
+test('August workshop shows automated load, projected profit and simulated results separately', () => {
+  const root = makeStubEl();
+  const cockpit = createIbpCockpit(root, {
+    initialChallenge: { scenarioId: 'fashion_balanced', seed: 2027, depth: 'simple' },
+  });
+  const { game, decision } = cockpit.getRunInfo();
+  assert.equal(root.querySelector('#plan-profit').textContent, '€630,658');
+  assert.match(root.querySelector('#plan-measures').innerHTML, /Automated hub load<\/dt><dd>135\.0%/);
+  const { monthResult } = commitIbpMonth(game, decision);
+  const host = makeStubEl();
+  const cleanup = renderMonthCloseModal(host, monthResult);
+  assert.match(host.innerHTML, /Profit before tax<\/th><td>€630,658<\/td>\s*<td>€617,826<\/td>\s*<td>-€12,832/);
+  cleanup();
+});
+
+test('leaving a multiplayer match restores the solo scenario, depth and decisions', () => {
+  const cockpit = createIbpCockpit(makeStubEl(), {
+    initialChallenge: { scenarioId: 'balanced_year', seed: 2026, depth: 'deep' },
+  });
+  const solo = cockpit.getRunInfo();
+  cockpit.backupSoloSession();
+  cockpit.enterMpMatch({ scenarioId: 'fashion_balanced', seed: 123, targetMonth: 2, forceSimple: true });
+  assert.equal(cockpit.getDepth(), 'simple');
+  assert.equal(cockpit.getRunInfo().scenarioId, 'fashion_balanced');
+  assert.equal(cockpit.getRunInfo().monthIndex, 2);
+  cockpit.exitMpMatch();
+  assert.equal(cockpit.getDepth(), 'deep');
+  assert.deepEqual(cockpit.getRunInfo(), JSON.parse(JSON.stringify(solo)));
+});
+
+test('createIbpCockpit.loadChallenge honors depth changes and Boardroom Review shares active depth', async () => {
   const origDoc = globalThis.document;
   const origWin = globalThis.window;
   const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');

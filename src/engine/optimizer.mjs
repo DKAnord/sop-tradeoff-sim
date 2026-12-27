@@ -7,9 +7,9 @@
 
 import { simulateSeason, generateDemandSeries, normalizeLevers } from './model.mjs';
 
-export const AIR_GRID = Object.freeze([0, 3, 6, 10, 14, 18, 24, 30, 40]);
-export const SAFETY_GRID = Object.freeze([1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6.5, 8]);
-export const MARKDOWN_GRID = Object.freeze([4, 5, 6, 7, 8, 9, 10]);
+const AIR_GRID = Object.freeze([0, 3, 6, 10, 14, 18, 24, 30, 40]);
+const SAFETY_GRID = Object.freeze([1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6.5, 8]);
+const MARKDOWN_GRID = Object.freeze([4, 5, 6, 7, 8, 9, 10]);
 
 /** Extract the 2D Pareto frontier minimizing `xKey` and maximizing `yKey`. */
 export function extractParetoFrontier(points, xKey, yKey) {
@@ -45,7 +45,7 @@ function summarizePoint(sim) {
 }
 
 /** Compute human vs target deltas */
-export function computeDeltas(humanKpis, optKpis) {
+function computeDeltas(humanKpis, optKpis) {
   return {
     ebtEur: Math.round(humanKpis.ebtEur - optKpis.ebtEur),
     ebtMarginPct: Number((humanKpis.ebtMarginPct - optKpis.ebtMarginPct).toFixed(2)),
@@ -95,30 +95,13 @@ export function solvePareto(humanLeversInput = {}, options = {}) {
   let lowCarbonQualified = null;
   let lowCarbonFallback = null;
 
-  // OR Optimizer sweeps debiased plans to expose bias drag cleanly against human inputs
-  const botBias = humanLevers.salesBiasPct;
-
   for (let i = 0; i < AIR_GRID.length; i += 1) {
     const airChasePct = AIR_GRID[i];
     for (let j = 0; j < SAFETY_GRID.length; j += 1) {
       const safetyWeeks = SAFETY_GRID[j];
       for (let k = 0; k < MARKDOWN_GRID.length; k += 1) {
         const markdownWeek = MARKDOWN_GRID[k];
-        const sim = simulateSeason(
-          {
-            airChasePct,
-            safetyWeeks,
-            leadTimeDays: humanLevers.leadTimeDays,
-            markdownWeek,
-            demandVolatility: humanLevers.demandVolatility,
-            salesBiasPct: botBias,
-            autoDebias: true,
-            tailCutPct: humanLevers.tailCutPct,
-            customerPolicy: humanLevers.customerPolicy,
-            materialCapPct: humanLevers.materialCapPct,
-          },
-          simOpts
-        );
+        const sim = simulateSeason({ ...humanLevers, airChasePct, safetyWeeks, markdownWeek, autoDebias: true }, simOpts);
         const pt = summarizePoint(sim);
         allPoints.push(pt);
 

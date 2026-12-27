@@ -1,34 +1,189 @@
 /**
- * ChainCraft — Boardroom End-of-Year Review & 1200×675 Score Card Studio
+ * ChainCraft — Boardroom Year-End Review Modal & JSON/CSV Exports
  */
 
+import { MODEL_CATALOG } from '../engine/forecast-models.mjs';
+import {
+  escapeHtml, formatSignedExactEur, formatCompactEur, formatEur,
+  formatPct, formatUnits, fullMonth, formatSignedEur,
+  formatSignedPct, formatSignedPp, formatSignedTons, formatTons,
+} from './format.mjs';
 import { IBP_RESEARCH_NOTES } from '../engine/decision-context.mjs';
 import { getDomainPack } from '../engine/domain-packs.mjs';
-import { MODEL_CATALOG } from '../engine/forecast-models.mjs';
 import { resolvePackLabel } from '../engine/label-pack.mjs';
 import { summarizeRoleplayYear } from '../engine/roleplay-silos.mjs';
+import { sumProfitLines } from '../engine/game-eval.mjs';
+import { profitBridge, profitChanges } from './profit-bridge.mjs';
 import { renderVintageFvaChart } from './charts.mjs';
-import {
-  escapeHtml, formatCompactEur, formatEur, formatPct,
-  formatSignedEur, formatSignedPct, formatSignedPp, formatSignedTons, formatTons,
-} from './format.mjs';
-import {
-  buildBoardroomReviewJson, buildDecisionLogCsv, buildDriverChipsHtml,
-  downloadTextFile, humanizeModelId, slugifyName,
-} from './game-review-export.mjs';
 import { iconSvg } from './icons.mjs';
 import { buildMpChampionshipPodiumHtml } from './mp-hud.mjs';
 import { buildRoleplayYearDebriefHtml } from './roleplay-reveal.mjs';
 import { buildChallengeUrl, copyShareUrlToClipboard } from './run-sessions.mjs';
 import { downloadScoreCardPng, renderScoreCardCanvas } from './scorecard.mjs';
 
-export { buildBoardroomReviewJson, buildDecisionLogCsv } from './game-review-export.mjs';
+// --- Export & Driver Chip Helpers ---
+
+const STATUS_BADGE = {
+  ON_TARGET: 'badge-good',
+  DEMAND_SURPRISE: 'badge-warn',
+  EXECUTION_SLIP: 'badge-risk',
+  COST_DRIFT: 'badge-cobalt',
+};
+
+function statusBadge(status) {
+  return `<span class="badge ${STATUS_BADGE[status] || 'badge-neutral'}">${escapeHtml(status.replace('_', ' '))}</span>`;
+}
+
+function humanizeModelId(modelId, fallback = modelId) {
+  return MODEL_CATALOG?.[modelId]?.shortName || MODEL_CATALOG?.[modelId]?.name || String(fallback || 'Ensemble');
+}
+
+function buildDriverChipsHtml(row, fallbackAttr = null) {
+  const pos = row?.topPositive || fallbackAttr?.topPositive || null;
+  const neg = row?.topNegative || fallbackAttr?.topNegative || null;
+  if (!pos && !neg) return '<span style="color:var(--ink-muted)">—</span>';
+  const chips = [];
+  if (pos) {
+    chips.push(`<span class="dec-chip-pos" title="${escapeHtml(pos.title || '')}">+${escapeHtml(pos.lever)} ${formatSignedExactEur(pos.ebtImpactEur)}</span>`);
+  }
+  if (neg) {
+    chips.push(`<span class="dec-chip-neg" title="${escapeHtml(neg.title || '')}">-${escapeHtml(neg.lever)} ${formatSignedExactEur(neg.ebtImpactEur)}</span>`);
+  }
+  return `<div class="dec-driver-chips">${chips.join('')}</div>`;
+}
+
+function formatDriverPlain(drv) {
+  if (!drv || typeof drv !== 'object') return '';
+  const impact = Number.isFinite(Number(drv.ebtImpactEur)) ? Math.round(Number(drv.ebtImpactEur)) : 0;
+  return `${drv.lever || drv.id || 'Driver'} (${impact >= 0 ? '+' : ''}${impact})`;
+}
+
+function escapeCsvCell(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  let text = String(value).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (/^[=+\-@]/.test(text)) text = `'${text}`;
+  if (/[",\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
+}
+
+function slugifyName(raw) {
+  return String(raw || 'run').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'run';
+}
+
+/** Build structured zero-PII Boardroom Review & DEC-01..12 JSON payload. */
+export function buildBoardroomReviewJson(gameState) {
+  const r = gameState?.review || {};
+  const domainId = gameState?.domainId || r.domainId || 'consumer_goods';
+  const scenarioId = gameState?.scenario?.id || r.scenarioId || 'balanced_year';
+  const monthlyLog = Array.isArray(gameState?.human?.monthlyLog) ? gameState.human.monthlyLog : (r.monthlyLog || []);
+  const decLog = Array.isArray(r.decisionLog) ? r.decisionLog : (gameState?.human?.decisionLog || []);
+  const decisions = decLog.map((row, idx) => {
+    const mIdx = Number.isInteger(row.monthIdx) ? row.monthIdx : idx;
+    const mRow = monthlyLog[mIdx] || {};
+    const attr = gameState?.monthResults?.[mIdx]?.attribution || null;
+    const pos = row.topPositive || attr?.topPositive || null;
+    const neg = row.topNegative || attr?.topNegative || null;
+    return {
+      id: row.id || `DEC-${String(mIdx + 1).padStart(2, '0')}`,
+      monthIdx: mIdx,
+      month: row.month || mRow.month || '',
+      modelId: row.modelId || 'ensemble',
+      modelName: humanizeModelId(row.modelId),
+      salesWeightPct: Math.round(Number(row.salesWeightPct ?? 0)),
+      autoDebias: Boolean(row.autoDebias),
+      opsResponseId: row.opsResponseId || 'none',
+      projectedEbtEur: Math.round(Number(row.projectedEbtEur ?? 0)),
+      realizedEbtEur: Math.round(Number(row.realizedEbtEur ?? mRow.ebtEur ?? 0)),
+      deltaEbtEur: Math.round(Number(row.deltaEbtEur ?? 0)),
+      projectedFillPct: Number(Number(row.projectedFillPct ?? 0).toFixed(1)),
+      realizedFillPct: Number(Number(row.realizedFillPct ?? mRow.serviceLevelPct ?? 0).toFixed(1)),
+      co2Tonnes: Number(Number(mRow.co2Tonnes ?? 0).toFixed(2)),
+      peakHubUtilPct: Number(Number(mRow.peakHubUtilPct ?? 0).toFixed(1)),
+      churnTaxEur: Math.round(Number(mRow.churnTaxEur ?? 0)),
+      slaChargebackEur: Math.round(Number(mRow.slaChargebackEur ?? 0)),
+      activeSkuCount: Math.round(Number(mRow.activeSkuCount ?? 0)),
+      tailCutPct: Math.round(Number(mRow.tailCutPct ?? 0)),
+      customerPolicy: mRow.customerPolicy || 'fair_share',
+      status: row.status || 'ON_TARGET',
+      topPositive: formatDriverPlain(pos),
+      topNegative: formatDriverPlain(neg),
+      note: String(row.note || ''),
+    };
+  });
+  return {
+    schemaVersion: 'chaincraft.boardroom-review.v1',
+    domainId,
+    scenarioId,
+    scenarioName: r.scenarioName || gameState?.scenario?.name || scenarioId,
+    seed: Number(r.seed ?? gameState?.seed ?? 2026),
+    rank: r.rank || '',
+    rankLabel: r.rankLabel || '',
+    archetype: r.archetype || '',
+    conservationResidualUnits: Number(r.conservation?.residual ?? 0),
+    summary: {
+      player: r.player || null,
+      bot: r.bot || null,
+      deltas: r.deltas || null,
+    },
+    decisions,
+  };
+}
+
+/** Build RFC 4180 CSV export for Closed-Loop Decision Post-Mortem (DEC-01..12). */
+export function buildDecisionLogCsv(gameState) {
+  const payload = buildBoardroomReviewJson(gameState);
+  const columns = [
+    ['id', (d) => d.id],
+    ['month', (d) => d.month],
+    ['scenario_id', () => payload.scenarioId],
+    ['domain_id', () => payload.domainId],
+    ['seed', () => payload.seed],
+    ['model_id', (d) => d.modelId],
+    ['sales_weight_pct', (d) => d.salesWeightPct],
+    ['auto_debias', (d) => d.autoDebias],
+    ['ops_response_id', (d) => d.opsResponseId],
+    ['plan_ebt_eur', (d) => d.projectedEbtEur],
+    ['actual_ebt_eur', (d) => d.realizedEbtEur],
+    ['delta_ebt_eur', (d) => d.deltaEbtEur],
+    ['plan_fill_pct', (d) => d.projectedFillPct],
+    ['actual_fill_pct', (d) => d.realizedFillPct],
+    ['co2_tonnes', (d) => d.co2Tonnes],
+    ['peak_hub_util_pct', (d) => d.peakHubUtilPct],
+    ['churn_tax_eur', (d) => d.churnTaxEur],
+    ['sla_chargeback_eur', (d) => d.slaChargebackEur],
+    ['tail_cut_pct', (d) => d.tailCutPct],
+    ['customer_policy', (d) => d.customerPolicy],
+    ['status', (d) => d.status],
+    ['top_positive', (d) => d.topPositive],
+    ['top_negative', (d) => d.topNegative],
+    ['note', (d) => d.note],
+  ];
+  const header = columns.map(([name]) => name).join(',');
+  const lines = payload.decisions.map((row) => columns.map(([, getter]) => escapeCsvCell(getter(row))).join(','));
+  return [header, ...lines].join('\n');
+}
+
+function downloadTextFile(filename, content, mimeType) {
+  if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL?.createObjectURL !== 'function') return;
+  const blob = new Blob([content], { type: mimeType });
+  const href = URL.createObjectURL(blob);
+  const link = Object.assign(document.createElement('a'), { href, download: filename });
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 250);
+}
+
+// --- Boardroom Review View ---
 
 export function syncReviewMpPodium(
   container,
   {
     mpRoom = null, mpSelfId = '', botSummary = null, mpIsHost = false, onMpRematch = null, onMpOpenRoom = null,
-    rpSummary = null, rpSelfSeatIds = [], onRpRematch = null, domainId = null, labelPack = null,
+    rpSummary = null, rpSelfSeatIds = [], onRpRematch = null, labelPack = null,
+    rpReplayOppositeLabel = '', onRpReplayOpposite = null, rpSameSeedComparison = null,
   } = {},
 ) {
   const isRoleplayRoom = Boolean(mpRoom && mpRoom.config?.matchType === 'roleplay');
@@ -39,13 +194,17 @@ export function syncReviewMpPodium(
         isHost: mpRoom ? mpIsHost : true,
         isMultiplayer: Boolean(mpRoom),
         selfSeatIds: rpSelfSeatIds,
-        domainId,
         labelPack,
+        replayOppositeLabel: rpReplayOppositeLabel,
+        sameSeedComparison: rpSameSeedComparison,
       })
       : '';
     rpHost.innerHTML = rpHtml;
     rpHost.hidden = !rpHtml;
-    if (rpHtml) rpHost.querySelector('#rp-rematch-btn')?.addEventListener('click', () => (onRpRematch || onMpRematch)?.());
+    if (rpHtml) {
+      rpHost.querySelector('#rp-rematch-btn')?.addEventListener('click', () => (onRpRematch || onMpRematch)?.());
+      rpHost.querySelector('#rp-replay-opposite-btn')?.addEventListener('click', () => onRpReplayOpposite?.());
+    }
   }
   const host = container?.querySelector?.('#mp-podium-host');
   if (!host) return;
@@ -60,13 +219,6 @@ export function syncReviewMpPodium(
   }
 }
 
-const STATUS_BADGE = {
-  ON_TARGET: 'badge-good',
-  DEMAND_SURPRISE: 'badge-warn',
-  EXECUTION_SLIP: 'badge-risk',
-  COST_DRIFT: 'badge-cobalt',
-};
-
 const FAM_STATUS = {
   value_add: { cls: 'badge-good', label: 'Value Add' },
   value_destroy: { cls: 'badge-risk', label: 'Value Destroy' },
@@ -80,13 +232,49 @@ function gradeClass(rank) {
   return 'is-risk';
 }
 
+function businessReview({ review, monthResults }, canInspect) {
+  const { player } = review;
+  const planned = sumProfitLines(monthResults.map(m => m.planProfit));
+  const delivered = sumProfitLines(monthResults.map(m => m.actualProfit));
+  const metrics = [
+    ['Profit before tax', formatEur(player.ebtEur)],
+    ['Service level', formatPct(player.serviceLevelPct, 2)],
+    ['Unfilled units', formatUnits(player.totalStockouts)],
+    ['Peak working capital', formatEur(player.peakWorkingCapitalEur)],
+  ];
+  const bySize = m => Math.abs(m.ebtDeltaVsPlanEur);
+  const months = [...monthResults].sort((a, b) => bySize(b) - bySize(a)).slice(0, 3);
+  const monthRow = m => {
+    const [driver, contribution] = profitChanges(m.planProfit, m.actualProfit)[0] || [];
+    const detail = `<strong>${fullMonth(m.monthLabel)}</strong><b>${formatSignedExactEur(m.ebtDeltaVsPlanEur)}</b>
+      <span>${driver ? `${driver} · ${formatSignedExactEur(contribution)}` : 'All items matched the plan'}</span>`;
+    return canInspect ? `<button type="button" class="review-month" data-inspect-month="${m.monthIdx}">${detail} ${iconSvg('arrowRight', 18)}</button>`
+      : `<div class="review-month">${detail}</div>`;
+  };
+  return `<dl class="year-totals">${metrics.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('')}</dl>
+    <div class="review-grid">
+      <section>
+        <h2 class="card-title">Where did profit differ from plan?</h2>
+        <p>Each month’s actual profit compared with the projection when the team committed.</p>
+        ${profitBridge(planned, delivered, 'Actual less planned')}
+      </section>
+      <section>
+        <h2 class="card-title">Months to revisit</h2>
+        <p>The three largest gaps and the biggest contributor to each. ${canInspect ? 'Select a month to review the decisions.' : ''}</p>
+        ${months.map(monthRow).join('')}
+      </section>
+    </div>`;
+}
+
 export function renderBoardroomReview(
   container,
   gameState,
   {
-    depth = 'simple', cardTheme, onThemeChange, onNewRun, onReplay, onSwitchScenario, onInspectMonth,
+    depth = 'simple', cardTheme = 'light', onThemeChange = null, onOpenMenu = null,
+    onNewRun = null, onReplay = null, onSwitchScenario = null, onInspectMonth = null,
     mpRoom = null, mpSelfId = '', mpIsHost = false, onMpRematch = null, onMpOpenRoom = null,
     rpSelfSeatIds = [], onRpRematch = null, onRpExit = null, labelPack = null,
+    rpReplayOppositeLabel = '', onRpReplayOpposite = null, rpSameSeedComparison = null,
   } = {},
 ) {
   const r = gameState.review;
@@ -126,31 +314,42 @@ export function renderBoardroomReview(
         ${reintroFeeEur > 0 ? `<span class="badge badge-warn">SKU Re-Onboarding Fees: ${formatCompactEur(reintroFeeEur, 1)}</span>` : ''}
       </div>`
     : '';
+  const row = (label, you, bot, delta) => `<tr><td>${label}</td><td>${you}</td><td>${bot}</td><td>${delta}</td></tr>`;
+  const cashDelta = Number.isFinite(d.cashEur) ? d.cashEur : Number.isFinite(b.cashEur) ? p.cashEur - b.cashEur : null;
+  const skuCount = n => `${n.toLocaleString('en-US')} / ${baseSkuTxt}`;
+  const fva = result => `${formatSignedEur(result.netFvaEur)} (${formatSignedPp(result.netFvaPp)})`;
   const fmtSlaVal = (sla) => (sla === 0 ? '€0' : formatCompactEur(sla, 2));
   const fmtSkuDelta = (diff) => (diff === 0 ? '0 SKUs' : `${diff > 0 ? '+' : ''}${diff.toLocaleString('en-US')} SKUs`);
   const rpActionsHtml = `${mpLocked && hasRoleplay ? `<button type="button" class="btn" id="rp-review-room-btn">${iconSvg('users', 15)} Invite / Seats</button>` : ''}${hasRoleplay && onRpExit ? `<button type="button" class="btn mp-btn-danger" id="rp-review-exit">${mpLocked ? 'Leave Room' : 'Exit Role-Play'}</button>` : ''}`;
 
+  const cardOpen = container.querySelector('#review-card')?.open;
   container.innerHTML = `
     <div class="section-header">
       <div class="section-title-group">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <h1 class="page-title">Boardroom End-of-Year Review</h1>
+          <h1 class="page-title">Annual review</h1>
           ${orgName ? `<span class="badge badge-cobalt">${escapeHtml(orgName)}</span>` : ''}
         </div>
-        <p class="page-lead">${escapeHtml(r.scenarioName)} · Seed ${r.seed}${regimeLbl ? ` (${escapeHtml(regimeLbl)})` : ''} · Closed-loop 12-month IBP review benchmarked directly against the Shadow OR Optimizer Bot.</p>
+        <p class="page-lead">${escapeHtml(r.scenarioName)} · Seed ${r.seed}${regimeLbl ? ` (${escapeHtml(regimeLbl)})` : ''}</p>
       </div>
       <div class="preset-row">
         ${rpActionsHtml}
-        <button type="button" class="btn" id="rev-share-challenge" title="Copy zero-backend #challenge= scenario &amp; seed link">Share Challenge Link</button>
-        <button type="button" class="btn" id="rev-new-run"${mpLockAttr}>${iconSvg('spark', 15)} New Run (Fresh Odds)</button>
-        <button type="button" class="btn" id="rev-replay"${mpLockAttr}>${iconSvg('reset', 15)} Replay Same Seed</button>
-        <button type="button" class="btn btn-primary" id="rev-switch"${mpLockAttr}>${iconSvg('play', 15)} Next Scenario</button>
+        <button type="button" class="btn" id="rev-share-challenge" title="Copy zero-backend #challenge= scenario &amp; seed link">Copy scenario link</button>
+        ${hasRoleplay ? '' : `<button type="button" class="btn" id="rev-replay"${mpLockAttr}>${iconSvg('reset', 15)} Replay year</button>
+        <button type="button" class="btn btn-primary" id="rev-menu"${mpLockAttr}>All exercises</button>`}
       </div>
     </div>
 
     <div class="game-stack">
+      ${businessReview(gameState, canInspect)}
       <div id="rp-debrief-host" hidden></div>
       <div id="mp-podium-host" hidden></div>
+      ${!hasRoleplay && !mpLocked ? `<div class="preset-row">
+        <button type="button" class="btn" id="rev-new-run">New simulation</button>
+        <button type="button" class="btn" id="rev-switch">Next scenario</button>
+      </div>` : ''}
+      <details class="fold">
+      <summary>Game score and computer comparison</summary>
       <div class="card" style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
         <div class="grade-orb ${gradeClass(r.rank)}" id="rev-grade" aria-label="Rank ${escapeHtml(r.rank)}">${escapeHtml(r.rank)}</div>
         <div style="flex:1 1 220px;min-width:0">
@@ -160,7 +359,7 @@ export function renderBoardroomReview(
         </div>
         <div style="text-align:right">
           <div style="font-size:0.8rem;color:var(--ink-muted);font-weight:700;letter-spacing:0.04em">BALANCED SCORE</div>
-          <div class="kpi-value">${p.balancedScore.toFixed(1)} <span style="font-size:0.86rem;color:var(--ink-muted);font-weight:600">/ ${b.balancedScore.toFixed(1)} OR</span></div>
+          <div class="kpi-value">${p.balancedScore.toFixed(1)} <span style="font-size:0.86rem;color:var(--ink-muted);font-weight:600">/ ${b.balancedScore.toFixed(1)} computer</span></div>
           <div class="card-subtitle">${escapeHtml(r.rankLabel)} · Balance Δ ${cons.residual < 1e-4 ? '0.00' : cons.residual.toFixed(2)} u</div>
           ${Number.isFinite(p.cashEur) ? `<div class="card-subtitle tabular" style="margin-top:2px">Ending Cash (Open + EBT − ΔWC): <strong>${formatCompactEur(p.cashEur, 2)}</strong></div>` : ''}
         </div>
@@ -169,37 +368,39 @@ export function renderBoardroomReview(
       <div class="review-grid">
         <div class="card">
           <div class="card-head">
-            <h2 class="card-title">${iconSvg('trophy', 17)} You vs. Shadow OR Optimizer Bot</h2>
-            <span class="badge ${d.balancedScore >= 0 ? 'badge-good' : 'badge-cobalt'}">${d.balancedScore >= 0 ? `+${d.balancedScore.toFixed(1)} pts ahead` : `${d.balancedScore.toFixed(1)} pts vs OR`}</span>
+            <h2 class="card-title">${iconSvg('trophy', 17)} Your results and the computer plan</h2>
+            <span class="badge ${d.balancedScore >= 0 ? 'badge-good' : 'badge-cobalt'}">${d.balancedScore >= 0 ? `+${d.balancedScore.toFixed(1)} pts ahead` : `${d.balancedScore.toFixed(1)} pts vs computer`}</span>
           </div>
           <div class="table-scroll">
             <table class="data-table">
-              <thead><tr><th>Metric</th><th>Your Plan</th><th>OR Bot</th><th>Delta</th></tr></thead>
+              <thead><tr><th>Metric</th><th>Your Plan</th><th>Computer</th><th>Delta</th></tr></thead>
               <tbody>
-                <tr><td>Annual EBT</td><td><strong>${formatCompactEur(p.ebtEur, 2)}</strong></td><td>${formatCompactEur(b.ebtEur, 2)}</td><td>${formatSignedEur(d.ebtEur)}</td></tr>
-                <tr><td>EBT Margin</td><td>${formatPct(p.ebtMarginPct, 1)}</td><td>${formatPct(b.ebtMarginPct, 1)}</td><td>${formatSignedPp(d.ebtMarginPct, 1)}</td></tr>
-                <tr><td>Peak Working Capital</td><td>${formatCompactEur(p.peakWorkingCapitalEur, 2)}</td><td>${formatCompactEur(b.peakWorkingCapitalEur, 2)}</td><td>${formatSignedEur(d.peakWorkingCapitalEur)}</td></tr>
-                ${Number.isFinite(p.cashEur) ? `<tr><td>Ending Cash (Open + EBT − ΔWC)</td><td><strong>${formatCompactEur(p.cashEur, 2)}</strong></td><td>${Number.isFinite(b.cashEur) ? formatCompactEur(b.cashEur, 2) : '—'}</td><td>${Number.isFinite(d.cashEur) ? formatSignedEur(d.cashEur) : (Number.isFinite(b.cashEur) ? formatSignedEur(p.cashEur - b.cashEur) : '—')}</td></tr>` : ''}
-                <tr><td>Service Level (Fill)</td><td>${formatPct(p.serviceLevelPct, 1)}</td><td>${formatPct(b.serviceLevelPct, 1)}</td><td>${formatSignedPp(d.serviceLevelPct, 1)}</td></tr>
-                <tr><td>Customer OTIF Chargebacks</td><td>${fmtSlaVal(pSla)}</td><td>${fmtSlaVal(bSla)}</td><td>${formatSignedEur(dSla)}</td></tr>
-                <tr><td>Net CTS Advantage (vs. Fair Share)</td><td>${formatSignedEur(pCtsAdv)}</td><td>${formatSignedEur(bCtsAdv)}</td><td>${formatSignedEur(dCtsAdv)}</td></tr>
-                <tr><td>Active Portfolio SKUs (Avg)</td><td>${pSkus.toLocaleString('en-US')} / ${baseSkuTxt}</td><td>${bSkus.toLocaleString('en-US')} / ${baseSkuTxt}</td><td>${fmtSkuDelta(dSkus)}</td></tr>
-                <tr><td>Freight CO₂e</td><td>${formatTons(p.co2Tonnes, 0)}</td><td>${formatTons(b.co2Tonnes, 0)}</td><td>${formatSignedTons(d.co2Tonnes)}</td></tr>
-                <tr><td>Net Vintage FVA</td><td>${formatSignedEur(p.netFvaEur)} (${formatSignedPp(p.netFvaPp)})</td><td>${formatSignedEur(b.netFvaEur)} (${formatSignedPp(b.netFvaPp)})</td><td>${formatSignedEur(d.netFvaEur)}</td></tr>
-                <tr><td>Org Alignment (Trust)</td><td>${Math.round(p.orgAlignment)} / 100</td><td>${Math.round(b.orgAlignment)} / 100</td><td>${d.orgAlignment >= 0 ? '+' : ''}${Math.round(d.orgAlignment)}</td></tr>
-                <tr><td><strong>Balanced Score</strong></td><td><strong>${p.balancedScore.toFixed(1)}</strong></td><td><strong>${b.balancedScore.toFixed(1)}</strong></td><td><strong>${d.balancedScore >= 0 ? '+' : ''}${d.balancedScore.toFixed(1)}</strong></td></tr>
+                ${row('Profit before tax', `<strong>${formatCompactEur(p.ebtEur)}</strong>`, formatCompactEur(b.ebtEur), formatSignedEur(d.ebtEur))}
+                ${row('Profit margin', formatPct(p.ebtMarginPct), formatPct(b.ebtMarginPct), formatSignedPp(d.ebtMarginPct))}
+                ${row('Peak Working Capital', formatCompactEur(p.peakWorkingCapitalEur), formatCompactEur(b.peakWorkingCapitalEur), formatSignedEur(d.peakWorkingCapitalEur))}
+                ${Number.isFinite(p.cashEur) ? row('Ending Cash (Open + EBT − ΔWC)', `<strong>${formatCompactEur(p.cashEur)}</strong>`,
+                  Number.isFinite(b.cashEur) ? formatCompactEur(b.cashEur) : '—', Number.isFinite(cashDelta) ? formatSignedEur(cashDelta) : '—') : ''}
+                ${row('Service Level (Fill)', formatPct(p.serviceLevelPct), formatPct(b.serviceLevelPct), formatSignedPp(d.serviceLevelPct))}
+                ${row('Customer OTIF Chargebacks', fmtSlaVal(pSla), fmtSlaVal(bSla), formatSignedEur(dSla))}
+                ${row('Net CTS Advantage (vs. Fair Share)', formatSignedEur(pCtsAdv), formatSignedEur(bCtsAdv), formatSignedEur(dCtsAdv))}
+                ${row('Active Portfolio SKUs (Avg)', skuCount(pSkus), skuCount(bSkus), fmtSkuDelta(dSkus))}
+                ${row('Freight CO₂e', formatTons(p.co2Tonnes), formatTons(b.co2Tonnes), formatSignedTons(d.co2Tonnes))}
+                ${row('Net Vintage FVA', fva(p), fva(b), formatSignedEur(d.netFvaEur))}
+                ${row('Org Alignment (Trust)', `${Math.round(p.orgAlignment)} / 100`, `${Math.round(b.orgAlignment)} / 100`, `${d.orgAlignment >= 0 ? '+' : ''}${Math.round(d.orgAlignment)}`)}
+                ${row('<strong>Balanced Score</strong>', `<strong>${p.balancedScore.toFixed(1)}</strong>`,
+                  `<strong>${b.balancedScore.toFixed(1)}</strong>`, `<strong>${d.balancedScore >= 0 ? '+' : ''}${d.balancedScore.toFixed(1)}</strong>`)}
               </tbody>
             </table>
           </div>
         </div>
 
         <div class="card">
-          <h2 class="card-title" style="margin-bottom:10px">${iconSvg('check', 17)} Top 3 Executive Coaching Insights</h2>
+          <h2 class="card-title" style="margin-bottom:10px">${iconSvg('check', 17)} Simulation coaching</h2>
           <div style="display:flex;flex-direction:column;gap:9px">
             ${(r.insights || []).slice(0, 3).map((note, idx) => `<div class="insight-card"><strong>${idx + 1}.</strong> ${escapeHtml(note)}</div>`).join('')}
           </div>
           <details class="ibp-research-drawer" style="margin-top:10px">
-            <summary>Academic &amp; Practitioner IBP Grounding (${Object.keys(IBP_RESEARCH_NOTES || {}).length} Primers)</summary>
+            <summary>Planning research and references</summary>
             <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
               ${Object.values(IBP_RESEARCH_NOTES || {}).map((n) => `<div class="ibp-research-card"><strong>${escapeHtml(n.shortTitle)} <span class="mp-label-sub">(${escapeHtml(n.citation)})</span></strong><span>${escapeHtml(n.summary)} <strong>Practice:</strong> ${escapeHtml(n.implication)}</span></div>`).join('')}
             </div>
@@ -207,28 +408,27 @@ export function renderBoardroomReview(
         </div>
       </div>
 
-      <section class="card" style="display:flex;flex-direction:column;gap:12px" aria-label="LinkedIn Score Card Studio">
-        <div class="card-head" style="margin-bottom:0;flex-wrap:wrap;gap:10px">
-          <div>
-            <h2 class="card-title">LinkedIn Score Card Studio</h2>
-            <p class="card-subtitle">Rendered locally at native 1200×675 PNG resolution — zero uploads, zero external fonts. Click card to toggle 1:1 zoom.</p>
-          </div>
+      </details>
+      <details class="fold" id="review-card"${cardOpen ? ' open' : ''}>
+        <summary>Download a scorecard</summary>
+        <div class="card-head">
+          <p class="card-subtitle">1200 × 675 PNG · Created on this device</p>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <div class="preset-row" role="group" aria-label="Score card theme">
               <button type="button" class="pill-btn ${cardTheme === 'light' ? 'is-active' : ''}" data-card-theme="light" aria-pressed="${cardTheme === 'light'}">Light</button>
               <button type="button" class="pill-btn ${cardTheme === 'dark' ? 'is-active' : ''}" data-card-theme="dark" aria-pressed="${cardTheme === 'dark'}">Dark</button>
             </div>
             <button type="button" class="btn btn-sm" id="rev-zoom-card" aria-pressed="false">Zoom 1:1</button>
-            <button type="button" class="btn btn-primary" id="rev-download">${iconSvg('download', 16)} Download LinkedIn Card PNG</button>
+            <button type="button" class="btn btn-primary" id="rev-download">${iconSvg('download', 16)} Download PNG</button>
           </div>
         </div>
         <canvas id="scorecard-canvas" class="scorecard-canvas" width="1200" height="675" style="max-width:860px;margin:0 auto;cursor:zoom-in" aria-label="1200 by 675 LinkedIn score card preview"></canvas>
-      </section>
+      </details>
     </div>
 
     <div class="card">
       <div class="card-head">
-        <h2 class="card-title">${iconSvg('trending', 17)} Vintage Sailing FVA vs. Late-Churn &amp; Family Accountability</h2>
+        <h2 class="card-title">${iconSvg('trending', 17)} Forecast value and the cost of late changes</h2>
         <span class="badge badge-neutral">On-target decisions: ${formatPct(r.realizedPct, 0)}</span>
       </div>
       <div id="rev-vintage-chart"></div>
@@ -247,7 +447,7 @@ export function renderBoardroomReview(
 
     <div class="card">
       <div class="card-head" style="flex-wrap:wrap;gap:8px">
-        <h2 class="card-title">${iconSvg('layers', 17)} Closed-Loop Decision Post-Mortem (DEC-01..12)</h2>
+        <h2 class="card-title">${iconSvg('layers', 17)} Monthly decision log</h2>
         <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
           <span class="badge badge-neutral">${r.decisionLog.length} logged cycles${canInspect ? ' · Click any row to inspect month recap' : ''}</span>
           <button type="button" class="btn btn-sm" id="rev-export-csv" title="Download DEC-01..12 post-mortem table as CSV">${iconSvg('download', 14)} Export CSV</button>
@@ -261,7 +461,7 @@ export function renderBoardroomReview(
             ${r.decisionLog.map((row, idx) => {
               const mIdx = Number.isInteger(row.monthIdx) ? row.monthIdx : idx;
               const rowAttrs = canInspect ? ` class="is-clickable-row" data-inspect-month="${mIdx}" tabindex="0" title="Click or press Enter to inspect ${escapeHtml(row.month)} closing breakdown"` : '';
-              return `<tr${rowAttrs}><td><strong>${escapeHtml(row.id)}</strong></td><td>${escapeHtml(row.month)}</td><td title="${escapeHtml(MODEL_CATALOG?.[row.modelId]?.name || row.modelId)}">${escapeHtml(humanizeModelId(row.modelId))}</td><td>${Math.round(row.salesWeightPct)}%</td><td>${row.autoDebias ? 'On' : 'Off'}</td><td>${formatCompactEur(row.projectedEbtEur, 2)}</td><td>${formatCompactEur(row.realizedEbtEur, 2)}</td><td>${formatSignedEur(row.deltaEbtEur)}</td><td>${formatPct(row.realizedFillPct, 1)}</td><td><span class="badge ${STATUS_BADGE[row.status] || 'badge-neutral'}">${escapeHtml(row.status.replace('_', ' '))}</span></td><td style="text-align:left">${buildDriverChipsHtml(row, gameState.monthResults?.[mIdx]?.attribution)}</td><td style="white-space:normal;min-width:200px;text-align:left;color:var(--ink-secondary)">${escapeHtml(row.note)}</td></tr>`;
+              return `<tr${rowAttrs}><td><strong>${escapeHtml(row.id)}</strong></td><td>${escapeHtml(row.month)}</td><td title="${escapeHtml(MODEL_CATALOG?.[row.modelId]?.name || row.modelId)}">${escapeHtml(humanizeModelId(row.modelId))}</td><td>${Math.round(row.salesWeightPct)}%</td><td>${row.autoDebias ? 'On' : 'Off'}</td><td>${formatCompactEur(row.projectedEbtEur, 2)}</td><td>${formatCompactEur(row.realizedEbtEur, 2)}</td><td>${formatSignedEur(row.deltaEbtEur)}</td><td>${formatPct(row.realizedFillPct, 1)}</td><td>${statusBadge(row.status)}</td><td style="text-align:left">${buildDriverChipsHtml(row, gameState.monthResults?.[mIdx]?.attribution)}</td><td style="white-space:normal;min-width:200px;text-align:left;color:var(--ink-secondary)">${escapeHtml(row.note)}</td></tr>`;
             }).join('')}
           </tbody>
         </table>
@@ -272,7 +472,8 @@ export function renderBoardroomReview(
   renderVintageFvaChart(container.querySelector('#rev-vintage-chart'), vs);
   syncReviewMpPodium(container, {
     mpRoom, mpSelfId, botSummary: r.bot, mpIsHost, onMpRematch, onMpOpenRoom,
-    rpSummary, rpSelfSeatIds, onRpRematch, domainId: gameState.domainId, labelPack: effPack,
+    rpSummary, rpSelfSeatIds, onRpRematch, labelPack: effPack,
+    rpReplayOppositeLabel, onRpReplayOpposite, rpSameSeedComparison,
   });
 
   const canvas = container.querySelector('#scorecard-canvas');
@@ -318,13 +519,15 @@ export function renderBoardroomReview(
   });
   container.querySelector('#rp-review-room-btn')?.addEventListener('click', () => onMpOpenRoom?.());
   container.querySelector('#rp-review-exit')?.addEventListener('click', () => onRpExit?.());
+  container.querySelector('#rev-menu')?.addEventListener('click', () => onOpenMenu?.());
   container.querySelector('#rev-new-run')?.addEventListener('click', () => (onNewRun || onReplay)?.());
   container.querySelector('#rev-replay')?.addEventListener('click', () => onReplay?.());
   container.querySelector('#rev-switch')?.addEventListener('click', () => onSwitchScenario?.());
   if (canInspect) {
-    container.querySelectorAll('#rev-dec-table [data-inspect-month]').forEach((tr) => {
+    container.querySelectorAll('[data-inspect-month]').forEach((tr) => {
       const openRow = () => onInspectMonth(Number(tr.dataset.inspectMonth));
       tr.addEventListener('click', openRow);
+      if (tr.tagName === 'BUTTON') return;
       tr.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -334,6 +537,6 @@ export function renderBoardroomReview(
     });
   }
   container.querySelectorAll('[data-card-theme]').forEach((btn) => {
-    btn.addEventListener('click', () => onThemeChange(btn.dataset.cardTheme));
+    btn.addEventListener('click', () => onThemeChange?.(btn.dataset.cardTheme));
   });
 }

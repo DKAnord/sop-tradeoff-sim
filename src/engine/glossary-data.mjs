@@ -133,7 +133,7 @@ export const GLOSSARY_TERMS = frz([
 
   // Portfolio & Realism
   mk('tail_cut', 'portfolio', 'SKU Tail Cut', 'Long-Tail SKU Rationalization (80/20 & 90/10)',
-    'The bottom 12–20% of Consumer Goods SKUs (18–30% in 100k-SKU Fashion) contribute tiny sales while driving setups, forecast error noise, and warehouse clutter. Pruning frees capacity and cuts complexity OpEx — with a forward ratchet limiting re-onboarding to +4%/mo at €2.5k/%.',
+    'The bottom 12–20% of Consumer Goods SKUs (18–30% in 100k-SKU Fashion) contribute tiny sales while driving setups, picking costs and warehouse clutter. Pruning frees capacity and cuts complexity OpEx — with a forward ratchet limiting re-onboarding to +4%/mo at €2.5k/%.',
     'Target 12–20% (Consumer Goods) or 18–30% (Fashion) to stay in the Pareto sweet spot without triggering over-pruning or sleeper misses.',
     'Forward ratchet · +4%/mo back'),
   mk('tail_exit_pace', 'portfolio', 'Exit Pace', 'Tail-Cut Exit Pace (-90% / -70% / -60%)',

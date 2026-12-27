@@ -64,7 +64,7 @@ function boot() {
   const glossaryModalHost = document.getElementById('glossary-modal-host');
   const termPopoverHost = document.getElementById('term-popover-host');
   const brandSubEl = document.querySelector('.brand-sub');
-  const DEFAULT_BRAND_SUB = 'Enterprise IBP Control Tower';
+  const DEFAULT_BRAND_SUB = 'Integrated planning';
 
   let hintsOn = readHintsPref();
   applyHintsClass(hintsOn);
@@ -84,7 +84,7 @@ function boot() {
   function syncBrandSub(pack) {
     if (!brandSubEl) return;
     brandSubEl.textContent = pack?.subtitle
-      || (pack?.orgName ? `${pack.orgName} · IBP Control Tower` : DEFAULT_BRAND_SUB);
+      || (pack?.orgName ? `${pack.orgName} · Integrated planning` : DEFAULT_BRAND_SUB);
   }
 
   const hasRoomCodeParam = Boolean(parseMultiplayerUrl(window.location.href).roomCode);
@@ -100,6 +100,7 @@ function boot() {
   let mpController = null;
 
   function syncDepthVisibility() {
+    tabGame.parentElement.hidden = currentMode === 'game' && isLaunchMenuOpen;
     depthSwitch.hidden = currentMode !== 'game' || isLaunchMenuOpen || isGameFinished || isRoleplayActive;
     depthDeep.disabled = isDepthLockedSimple;
     depthDeep.hidden = isDepthLockedSimple;

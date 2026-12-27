@@ -64,12 +64,12 @@ test('Default Ocean Base Load (airChasePct: 0) saves >€14k EBT & >20t CO2e in 
     `Expected >= 20 tCO2e savings vs 6% air, got ${pAir6.projectedMetrics.co2Tonnes - pOcean0.projectedMetrics.co2Tonnes}`,
   );
 
-  // Integrated Role-Play AI logistics also avoids wasteful air in calm Month 1
-  const aiLogCalm = pickAiSiloDecision('logistics', game, { fogActive: false });
+  // The vacant logistics seat avoids air in a calm first month.
+  const aiLogCalm = pickAiSiloDecision('logistics', game);
   assert.equal(aiLogCalm.patch.airChasePct, 0);
 });
 
-test('reconcilePushbackOptions exposes truthful netEnterpriseDeltaEur & pipelineDeltaUnits while preserving cash ebtDeltaEur parity', () => {
+test('Operations alternatives show profit and future ocean deliveries in their own units', () => {
   const game = createIbpGame({ scenarioId: 'balanced_year', seed: 2026 });
   const base = previewMonthPlan(game, getDefaultMonthDecision(game));
   const opts = base.constraints.pushbackOptions;
@@ -86,40 +86,9 @@ test('reconcilePushbackOptions exposes truthful netEnterpriseDeltaEur & pipeline
     assert.equal(opt.practitionerLabel, expectedPractitioner[opt.id]);
     const sel = previewMonthPlan(game, { ...getDefaultMonthDecision(game), opsResponseId: opt.id });
     assert.equal(opt.ebtDeltaEur, sel.projectedMetrics.ebtEur - base.projectedMetrics.ebtEur);
-    assert.ok(Number.isFinite(opt.pipelineDeltaUnits));
-    assert.ok(Number.isFinite(opt.pipeStarveDragEur));
-    assert.ok(Number.isFinite(opt.netEnterpriseDeltaEur));
-    if (opt.id !== 'ration_defer') {
-      assert.equal(opt.isPipelineStarving, false, `${opt.id} must never be flagged isPipelineStarving`);
-      assert.equal(opt.pipeStarveDragEur, 0, `${opt.id} must have 0 pipeStarveDragEur`);
-      assert.ok(opt.pipelineDeltaUnits >= 0, `${opt.id} must not report negative pipelineDeltaUnits`);
-      assert.doesNotMatch(sel.decisionContext.cards.ops_stance.liveContext, /Shortage Triage|starves/i);
-      assert.match(sel.decisionContext.cards.ops_stance.liveContext, new RegExp(`\\+${opt.trustDelta} Trust`));
-    }
-  }
-
-  const ration = opts.find((o) => o.id === 'ration_defer');
-  assert.ok(ration.ebtDeltaEur > 0, '1-month cash mirage is positive in slack Jan');
-  assert.ok(ration.pipelineDeltaUnits < -2_000, `Expected pipelineDeltaUnits < -2000, got ${ration.pipelineDeltaUnits}`);
-  assert.ok(ration.pipeStarveDragEur >= 8_000, `Expected pipeStarveDragEur >= 8000, got ${ration.pipeStarveDragEur}`);
-  assert.equal(ration.isPipelineStarving, true);
-  assert.ok(ration.netEnterpriseDeltaEur < -20_000, `Expected netEnterpriseDeltaEur < -20000, got ${ration.netEnterpriseDeltaEur}`);
-
-  // Non-overhang months (including balanced_year M1, M4, M5, M9) keep ration_defer netEnterpriseDeltaEur < 0
-  let gYear = createIbpGame({ scenarioId: 'balanced_year', seed: 2026 });
-  for (let m = 0; m < 10; m += 1) {
-    const defDec = getDefaultMonthDecision(gYear);
-    const prev = previewMonthPlan(gYear, defDec);
-    const rOpt = prev.constraints.pushbackOptions.find((o) => o.id === 'ration_defer');
-    for (const relId of ['rebalance_smooth', 'overtime_3pl', 'air_nearshore']) {
-      const relOpt = prev.constraints.pushbackOptions.find((o) => o.id === relId);
-      assert.equal(relOpt.isPipelineStarving, false, `M${m + 1} ${relId} false starvation`);
-    }
-    if ([0, 3, 4, 8].includes(m)) {
-      assert.ok(rOpt.netEnterpriseDeltaEur < 0, `Expected ration_defer netEnterpriseDeltaEur < 0 in M${m + 1}, got ${rOpt.netEnterpriseDeltaEur}`);
-      assert.equal(rOpt.isPipelineStarving, true, `Expected ration_defer isPipelineStarving in M${m + 1}`);
-    }
-    gYear = commitIbpMonth(gYear, defDec).game;
+    const inTransit = p => p.constraints.oceanUnits - p.projectedMetrics.exactSameMonthOcean;
+    assert.equal(opt.pipelineDeltaUnits, Math.round(inTransit(sel) - inTransit(base)));
+    assert.equal(opt.fillRateDeltaPp, Number((sel.projectedMetrics.serviceLevelPct - base.projectedMetrics.serviceLevelPct).toFixed(1)));
   }
 
   // Backward-compatible OPS_LABELS on monthResult
@@ -283,7 +252,7 @@ test('forward SKU ratchet & re-onboarding fee keep Zero-Plug PVM exact and expos
   assert.equal(m0Commit.monthResult.missedBreakout.occurred, false);
   assert.deepEqual(
     Object.keys(m0Commit.monthResult.missedBreakout).sort(),
-    ['bonusMarginEur', 'captured', 'capturedUnits', 'cutThresholdPct', 'lockedOutByPriorCut', 'lostUnits', 'missedMarginEur', 'occurred', 'title'],
+    ['bonusMarginEur', 'captured', 'capturedUnits', 'cutThresholdPct', 'lockedOutByPriorCut', 'lostUnits', 'missedMarginEur', 'occurred', 'sleeperMissRiskPct', 'title'],
   );
 
   // Default carries forward committed cut
@@ -313,33 +282,21 @@ test('forward SKU ratchet & re-onboarding fee keep Zero-Plug PVM exact and expos
   assert.equal(m1Commit.game.human.cumReintroFeeEur, 10_000);
 });
 
-test('multi-seed 16% sweet spot beats 0% & 32% while sleeper misses surface exact titles in turn attribution', () => {
+test('Breakout events are reported separately from realized earnings across range policies', () => {
   const seeds = Array.from({ length: 24 }, (_, i) => 2000 + i * 37);
   const runCut = (cutPct) => {
     let ebt = 0;
     let missEur = 0;
     let missCount = 0;
-    let sawMissAttr = false;
     for (const seed of seeds) {
       let g = createIbpGame({ scenarioId: 'balanced_year', seed });
       while (!g.finished) {
         const res = commitIbpMonth(g, { ...getDefaultMonthDecision(g), tailCutPct: cutPct });
         const mb = res.monthResult.missedBreakout;
         if (mb.occurred && !mb.captured) {
-          const pfItems = [...res.monthResult.attribution.positives, ...res.monthResult.attribution.negatives]
-            .filter((item) => item.id === 'portfolio_sku');
-          if (pfItems.length >= 1) {
-            assert.ok(
-              pfItems.some((item) => `${item.title} ${item.detail}`.includes(mb.title)),
-              `Expected sleeper title "${mb.title}" inside portfolio_sku attribution`,
-            );
-            sawMissAttr = true;
-          } else {
-            assert.equal(
-              res.monthResult.attribution.negatives.length, 4,
-              `portfolio_sku missing for missed sleeper in seed ${seed} m${res.monthResult.monthIdx} with <4 negatives`,
-            );
-          }
+          assert.ok(mb.title && mb.missedMarginEur > 0);
+          assert.equal(mb.title, res.game.human.sleeperHits.at(-1).title);
+          assert.equal(res.monthResult.player.ebtEur, Object.values(res.monthResult.actualProfit).reduce((a,b) => a+b));
         }
         g = res.game;
       }
@@ -347,7 +304,7 @@ test('multi-seed 16% sweet spot beats 0% & 32% while sleeper misses surface exac
       missEur += g.human.cumMissedBreakoutEur;
       missCount += g.human.sleeperHits.filter((h) => !h.captured).length;
     }
-    return { avgEbt: ebt / seeds.length, avgNet: (ebt - missEur) / seeds.length, avgMissCount: missCount / seeds.length, sawMissAttr };
+    return { avgEbt: ebt / seeds.length, avgNet: (ebt - missEur) / seeds.length, avgMissCount: missCount / seeds.length };
   };
 
   const s0 = runCut(0);
@@ -359,7 +316,6 @@ test('multi-seed 16% sweet spot beats 0% & 32% while sleeper misses surface exac
   assert.ok(s16.avgNet > s0.avgNet, '16% sweet spot must beat 0% even net of missed sleeper margin');
   assert.ok(s32.avgMissCount > s16.avgMissCount * 2.5, '32% cut must incur far more sleeper misses than 16%');
   assert.ok(s16.avgNet > s32.avgNet + 400_000, '16% sweet spot must crush 32% net of sleeper misses');
-  assert.equal(s32.sawMissAttr, true);
 });
 
 test('v12.0: Fashion Jan (m=5) gate, radar windows (m=3..5) & fence pricing align with Jul gate', () => {

@@ -9,15 +9,20 @@ import { summarizeIbpActor } from '../engine/game-eval.mjs';
 import { rollFreshRunSeed } from '../engine/shocks.mjs';
 import { buildInviteUrl, createMultiplayerClient, parseMultiplayerUrl } from '../engine/mp-client.mjs';
 import { encodeLabelPackHash, loadSavedLabelPack } from '../engine/label-pack.mjs';
+import { formatCountdown } from './format.mjs';
 import { closeMpLobbyModal, renderMpLobbyModal } from './mp-lobby-modal.mjs';
 import { buildMpArenaBarHtml, syncTopbarMpButton } from './mp-hud.mjs';
-import { buildMpStandingsSection } from './month-close-cards.mjs';
+import { buildMpStandingsSection } from './month-close.mjs';
 import { createRoleplayController } from './roleplay-controller.mjs';
+
+function attachStandings(result, mpRoundStandings, mpSelfId) {
+  if (result) Object.assign(result, { mpRoundStandings, mpSelfId });
+}
 
 function patchOpenMonthStandings(cockpit, monthIdx, roundStandings, selfId) {
   const { rootEl, ui } = cockpit.getHandles?.() || {};
   if (!ui) return;
-  const apply = (mr) => { if (mr && mr.monthIdx === monthIdx) { mr.mpRoundStandings = roundStandings; mr.mpSelfId = selfId; } };
+  const apply = mr => { if (mr?.monthIdx === monthIdx) attachStandings(mr, roundStandings, selfId); };
   (ui.game.monthResults || []).forEach(apply);
   apply(ui.lastMonthResult);
   const activeIdx = Number.isInteger(ui.inspectMonthIdx) ? ui.inspectMonthIdx : ui.lastMonthResult?.monthIdx;
@@ -31,17 +36,15 @@ function patchOpenMonthStandings(cockpit, monthIdx, roundStandings, selfId) {
   else modalEl.querySelector('.mc-winner-ribbon')?.insertAdjacentHTML('afterend', html);
 }
 
-const formatTimerText = (secRaw) => {
-  const sec = Math.max(0, Math.ceil(Number(secRaw) || 0));
-  return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
-};
-
 const formatDriverSummary = (drv) => (!drv ? '' : (typeof drv === 'object' ? `${drv.lever || 'Driver'}: ${drv.title || ''}`.trim().slice(0, 140) : String(drv).slice(0, 140)));
 
-function enrichMonthResultBot(res) {
-  if (!res?.monthResult?.bot || !res?.game?.bot) return;
+function prepareCompetitionTurn(game, decision) {
+  const res = commitIbpMonth(game, decision);
   const botAct = summarizeIbpActor(res.game.bot, res.game.domainId || 'consumer_goods');
-  res.monthResult.bot = { ...res.monthResult.bot, monthEbtEur: res.monthResult.bot.ebtEur, cumEbtEur: botAct.ebtEur, balancedScore: botAct.balancedScore };
+  const bot = res.monthResult.bot;
+  const standings = { monthEbtEur: bot.ebtEur, cumEbtEur: botAct.ebtEur, balancedScore: botAct.balancedScore };
+  res.monthResult.bot = { ...bot, ...standings };
+  return { monthIndex: game.monthIndex, res, decision: { ...decision } };
 }
 
 function buildSubmitSummary(res) {
@@ -137,7 +140,7 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
       if (sec === null) return;
       const pill = typeof document !== 'undefined' ? document.getElementById('mp-timer-pill') : null;
       if (pill) {
-        const fmt = formatTimerText(sec);
+        const fmt = formatCountdown(sec);
         pill.className = `mp-timer-pill tabular${sec <= 10 ? ' is-risk' : sec <= 20 ? ' is-warn' : ''}`;
         pill.textContent = `⏱ ${fmt}`;
         pill.setAttribute('aria-label', `Turn countdown ${fmt}`);
@@ -194,6 +197,11 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
           const me = (res.room.players || []).find((p) => p.playerId === res.playerId);
           const isSync = res.room.config?.matchType === 'roleplay' || res.room.config?.paceMode === 'sync';
           const targetMonth = res.room.phase === 'finished' ? 12 : (isSync ? (Number(res.room.currentMonth) || 0) : (Number(me?.monthIndex) || 0));
+          if (res.room.config?.matchType === 'roleplay' && targetMonth > (res.room.roleHistory?.length ?? 0)) {
+            leaveRoom();
+            window.alert('This relay cannot restore the team’s earlier decisions. Please join at the start of the next round.');
+            return;
+          }
           enterMatchFromRoom(res.room, { targetMonth });
         }
       },
@@ -265,28 +273,14 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
       const st = mpClient.getState();
       if (room?.config?.paceMode === 'race') { patchOpenMonthStandings(cockpit, monthIndex, roundStandings, st.playerId); return; }
       autoCommittedMonth = -1; syncTurnTimer();
-      if (pendingSyncTurn && pendingSyncTurn.monthIndex === monthIndex) {
-        const { res, carryProps } = pendingSyncTurn; pendingSyncTurn = null;
-        if (res.monthResult) { res.monthResult.mpRoundStandings = roundStandings; res.monthResult.mpSelfId = st.playerId; }
-        cockpit.applyMpCommittedTurn(res, carryProps, { openModal: true });
-        return;
-      }
+      // A timed reveal can arrive before the player submits. Use their current
+      // draft in that case, with the same carry-over and results as a normal close.
       const info = cockpit.getRunInfo();
-      if (!pendingSyncTurn && !info.finished && info.monthIndex === monthIndex) {
-        const {
-          tailExitPace, npiGate, prepackRatio, customerPolicy, customerPriorities,
-          censoredHistory, blindConsensus, demandRegime, policyMaturity,
-          proactiveOffloadPct, skuClearancePct,
-        } = info.decision;
-        const carryProps = {
-          tailExitPace, npiGate, prepackRatio, customerPolicy, customerPriorities,
-          censoredHistory, blindConsensus, demandRegime, policyMaturity,
-          ...(info.game?.domainId === 'fashion_house' ? { proactiveOffloadPct, skuClearancePct } : {}),
-        };
-        const res = commitIbpMonth(info.game, info.decision); enrichMonthResultBot(res);
-        if (res.monthResult) { res.monthResult.mpRoundStandings = roundStandings; res.monthResult.mpSelfId = st.playerId; }
-        cockpit.applyMpCommittedTurn(res, carryProps, { openModal: true });
-      }
+      if (info.finished || (pendingSyncTurn?.monthIndex ?? info.monthIndex) !== monthIndex) return;
+      const { res, decision } = pendingSyncTurn ?? prepareCompetitionTurn(info.game, info.decision);
+      pendingSyncTurn = null;
+      attachStandings(res.monthResult, roundStandings, st.playerId);
+      cockpit.applyMpCommittedTurn(res, decision);
     },
   });
 
@@ -323,17 +317,17 @@ export function createMpController({ cockpit, openBtnEl, modalHostEl, setAppMode
         },
       };
     },
-    onCommitTurn: (game, decision, carryProps) => {
+    onCommitTurn: (game, decision) => {
       const st = mpClient.getState(), room = st.room;
       if (!inMpMatch || !room || room.phase !== 'playing' || room.config?.matchType === 'roleplay') return false;
-      const m = game.monthIndex, res = commitIbpMonth(game, decision); enrichMonthResultBot(res);
-      const summary = buildSubmitSummary(res);
+      const turn = prepareCompetitionTurn(game, decision);
+      const { monthIndex, res } = turn, summary = buildSubmitSummary(res);
       if (room.config?.paceMode === 'race') {
-        if (res.monthResult) { res.monthResult.mpRoundStandings = buildInitialRaceStandings(room, st.playerId, m, summary); res.monthResult.mpSelfId = st.playerId; }
-        cockpit.applyMpCommittedTurn(res, carryProps, { openModal: true }); mpClient.submitMonth(m, summary); return true;
-      }
-      pendingSyncTurn = { monthIndex: m, res, carryProps }; mpClient.submitMonth(m, summary);
-      if (pendingSyncTurn && pendingSyncTurn.monthIndex === m) cockpit.rerender();
+        attachStandings(res.monthResult, buildInitialRaceStandings(room, st.playerId, monthIndex, summary), st.playerId);
+        cockpit.applyMpCommittedTurn(res, turn.decision);
+      } else pendingSyncTurn = turn;
+      mpClient.submitMonth(monthIndex, summary);
+      if (pendingSyncTurn === turn) cockpit.rerender();
       return true;
     },
   });

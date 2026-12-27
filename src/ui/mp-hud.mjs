@@ -6,7 +6,7 @@
 import { MONTH_NAMES } from '../engine/ibp-cycle.mjs';
 import { FASHION_MONTH_NAMES, isFashionScenario } from '../engine/domain-packs.mjs';
 import { iconSvg } from './icons.mjs';
-import { escapeHtml, formatCompactEur, formatPct, formatSignedEur, formatTons } from './format.mjs';
+import { escapeHtml, formatCountdown, formatCompactEur, formatPct, formatSignedEur, formatTons } from './format.mjs';
 
 const monthNamesForRoom = (room) => (isFashionScenario(room?.config?.scenarioId) ? FASHION_MONTH_NAMES : MONTH_NAMES);
 
@@ -26,7 +26,7 @@ function resolveHumanTrust(p) {
   return (Number(p?.monthIndex) || 0) <= 0 && !p?.finished && !(raw > 0) ? 72 : Math.round(raw || 0);
 }
 
-export function ordinalRank(n) {
+function ordinalRank(n) {
   const m = n % 100;
   if (m >= 11 && m <= 13) return `${n}th`;
   return `${n}${n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th'}`;
@@ -53,11 +53,6 @@ function findPlayerRank(players, selfId) {
   if (!selfId || !Array.isArray(players) || !players.length) return null;
   const idx = rankHumanPlayers(players).findIndex((p) => p.playerId === selfId);
   return idx >= 0 ? idx + 1 : null;
-}
-
-function formatCountdown(secRaw) {
-  const sec = Math.max(0, Math.ceil(Number(secRaw) || 0));
-  return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 }
 
 function formatWaitingNames(waitingPeers) {
@@ -92,7 +87,7 @@ function formatPlayerProgress(p, room) {
   return { text: `Month ${Math.min(12, mDone + 1)} / 12`, cls: 'badge-cobalt' };
 }
 
-export function buildTopbarMpButtonHtml(mpState) {
+function buildTopbarMpButtonHtml(mpState) {
   const room = mpState?.room || null;
   const status = mpState?.status || 'idle';
   const isConnected = Boolean(room || ((status === 'connected' || status === 'reconnecting') && mpState?.roomCode));
@@ -134,7 +129,7 @@ export function buildTopbarMpButtonHtml(mpState) {
     };
   }
   return {
-    html: `${iconSvg('users', 16)} <span>Host / Join Live</span>`,
+    html: `${iconSvg('users', 16)} <span>Live room</span>`,
     className: 'icon-btn mp-open-btn',
     isLive: false,
     ariaLabel: 'Host or join a live multiplayer game',

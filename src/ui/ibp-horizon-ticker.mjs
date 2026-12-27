@@ -1,21 +1,9 @@
-/**
- * ChainCraft — Shared Rolling Horizon Strip, Stage Decision-Context Banner & Sticky Plan Ticker
- * Bridges `decision-context.mjs` situation briefings and academic IBP primers into Executive & Deep modes.
- */
-
-import { MONTH_NAMES } from '../engine/catalog.mjs';
 import { getDomainLogisticsProfile } from '../engine/domain-packs.mjs';
-import { IBP_RESEARCH_NOTES, getResearchNote, buildDecisionContext } from '../engine/decision-context.mjs';
+import { IBP_RESEARCH_NOTES } from '../engine/decision-context.mjs';
 import { iconSvg } from './icons.mjs';
-import { escapeHtml, formatCompactEur, formatCompactUnits, formatPct, formatSignedEur, formatSignedPct, formatTons, formatUnits } from './format.mjs';
+import { escapeHtml, formatEur, formatCompactUnits, formatPct, formatSignedEur, formatSignedPct, formatSignedPp, formatSignedTons, formatTons, formatUnits } from './format.mjs';
 
-export { IBP_RESEARCH_NOTES, getResearchNote, buildDecisionContext };
-
-export function resolveDecisionContext(game, preview = null, decision = null) {
-  return preview?.decisionContext || buildDecisionContext(game, preview, decision);
-}
-
-export function toneBadgeClass(tone) {
+function toneBadgeClass(tone) {
   if (tone === 'good' || tone === 'ok' || tone === 'healthy') return 'badge-good';
   if (tone === 'warn' || tone === 'amber' || tone === 'lean' || tone === 'elevated') return 'badge-warn';
   if (tone === 'risk' || tone === 'red' || tone === 'heavy' || tone === 'high') return 'badge-risk';
@@ -93,7 +81,7 @@ export function buildHorizonContextStripHtml(dctx, { researchOpen = false, inclu
 /**
  * Render collapsible 6-card Academic & Practitioner IBP Research drawer (0px height when closed).
  */
-export function buildResearchGridDrawerHtml(open = false) {
+function buildResearchGridDrawerHtml(open = false) {
   const cards = Object.values(IBP_RESEARCH_NOTES || {}).map((n) => `
     <article class="ibp-research-card">
       <strong>${escapeHtml(n.title || n.shortTitle)}</strong>
@@ -114,67 +102,119 @@ export function buildResearchGridDrawerHtml(open = false) {
 /**
  * Render the selectable "Hold Baseline Schedule — No Flex Spend" bar above the 2x2 tactical ops cards.
  */
-export function buildOpsBaselineBarHtml(dctx, selectedId, attrName = 'data-exec-ops') {
+function buildOpsBaselineBarHtml(dctx, selectedId, attrName = 'data-exec-ops') {
   const base = dctx?.baselineOpsPosture || { label: 'Hold Baseline Schedule — No Flex Spend', detail: 'Execute standard shift & DC plan (€0 flex cost).', isRecommended: false };
   const isBase = !selectedId;
   const recBadge = base.isRecommended ? '<span class="badge badge-cobalt">Recommended · €0 flex cost</span>' : '<span class="badge badge-neutral">€0 flex cost</span>';
   return `<button type="button" class="ops-baseline-bar ${isBase ? 'is-selected' : ''}" ${attrName}="" aria-pressed="${isBase}" title="${escapeHtml(base.detail || '')}"><span>${escapeHtml(base.label || 'Hold Baseline Schedule — No Flex Spend')}</span><span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${recBadge}${isBase ? '<span class="badge badge-good">On</span>' : ''}</span></button>`;
 }
 
-export function buildExecOpsSectionHtml(constraints, dctx, selectedId, buildOpsImpactChips) {
+export function buildExecOpsSectionHtml(constraints, dctx, selectedId) {
   const capPeak = Math.max(constraints.peakHubUtilPct || 0, constraints.factoryUtilPct || 0);
   const isRed = capPeak >= 98;
   const cardsHtml = (constraints.pushbackOptions || []).map((opt) => {
     const isSel = opt.id === selectedId, heading = opt.practitionerLabel || opt.label;
-    return `<button type="button" class="ops-card ${isSel ? 'is-selected' : ''} ${isRed && !isSel ? 'is-alert' : ''}" data-exec-ops="${escapeHtml(opt.id)}" aria-pressed="${isSel}" title="${escapeHtml(opt.summary || '')}"><div class="lever-top"><strong style="font-size:0.8rem">${escapeHtml(heading)}</strong>${isSel ? '<span class="badge badge-good">On</span>' : ''}</div><div class="ops-impacts">${buildOpsImpactChips(opt)}</div></button>`;
+    return `<button type="button" class="ops-card ${isSel ? 'is-selected' : ''} ${isRed && !isSel ? 'is-alert' : ''}" data-exec-ops="${escapeHtml(opt.id)}" aria-pressed="${isSel}" title="${escapeHtml(opt.summary || '')}"><div class="lever-top"><strong style="font-size:0.8rem">${escapeHtml(heading)}</strong>${isSel ? '<span class="badge badge-good">On</span>' : ''}</div><div class="ops-impacts">${[
+      `Profit ${formatSignedEur(opt.ebtDeltaEur)}`,
+      `In transit ${opt.pipelineDeltaUnits > 0 ? '+' : ''}${formatCompactUnits(opt.pipelineDeltaUnits)} units`,
+      `Hub ${formatPct(opt.hubPeakAfterPct, 0)}`,
+      `Fill ${formatSignedPp(opt.fillRateDeltaPp)}`,
+      formatSignedTons(opt.co2DeltaTonnes),
+    ].map(txt => `<span class="ops-impact-chip">${escapeHtml(txt)}</span>`).join('')}</div></button>`;
   }).join('');
   return `${buildOpsBaselineBarHtml(dctx, selectedId, 'data-exec-ops')}<div class="ops-cards-grid">${cardsHtml}</div>`;
 }
 
 export function buildSimpleCockpitGridHtml({ decision, mName, mdBtns, turnLocked, showResearch, domainId = 'consumer_goods' }) {
-  const isFashion = domainId === 'fashion_house';
-  const lp = getDomainLogisticsProfile(domainId);
-  const airPlainHint = isFashion
-    ? 'Hold 0% Air when sellable cover is &ge;9.5w with zero stockouts; air emits ~16&times; more CO₂e than ocean.'
-    : 'Hold 0% Air when stock cover is &ge;4w with zero stockouts; air emits ~20&times; more CO₂e than ocean.';
-  const mdPlainHint = isFashion
-    ? 'Hold List Price inside ~8–14w cover; clear timely ahead of Jan / Jul gates so season step-out cover does not explode.'
-    : 'Hold List Price unless excess stock threatens the 22k clearance-gate cap.';
-  return `
-    <div class="exec-cockpit-grid">
-      <div class="exec-controls-grid">
-        <div class="card">
-          <div class="card-head"><h2 class="card-title">${iconSvg('users', 16)} 1. Demand Review: Stat ↔ Sales Consensus ${termBtn('demand_consensus', 'Demand Consensus')}</h2><span class="badge badge-neutral" id="exec-trust-pill">Trust —</span></div>
-          <div class="lever-item">
-            <div class="lever-top"><label class="lever-label" for="exec-sales-weight">Weight on Sales Proposal</label><span class="lever-val tabular" id="exec-sales-val">—</span></div>
-            <input id="exec-sales-weight" type="range" min="0" max="100" step="5" value="${Math.round(decision.salesWeightPct)}" />
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span class="badge badge-good" id="exec-bias-pill">Bias 0.0%</span><label class="checkbox-hit" for="exec-autodebias"><input id="exec-autodebias" type="checkbox" ${decision.autoDebias ? 'checked' : ''} /><span>Auto-Debias</span></label></div>
-            <p class="plain-hint">Blend 35–45% Sales with Auto-Debias ON to keep real signals and trim chronic optimism.</p>
-            <p class="lever-context-line" id="exec-demand-ctx"></p>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-head"><h2 class="card-title">${iconSvg('plane', 16)} 2. Mode Split: Ocean Base vs. Air-Bridge Surge ${termBtn('air_bridge', 'Air-Bridge Surge')}</h2><span class="badge badge-neutral" id="exec-air-badge">€${lp.airFreightEur.toFixed(2)}/u · ${lp.airKgCo2ePerUnit.toFixed(1)} kg</span></div>
-          <div class="lever-item">
-            <div class="lever-top"><label class="lever-label" for="exec-air-chase">Air-Bridge Surge Share</label><span class="lever-val tabular" id="exec-air-val">—</span></div>
-            <input id="exec-air-chase" type="range" min="0" max="40" step="1" value="${Math.round(decision.airChasePct)}" />
-            <p class="plain-hint">${airPlainHint}</p>
-            <p class="lever-context-line" id="exec-air-note">—</p>
-          </div>
-        </div>
-        <div class="card" style="grid-column:1 / -1"><div class="card-head"><h2 class="card-title">${iconSvg('shield', 16)} 3. Supply &amp; Capacity Stance ${termBtn('ops_stance', 'Supply & Capacity Stance')}</h2><span class="badge badge-good" id="exec-ops-badge">Balanced</span></div><p class="plain-hint" style="margin:-4px 0 8px">Keep Baseline (€0 flex) in calm months; pre-build before peaks or approve OT/3PL when utilization hits &ge;95%.</p><div id="exec-ops-wrap"></div></div>
-        <div class="card" style="grid-column:1 / -1"><div class="card-head"><h2 class="card-title">${iconSvg('dollar', 16)} 4. Demand Shaping &amp; Price / Markdown ${termBtn('markdown_pricing', 'Price / Markdown')}</h2><span class="badge badge-neutral" id="exec-wos-badge">End Cover —</span></div><p class="plain-hint" style="margin:-4px 0 8px">${mdPlainHint}</p><div class="seg-group" role="group" aria-label="Demand shaping and markdown stance">${mdBtns}</div></div>
+  const fashion = domainId === 'fashion_house';
+  return `<div class="exec-cockpit-grid">
+    <section class="exec-controls-grid" aria-label="Decisions">
+      <div class="forecast-input">
+        <div class="lever-top"><div><label for="exec-sales-weight">Weight on the sales forecast</label> ${termBtn('demand_consensus', 'Demand consensus')}</div>
+          <output id="exec-sales-val" for="exec-sales-weight"></output></div>
+        <p id="exec-demand-ctx"></p>
+        <input id="exec-sales-weight" type="range" min="0" max="100" step="5" value="${Math.round(decision.salesWeightPct)}" />
+        <div class="lever-top forecast-ends"><span id="stat-forecast"></span><span id="sales-forecast"></span></div>
+        <p class="plain-hint">Move right to give the sales team’s estimate more weight in the demand plan.</p>
       </div>
-      <aside class="exec-rail">
-        <div class="card"><div class="card-head"><h2 class="card-title">${iconSvg('network', 16)} Mini Supply Network</h2><span class="badge badge-neutral" id="exec-budget-badge">—</span></div><div id="exec-mini-graph"></div></div>
-        <div class="card">
-          <div class="card-head"><h2 class="card-title">${iconSvg('trophy', 16)} Live Scoreboard</h2><span class="badge badge-cobalt">You vs. OR Bot</span></div>
-          <div class="scoreboard-row" style="background:transparent;border:none;padding:2px 8px;font-weight:700;color:var(--ink-muted)"><span>Metric</span><span>You</span><span>OR Bot</span></div>
-          <div class="scoreboard-list" id="exec-scoreboard"></div>
-          <button type="button" class="btn btn-primary btn-lg" id="exec-commit" style="width:100%"${turnLocked ? ' disabled' : ''}>${turnLocked ? '✓ Locked In — Waiting for Peers...' : `Commit ${mName} ${iconSvg('arrowRight', 17)}`}</button>
+      ${fashion ? '<div id="fashion-exec-host"></div>' : ''}
+      <details class="fold" id="more-decisions"${fashion ? '' : ' open'}>
+        <summary>${fashion ? 'Other decisions' : 'Supply and pricing'}<small id="decision-summary"></small></summary>
+        <div class="plan-row">
+          <label class="checkbox-hit" for="exec-autodebias"><input id="exec-autodebias" type="checkbox" ${decision.autoDebias ? 'checked' : ''} />Adjust for sales bias</label>
+          <div><span id="exec-bias-pill"></span><span class="badge" id="exec-trust-pill"></span></div>
         </div>
-      </aside>
-    </div>${buildResearchGridDrawerHtml(showResearch)}`;
+        <div class="decision-block">
+          <div class="lever-top"><div><label for="exec-air-chase">Air freight</label> ${termBtn('air_bridge', 'Air freight')}</div><span id="exec-air-val"></span></div>
+          <input id="exec-air-chase" type="range" min="0" max="40" step="1" value="${Math.round(decision.airChasePct)}" />
+          <span id="exec-air-badge"></span><p id="exec-air-note"></p>
+        </div>
+        <div class="decision-block">
+          <div class="lever-top"><h2>Capacity ${termBtn('ops_stance', 'Capacity')}</h2><span id="exec-ops-badge"></span></div>
+          <div id="exec-ops-wrap"></div>
+        </div>
+        <div class="decision-block">
+          <div class="lever-top"><h2>Pricing ${termBtn('markdown_pricing', 'Pricing')}</h2><span id="exec-wos-badge"></span></div>
+          <div class="seg-group" role="group" aria-label="Pricing">${mdBtns}</div>
+        </div>
+      </details>
+    </section>
+    <aside class="projection" aria-label="Projected result">
+      <h2 class="eyebrow">Projected profit before tax</h2>
+      <output id="plan-profit" class="plan-amount" aria-live="polite"></output>
+      <p id="plan-budget"></p>
+      <dl id="plan-measures"></dl>
+      <p id="plan-warning"></p>
+      <button type="button" class="btn btn-primary" id="exec-commit"${turnLocked ? ' disabled' : ''}>${turnLocked ? 'Locked · Waiting for others' : `Close ${escapeHtml(mName)} ${iconSvg('arrowRight', 18)}`}</button>
+    </aside>
+  </div>
+  <details class="fold plan-analysis"${showResearch ? ' open' : ''}>
+    <summary>Outlook and supply network</summary>
+    <div id="exec-horizon-host"></div>
+    ${buildResearchGridDrawerHtml(showResearch)}
+    <div id="exec-mini-graph"></div>
+  </details>
+  <details class="fold plan-analysis">
+    <summary>Compare with the computer plan <span id="exec-budget-badge"></span></summary>
+    <div class="scoreboard-row"><span>Measure</span><span>Your plan</span><span>Computer</span></div>
+    <div class="scoreboard-list" id="exec-scoreboard"></div>
+  </details>`;
+}
+
+function patchProjection(root, preview, dctx, decision, setText) {
+  const { projectedMetrics, constraints, bridge, consensus, salesInputs } = preview;
+  const flow = preview.fashionTelemetry?.fashionFlow;
+  const gap = bridge.gapToBudgetEur;
+  const stat = salesInputs.totalStatUnits, sales = salesInputs.totalSalesUnits;
+  const delta = salesInputs.aggregateDeltaPct;
+  setText('#stat-forecast', `Statistical · ${formatUnits(stat)}`);
+  setText('#sales-forecast', `Sales · ${formatUnits(sales)}`);
+  const familyOverride = Object.keys(decision.familyWeights || {}).length > 0;
+  setText('#exec-demand-ctx', (delta === 0 ? 'Sales and the statistical forecast agree.'
+    : `Sales expects ${formatPct(Math.abs(delta), 1)} ${delta > 0 ? 'more' : 'less'} demand than the statistical forecast.`)
+    + (familyOverride ? ' Detailed weights override this setting for some families.' : ''));
+  setText('#plan-profit', formatEur(projectedMetrics.ebtEur));
+  setText('#plan-budget', gap === 0 ? 'On budget' : `${formatEur(Math.abs(gap))} ${gap > 0 ? 'above' : 'below'} budget`);
+  const data = [
+    ['Demand', `${formatUnits(consensus.totalConsensusUnits)} units`],
+    ...(flow ? [['Automated hub load', formatPct(flow.autoWaveUtilPct, 1)], ['Overflow handling', formatEur(flow.manualOverflowCostEur)]]
+      : [['Peak hub load', formatPct(constraints.peakHubUtilPct, 1)]]),
+    ['Stock cover', `${fmtWos(dctx.situation.projectedEndWosWeeks)} weeks`],
+    ['Service level', formatPct(projectedMetrics.serviceLevelPct, 1)],
+  ];
+  root.querySelector('#plan-measures').innerHTML = data.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('');
+  const warnings = [];
+  if (flow?.reactiveOverflowUnits > 0) warnings.push(`${formatUnits(flow.reactiveOverflowUnits)} units exceed automated capacity and need extra handling.`);
+  else if (constraints.peakHubUtilPct >= 100) warnings.push('The distribution network has reached its handling capacity.');
+  if (flow?.manualSpaceUtilPct > 100) warnings.push('The manual hub is over its storage limit.');
+  const top = preview.multiConstraints?.topBottleneck;
+  if (top?.isBinding) warnings.push(`${top.shortLabel || top.label} is at ${formatPct(top.utilPct, 0)} of capacity.`);
+  if (projectedMetrics.co2Tonnes > getDomainLogisticsProfile(dctx.domainId).carbonCorridorCapTonnes) warnings.push('Freight emissions exceed the monthly limit.');
+  setText('#plan-warning', warnings.join(' '));
+  const pricing = { hold: 'Full price', targeted: '15% off', clearance: '30% off' };
+  const ops = constraints.pushbackOptions.find(o => o.id === decision.opsResponseId);
+  setText('#decision-summary', [decision.autoDebias && 'Bias adjusted', `${decision.airChasePct}% air`,
+    ops?.practitionerLabel || ops?.label || 'Standard capacity', pricing[decision.markdownAction]].filter(Boolean).join(' · '));
 }
 
 /**
@@ -188,10 +228,11 @@ export function patchExecContextIndicators(rootEl, decision, preview, dctx) {
   const safNote = isSaf ? ` · SAF ${Math.round((airScale - 1) * 100)}% air CO₂e` : '';
   const airPct = Math.round(decision.airChasePct);
 
-  setText('#exec-sales-val', `${Math.round(decision.salesWeightPct)}% Sales (${formatUnits(cons.totalConsensusUnits)} u)`);
+  patchProjection(rootEl, preview, dctx, decision, setText);
+  setText('#exec-sales-val', `${Math.round(decision.salesWeightPct)}%`);
+  rootEl.querySelector('#exec-sales-weight').style.setProperty?.('--weight', `${decision.salesWeightPct}%`);
   setText('#exec-trust-pill', `Trust ${Math.round(cons.projectedTrust ?? cons.nextTrust)}/100`);
-  setText('#exec-demand-ctx', dctx.cards?.demand?.liveContext || '', dctx.cards?.demand?.ruleOfThumb || '');
-  setText('#exec-air-val', airPct === 0 && totalAir === 0 ? '0% Ocean Base' : `${airPct}% (${formatUnits(totalAir)} u)`);
+  setText('#exec-air-val', airPct === 0 && totalAir === 0 ? '0% · All ocean' : `${airPct}% (${formatUnits(totalAir)} u)`);
   setText('#exec-air-note', dctx.cards?.air_mode?.liveContext || `CO₂e ${formatTons(c.co2Tonnes, 1)} (${kgPerUnit.toFixed(2)} kg/u)${safNote}.`, `${dctx.cards?.air_mode?.ruleOfThumb || ''} · CO₂e ${formatTons(c.co2Tonnes, 1)} (${kgPerUnit.toFixed(2)} kg/u)${safNote}`.trim());
 
   const co2 = Number(pm.co2Tonnes ?? c.co2Tonnes ?? 0);
@@ -246,10 +287,10 @@ export function patchExecContextIndicators(rootEl, decision, preview, dctx) {
   const gapEl = rootEl.querySelector('#exec-budget-badge');
   if (gapEl) {
     const botGap = Math.round(pm.ebtEur - (preview.botPreview?.ebtEur ?? pm.ebtEur));
-    const toneCls = botGap >= -5_000 && co2 <= 82 ? 'badge-good' : (botGap <= -35_000 || co2 > 110) ? 'badge-risk' : 'badge-warn';
+    const toneCls = botGap >= -5_000 && co2 <= greenCap ? 'badge-good' : (botGap <= -35_000 || co2 > Math.round(greenCap * 1.35)) ? 'badge-risk' : 'badge-warn';
     gapEl.className = `badge ${toneCls}`;
-    gapEl.textContent = `vs OR ${formatSignedEur(botGap)}`;
-    gapEl.title = `Budget ${formatSignedEur(bridge.gapToBudgetEur)} · vs OR Bot ${formatSignedEur(botGap)}`;
+    gapEl.textContent = `${botGap > 0 ? '+' : ''}${formatEur(botGap)}`;
+    gapEl.title = `Budget ${formatSignedEur(bridge.gapToBudgetEur)} · vs computer ${formatSignedEur(botGap)}`;
   }
 
   const byId = new Map((dctx?.markdownEvaluations || []).map((e) => [e.id, e]));
@@ -264,85 +305,4 @@ export function patchExecContextIndicators(rootEl, decision, preview, dctx) {
     btn.title = `${ev.label} · EBT vs Hold: ${deltaTxt} · End Cover ${fmtWos(ev.endWosWeeks)}w${ev.isRecommended ? ' (Recommended)' : ''}`;
     btn.innerHTML = `<span>${escapeHtml(ev.label)}</span><small class="seg-sub tabular" style="color:${deltaCol}">${escapeHtml(subTxt)}</small>`;
   });
-}
-
-function resolveStageCardAndNote(stageNum, dctx) {
-  const cards = dctx?.cards || {}, sit = dctx?.situation || {};
-  if (stageNum === 1) { const c = cards.portfolio || {}; return { badge: c.badge || 'Assortment Governance', tone: c.tone, liveContext: c.liveContext, ruleOfThumb: c.ruleOfThumb, note: getResearchNote(c.noteId || 'whale_curve_portfolio'), extraNote: null }; }
-  if (stageNum === 2) { const c = cards.demand || {}; return { badge: `Statistical Fit · ${c.badge || 'Baseline'}`, tone: c.tone, liveContext: c.liveContext, ruleOfThumb: `Anchor on lowest holdout WAPE before applying commercial judgment. ${c.ruleOfThumb || ''}`.trim(), note: getResearchNote('fva_debiasing'), extraNote: null }; }
-  if (stageNum === 3) { const c = cards.demand || {}; return { badge: c.badge || 'Consensus & FVA', tone: c.tone, liveContext: c.liveContext, ruleOfThumb: c.ruleOfThumb, note: getResearchNote(c.noteId || 'fva_debiasing'), extraNote: null }; }
-  if (stageNum === 4) {
-    const ops = cards.ops_stance || {}, air = cards.air_mode || {};
-    const joinClean = (a, b) => [a, b].filter(Boolean).map((s) => String(s).replace(/\.\s*$/, '')).join(' · ');
-    return {
-      badge: [ops.badge, sit.coverBadge].filter(Boolean).join(' · ') || 'Supply & Mode Stance',
-      tone: ops.tone === 'risk' || air.tone === 'risk' ? 'risk' : (ops.tone || air.tone),
-      liveContext: joinClean(ops.liveContext, air.liveContext),
-      ruleOfThumb: joinClean(ops.ruleOfThumb, air.ruleOfThumb),
-      note: getResearchNote(ops.noteId || 'time_fences_bullwhip'), extraNote: getResearchNote(air.noteId || 'tailored_base_surge'),
-    };
-  }
-  if (stageNum === 5) { const c = cards.customer_cts || {}; return { badge: c.badge || 'Customer CTS & OTIF', tone: c.tone, liveContext: c.liveContext, ruleOfThumb: c.ruleOfThumb, note: getResearchNote(c.noteId || 'cts_otif_allocation'), extraNote: null }; }
-  const fin = sit.financeBrief || {};
-  return {
-    badge: `MBR Reconciliation · ${sit.coverBadge || 'Plan vs. Budget'}`, tone: fin.tone,
-    liveContext: [fin.headline, fin.detail].filter(Boolean).join(' — '),
-    ruleOfThumb: `Verify zero-plug PVM drivers, working capital headroom, and frozen-window churn before committing ${dctx?.monthLabel || 'the month'}.`,
-    note: getResearchNote('decision_centric_ibp'), extraNote: null,
-  };
-}
-
-export function buildStageContextBannerHtml(stageNum, dctx) {
-  const { badge, tone, liveContext, ruleOfThumb, note, extraNote } = resolveStageCardAndNote(stageNum, dctx);
-  const windowCallout = dctx?.situation?.horizon?.windowCallout || '';
-  const extraHtml = extraNote ? ` <span style="display:block;margin-top:4px"><strong>${escapeHtml(extraNote.shortTitle)} (${escapeHtml(extraNote.citation)}):</strong> ${escapeHtml(extraNote.implication)}</span>` : '';
-  return `
-    <section class="ibp-stage-context ${toneSurfaceClass(tone)}" aria-label="Stage ${stageNum} situation, guardrail, and research backing">
-      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px">
-        <div style="display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap"><span class="badge ${toneBadgeClass(tone)}">${escapeHtml(badge)}</span><strong style="font-size:0.83rem;color:var(--ink)">Situation &amp; Guardrail</strong></div>
-        ${windowCallout ? `<span style="font-size:0.8rem;font-weight:620;color:var(--cobalt-ink)">${iconSvg('trending', 13)} ${escapeHtml(windowCallout)}</span>` : ''}
-      </div>
-      ${liveContext ? `<p style="margin:0;color:var(--ink)">${escapeHtml(liveContext)}</p>` : ''}
-      ${ruleOfThumb ? `<p style="margin:0;color:var(--ink-secondary)"><strong>Rule of Thumb:</strong> ${escapeHtml(ruleOfThumb)}</p>` : ''}
-      <details class="ibp-research-drawer">
-        <summary>Research Backing: ${escapeHtml(note.shortTitle)} (${escapeHtml(note.citation)})</summary>
-        <p>${escapeHtml(note.summary)} <strong>Practice:</strong> ${escapeHtml(note.implication)}${extraHtml}</p>
-      </details>
-    </section>`;
-}
-
-function buildTickerItemsInnerHtml(preview, dctx) {
-  const pm = preview.projectedMetrics || {}, bridge = preview.bridge || {}, topBtl = preview.multiConstraints?.topBottleneck || null;
-  const btlTxt = topBtl ? `${topBtl.shortLabel || topBtl.label} ${Math.round(topBtl.utilPct)}% (€${Number(topBtl.shadowPriceEur || 0).toFixed(2)}/u)` : 'Balanced';
-  const btlCls = topBtl ? (topBtl.status === 'red' || topBtl.isBinding ? 'badge-risk' : 'badge-warn') : 'badge-good';
-  const gapTxt = formatSignedEur(bridge.gapToBudgetEur ?? 0), gapCls = (bridge.gapToBudgetEur ?? 0) >= -10_000 ? 'badge-good' : 'badge-warn';
-  const endWos = fmtWos(dctx?.situation?.projectedEndWosWeeks), coverCls = toneBadgeClass(dctx?.situation?.coverStatus);
-  const trust = Math.round(preview.consensus?.projectedTrust ?? preview.consensus?.nextTrust ?? 72);
-  return `
-    <span class="ibp-ticker-item tabular"><strong>Plan EBT</strong> ${escapeHtml(formatCompactEur(pm.ebtEur, 2))} <span class="badge ${gapCls}">Budget ${escapeHtml(gapTxt)}</span></span>
-    <span class="ibp-ticker-item tabular"><strong>Fill</strong> ${escapeHtml(formatPct(pm.serviceLevelPct, 1))}</span>
-    <span class="ibp-ticker-item tabular"><strong>Cover</strong> <span class="badge ${coverCls}">${escapeHtml(endWos)}w WOS</span></span>
-    <span class="ibp-ticker-item tabular"><strong>Top Constraint</strong> <span class="badge ${btlCls}">${escapeHtml(btlTxt)}</span></span>
-    <span class="ibp-ticker-item tabular"><strong>Trust</strong> ${trust}/100</span>`;
-}
-
-export function buildStickyStageTickerHtml(game, preview, dctx, stageNum, stages, turnLocked) {
-  const mName = game?.monthNames?.[game.monthIndex] || MONTH_NAMES[game.monthIndex] || 'Month', nextStage = stages?.find((s) => s.num === stageNum + 1);
-  const nextLbl = nextStage ? `Next: ${nextStage.title} →` : 'Next →';
-  const commitLbl = turnLocked ? '✓ Locked In' : `Commit ${mName} →`;
-  const commitCls = stageNum === 6 ? 'btn btn-primary' : 'btn btn-sm btn-cobalt';
-  return `
-    <footer class="ibp-sticky-bar" id="ibp-sticky-bar" aria-label="Live enterprise plan ticker and stage navigation">
-      <div class="ibp-ticker-items" id="ibp-ticker-items">${buildTickerItemsInnerHtml(preview, dctx)}</div>
-      <div class="ibp-sticky-actions">
-        <button type="button" class="btn btn-sm" id="ibp-prev-stage" aria-label="Previous stage"${stageNum <= 1 ? ' hidden disabled' : ''}><span class="lbl-full">← Prev</span><span class="lbl-short" aria-hidden="true">←</span></button>
-        ${stageNum < 6 ? `<button type="button" class="btn btn-sm btn-primary" id="ibp-next-stage"><span class="lbl-full">${escapeHtml(nextLbl)}</span><span class="lbl-short">Next: S${stageNum + 1} →</span></button>` : ''}
-        <button type="button" class="${commitCls}" id="ibp-quick-commit"${turnLocked ? ' disabled' : ''}><span class="lbl-full">${escapeHtml(commitLbl)}</span><span class="lbl-short">${escapeHtml(turnLocked ? '✓ Locked' : 'Commit →')}</span></button>
-      </div>
-    </footer>`;
-}
-
-export function patchStickyStageTicker(rootEl, _game, preview, dctx) {
-  const el = rootEl.querySelector('#ibp-ticker-items');
-  if (el) el.innerHTML = buildTickerItemsInnerHtml(preview, dctx);
 }

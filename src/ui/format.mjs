@@ -1,6 +1,5 @@
 /**
  * ChainCraft — Number, Currency & HTML Escaping Formatters
- * Preserves legacy `fmt*` helpers alongside full-word `format*` exports.
  */
 
 export function escapeHtml(str) {
@@ -51,12 +50,6 @@ export function formatSignedExactEur(val) {
   return `${n > 0 ? '+' : '-'}${formatEur(Math.abs(n), 0)}`;
 }
 
-export function formatResidualEur(val) {
-  const n = Number(val) || 0;
-  if (Math.abs(n) < 0.005) return '€0.00';
-  return formatEur(n, 2);
-}
-
 export function formatUnits(val) {
   return Math.round(Number(val) || 0).toLocaleString('en-US');
 }
@@ -74,40 +67,29 @@ export function formatPct(val, decimals = 1) {
   return `${(Number(val) || 0).toFixed(decimals)}%`;
 }
 
-export function formatSignedPct(val, decimals = 1) {
+function signedFixed(val, decimals, unit) {
   const d = Math.max(0, Math.min(3, Number(decimals) || 0));
   const n = Number(val) || 0;
-  if (Math.abs(n) < 0.5 * Math.pow(10, -d)) return d > 0 ? `0.${'0'.repeat(d)}%` : '0%';
-  return `${n > 0 ? '+' : ''}${n.toFixed(d)}%`;
+  if (Math.abs(n) < 0.5 * 10 ** -d) return (0).toFixed(d) + unit;
+  return (n > 0 ? '+' : '') + n.toFixed(d) + unit;
 }
 
-export function formatSignedPp(val, decimals = 1) {
-  const d = Math.max(0, Math.min(3, Number(decimals) || 0));
-  const n = Number(val) || 0;
-  if (Math.abs(n) < 0.5 * Math.pow(10, -d)) return d > 0 ? `0.${'0'.repeat(d)} pp` : '0 pp';
-  return `${n > 0 ? '+' : ''}${n.toFixed(d)} pp`;
-}
+export const formatSignedPct = (val, decimals = 1) => signedFixed(val, decimals, '%');
+export const formatSignedPp = (val, decimals = 1) => signedFixed(val, decimals, ' pp');
 
-export function formatTons(val, decimals = 0) {
+function tons(val, decimals, signed) {
   const d = Math.max(0, Math.min(3, Number(decimals) || 0));
   const n = Number(val) || 0;
   const fixed = Math.abs(n) < 0.5 * Math.pow(10, -d) ? 0 : n;
-  return `${fixed.toLocaleString('en-US', {
+  const sign = signed && fixed > 0 ? '+' : '';
+  return `${sign}${fixed.toLocaleString('en-US', {
     minimumFractionDigits: d,
     maximumFractionDigits: d,
   })} t`;
 }
 
-export function formatSignedTons(val, decimals = 0) {
-  const d = Math.max(0, Math.min(3, Number(decimals) || 0));
-  const n = Number(val) || 0;
-  if (Math.abs(n) < 0.5 * Math.pow(10, -d)) return d > 0 ? `0.${'0'.repeat(d)} t` : '0 t';
-  const sign = n > 0 ? '+' : '-';
-  return `${sign}${Math.abs(n).toLocaleString('en-US', {
-    minimumFractionDigits: d,
-    maximumFractionDigits: d,
-  })} t`;
-}
+export const formatTons = (val, decimals = 0) => tons(val, decimals, false);
+export const formatSignedTons = (val, decimals = 0) => tons(val, decimals, true);
 
 export function fmtEurM(val, decimals = 2) {
   const d = Math.max(0, Math.min(4, Number(decimals) || 0));
@@ -117,16 +99,10 @@ export function fmtEurM(val, decimals = 2) {
   return `${rounded < 0 ? '-' : ''}€${Math.abs(rounded).toFixed(d)}M`;
 }
 
-export function fmtEurK(val) {
-  return formatCompactEur(val, 2);
+export function formatCountdown(secRaw) {
+  const sec = Math.max(0, Math.ceil(Number(secRaw) || 0));
+  return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 }
 
-export function fmtSignedEurK(val) {
-  return formatSignedEur(val);
-}
-
-export const fmtPct = formatPct;
-export const fmtSignedPct = formatSignedPct;
-export const fmtCo2 = formatTons;
-export const fmtSignedCo2 = formatSignedTons;
-export const fmtUnits = formatUnits;
+const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export const fullMonth = name => months.find(m => m.startsWith(name)) || name;

@@ -3,8 +3,8 @@
  * Models stakeholder inputs with hidden evidence quality, chronic bias,
  * auto-debiasing governance, and Commercial Trust dynamics.
  */
-import { FAMILY_BY_ID, FAMILY_IDS, STAKEHOLDERS } from './catalog.mjs';
-import { getDomainPack, resolveDomainId } from './domain-packs.mjs';
+import { FAMILY_IDS } from './catalog.mjs';
+import { getDomainFamMap, getDomainPack, resolveDomainId } from './domain-packs.mjs';
 import { resolvePackLabel } from './label-pack.mjs';
 import { clamp, createRng, round } from './rng.mjs';
 
@@ -66,35 +66,24 @@ function getShockBias(shock) {
   return { demandLift: 0, kind: 'other' };
 }
 
-/**
- * Generates deterministic stakeholder forecast proposals for a planning cycle.
- */
-export function generateSalesInputs({
-  statByFamily = {},
+// The market and sales team observe related signals. Neither depends on
+// the forecast method the planner chooses later in the meeting.
+export function generateMarketSignals({
   monthIdx = 0,
   scenarioId = 'balanced_year',
   shock = null,
   seed = 2026,
   domainId = null,
-  labelPack = null,
 } = {}) {
   const effectiveDomainId = resolveDomainId({ domainId, scenarioId });
   const isFashion = effectiveDomainId === 'fashion_house';
-  const pack = isFashion ? getDomainPack('fashion_house') : null;
-  const stakeholders = isFashion ? pack.stakeholders : STAKEHOLDERS;
-  const famMap = isFashion ? Object.fromEntries(pack.families.map((f) => [f.id, f])) : FAMILY_BY_ID;
-  const rationales = isFashion ? FASHION_RATIONALES : RATIONALES;
+  const { stakeholders } = getDomainPack(effectiveDomainId);
   const m = ((Math.trunc(monthIdx) % 12) + 12) % 12;
   const comboSeed = (Math.trunc(seed) ^ Math.imul(m + 1, 2654435761) ^ hashString(`${scenarioId}:${shock?.id || ''}`)) >>> 0;
   const rng = createRng(comboSeed);
   const shockInfo = getShockBias(shock);
 
-  const proposals = stakeholders.map((person) => {
-    const family = famMap[person.familyId];
-    const familyName = isFashion
-      ? resolvePackLabel(labelPack, `brands.${person.familyId}`, family.name)
-      : family.name;
-    const statUnits = Math.max(0, Math.round(Number(statByFamily[person.familyId] ?? 0)));
+  return stakeholders.map((person) => {
     const roll = rng();
 
     let evidenceQuality;
@@ -129,13 +118,27 @@ export function generateSalesInputs({
           : round(clamp(-0.5 + (rng() - 0.5) * 2.5 + shockInfo.demandLift * 20, -10, 6), 1);
     }
 
-    const salesUnits = Math.max(0, Math.round(statUnits * (1 + deltaPct / 100)));
+    return { person, evidenceQuality, deltaPct, trueSignalPct };
+  });
+}
+
+/** @param {Parameters<typeof generateMarketSignals>[0] & {statByFamily?: object, salesBaseByFamily?: object, labelPack?: object}} options */
+export function generateSalesInputs(options = {}) {
+  const { statByFamily = {}, salesBaseByFamily = statByFamily, labelPack = null, ...market } = options;
+  const domainId = resolveDomainId(market);
+  const famMap = getDomainFamMap(domainId);
+  const rationales = domainId === 'fashion_house' ? FASHION_RATIONALES : RATIONALES;
+  const proposals = generateMarketSignals(market).map(({ person, evidenceQuality, deltaPct, trueSignalPct }) => {
+    const family = famMap[person.familyId];
+    const statUnits = Math.max(0, Math.round(Number(statByFamily[person.familyId] ?? 0)));
+    const salesBaseUnits = Math.max(0, Math.round(Number(salesBaseByFamily[person.familyId] ?? 0)));
+    const salesUnits = Math.max(0, Math.round(salesBaseUnits * (1 + deltaPct / 100)));
     return {
       stakeholderId: person.id,
       stakeholderName: person.name,
       familyId: person.familyId,
-      familyName,
-      statUnits,
+      familyName: domainId === 'fashion_house' ? resolvePackLabel(labelPack, `brands.${person.familyId}`, family.name) : family.name,
+      statUnits, salesBaseUnits,
       salesUnits,
       deltaPct,
       rationale: rationales[person.id][evidenceQuality],
@@ -163,7 +166,8 @@ function normalizeAuditedSet(auditedIds) {
 }
 
 function debiasProposalUnits(proposal, isAudited) {
-  const { statUnits, deltaPct, historicalBiasPct, historicalFvaPp, evidenceQuality } = proposal;
+  const { deltaPct, historicalBiasPct, historicalFvaPp, evidenceQuality } = proposal;
+  const statUnits = proposal.salesBaseUnits ?? proposal.statUnits;
   if (statUnits <= 0) return 0;
 
   let adjustedDelta = deltaPct;
@@ -210,7 +214,7 @@ export function computeConsensusDemand({
 } = {}) {
   const effectiveDomainId = resolveDomainId({ domainId, scenarioId });
   const isFashion = effectiveDomainId === 'fashion_house';
-  const famMap = isFashion ? Object.fromEntries(getDomainPack('fashion_house').families.map((f) => [f.id, f])) : FAMILY_BY_ID;
+  const famMap = getDomainFamMap(effectiveDomainId);
   const audited = normalizeAuditedSet(auditedIds);
   const byFamily = Object.fromEntries(proposals.map((p) => [p.familyId, p]));
 
@@ -257,7 +261,7 @@ export function computeConsensusDemand({
     const debiasedUnits = debiasProposalUnits(p, isAudited);
     const effectiveSalesUnits = autoDebias ? debiasedUnits : rawSalesUnits;
     const consensusUnits = Math.max(0, Math.round(stat * (1 - wRaw) + effectiveSalesUnits * wRaw));
-    const trueUnits = Math.max(0, stat * (1 + (p.trueSignalPct ?? 0) / 100));
+    const trueUnits = Math.max(0, (p.salesBaseUnits ?? stat) * (1 + (p.trueSignalPct ?? 0) / 100));
 
     consensusByFamily[fid] = consensusUnits;
     debiasedByFamily[fid] = debiasedUnits;
@@ -280,7 +284,7 @@ export function computeConsensusDemand({
       unDebiasedOptimismUnits += consensusUnits - trueUnits;
     }
 
-    const isTouchless = Math.abs(p.deltaPct) <= 6 && (p.historicalFvaPp >= 0 || autoDebias);
+    const isTouchless = Math.abs(rawSalesUnits - stat) <= stat * 0.06 && (p.historicalFvaPp >= 0 || autoDebias);
     if (isTouchless) touchlessFamilies.push(fid);
     else exceptionFamilies.push(fid);
 

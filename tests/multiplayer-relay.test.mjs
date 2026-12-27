@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startLocalRelayServer } from '../relay/local-ws-relay.mjs';
 import { createMultiplayerClient } from '../src/engine/mp-client.mjs';
-import { createLocalRoomEngine } from '../src/engine/mp-local-bus.mjs';
+import { createLocalRoomEngine } from '../src/engine/mp-client.mjs';
 
 function connectClient(wsUrl, roomCode) {
   return new Promise((resolve, reject) => {
@@ -309,13 +309,24 @@ test('4-player Role-Play WebSocket & BroadcastChannel client: seats, wire-level 
   assert.deepEqual((await ops.nextMsg((m) => m.type === 'room_state')).room.roleDrafts, {});
 
   host.send({ type: 'submit_role_turn', monthIndex: 0, seatDecisions: { sales: { patch: { salesWeightPct: 80, autoDebias: false }, rationaleId: 'chase_upside', rationaleText: 'Promo target' } } });
+  // A repeated submit while waiting for the other teams keeps the first lock.
+  host.send({ type: 'submit_role_turn', monthIndex: 0, seatDecisions: { sales: { patch: { salesWeightPct: 0 } } } });
   ops.send({ type: 'submit_role_turn', monthIndex: 0, seatDecisions: { operations: { patch: { opsResponseId: 'ration_defer', pullForwardPct: 0 }, rationaleId: 'guard_cogs' } } });
   const held = await obs.nextMsg((m) => m.type === 'room_state' && m.room.lockedSeats.length === 2);
   assert.deepEqual(held.room.lockedSeats, ['sales', 'operations']);
   assert.deepEqual(held.room.roleDrafts, {});
+  assert.deepEqual(held.room.roleHistory, []);
 
   log.send({ type: 'submit_role_turn', monthIndex: 0, seatDecisions: { logistics: { patch: { airChasePct: 16, hubShiftPct: 6 }, rationaleId: 'bridge_transit' } } });
   const [revH, revObs] = await Promise.all([host.nextMsg((m) => m.type === 'role_month_revealed'), obs.nextMsg((m) => m.type === 'role_month_revealed')]);
+  assert.deepEqual(revH.room.roleHistory, [{
+    fogWasActive: true,
+    patches: {
+      sales: { salesWeightPct: 80, autoDebias: false },
+      operations: { opsResponseId: 'ration_defer', pullForwardPct: 0 },
+      logistics: { airChasePct: 16, hubShiftPct: 6 },
+    },
+  }]);
   assert.equal(revH.fogWasActive && revObs.room.currentMonth === 1 && revH.seatSubmissions.logistics.patch.airChasePct === 16, true);
 
   host.send({ type: 'team_metrics', monthIndex: 0, summary: { cumEbtEur: 164_000, balancedScore: 74, lastCollisionTitle: 'Cost-Saving Boomerang' } });
@@ -331,6 +342,7 @@ test('4-player Role-Play WebSocket & BroadcastChannel client: seats, wire-level 
 
   host.send({ type: 'rematch', hostSecret: 'rp_secret_key', seed: 9090 });
   const remRp = await ops.nextMsg((m) => m.type === 'rematch_started');
+  assert.deepEqual(remRp.room.roleHistory, []);
   assert.equal(remRp.room.currentMonth === 0 && remRp.room.fogActive === true && remRp.room.seats.operations === 'rp_ops_02', true);
 
   // Verify createMultiplayerClient role-play methods over offline BroadcastChannel fallback

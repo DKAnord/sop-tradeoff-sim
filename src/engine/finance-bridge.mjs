@@ -11,69 +11,38 @@ function cleanMoney(v) {
   return Number.isFinite(n) ? Math.round(n) : 0;
 }
 
+const OPS_COSTS = ['lateChurnTaxEur', 'opsResponseCostEur', 'shockFeeEur'];
+const PORTFOLIO_COSTS = [
+  'complexitySavedEur', 'handlingCostDeltaEur', 'reintroSetupFeeEur', 'tailExitWriteOffEur',
+  'policySwitchFeeEur', 'fashionLogDeltaEur', 'pickOvertimeCostEur', 'customerNetBenefitEur',
+];
+
 function normalizePnl(src = {}) {
-  const unitsSold = Math.max(0, cleanMoney(src.unitsSold ?? src.salesUnits ?? 0));
-  const revenueEur = cleanMoney(src.revenueEur);
-  const cogsEur = cleanMoney(src.cogsEur);
-  const freightEur = cleanMoney(src.freightEur);
-  const carbonCostEur = cleanMoney(src.carbonCostEur);
-  const holdingEur = cleanMoney(src.holdingEur);
-  const stockoutPenaltyEur = cleanMoney(src.stockoutPenaltyEur);
-  const liquidationLossEur = cleanMoney(src.liquidationLossEur);
-  const hasSplit = (
-    'lateChurnTaxEur' in src || 'opsResponseCostEur' in src || 'shockFeeEur' in src
-  );
-  const lateChurnTaxEur = hasSplit ? cleanMoney(src.lateChurnTaxEur) : 0;
-  const opsResponseCostEur = hasSplit ? cleanMoney(src.opsResponseCostEur) : 0;
-  const shockFeeEur = hasSplit ? cleanMoney(src.shockFeeEur) : 0;
-  const churnAndOpsEur = hasSplit ? lateChurnTaxEur + opsResponseCostEur + shockFeeEur : cleanMoney(src.churnAndOpsEur);
+  const money = key => cleanMoney(src[key]);
+  const hasSplit = OPS_COSTS.some(key => key in src);
+  const hasPortfolioSplit = PORTFOLIO_COSTS.some(key => key in src);
   const hasPortfolioCts = 'portfolioCtsNetCostEur' in src;
-  const hasPortfolioSplit = (
-    'complexitySavedEur' in src || 'handlingCostDeltaEur' in src || 'reintroSetupFeeEur' in src
-    || 'tailExitWriteOffEur' in src || 'policySwitchFeeEur' in src || 'fashionLogDeltaEur' in src
-    || 'pickOvertimeCostEur' in src || 'customerNetBenefitEur' in src
-  );
-  const complexitySavedEur = hasPortfolioSplit ? cleanMoney(src.complexitySavedEur) : 0;
-  const handlingCostDeltaEur = hasPortfolioSplit ? cleanMoney(src.handlingCostDeltaEur) : 0;
-  const reintroSetupFeeEur = hasPortfolioSplit ? cleanMoney(src.reintroSetupFeeEur) : 0;
-  const tailExitWriteOffEur = hasPortfolioSplit ? cleanMoney(src.tailExitWriteOffEur) : 0;
-  const policySwitchFeeEur = hasPortfolioSplit ? cleanMoney(src.policySwitchFeeEur) : 0;
-  const fashionLogDeltaEur = hasPortfolioSplit ? cleanMoney(src.fashionLogDeltaEur) : 0;
-  const pickOvertimeCostEur = hasPortfolioSplit ? cleanMoney(src.pickOvertimeCostEur) : 0;
-  const customerNetBenefitEur = hasPortfolioSplit ? cleanMoney(src.customerNetBenefitEur) : 0;
-  const portfolioExitNetEur = handlingCostDeltaEur + reintroSetupFeeEur + tailExitWriteOffEur + policySwitchFeeEur - complexitySavedEur;
-  const customerCtsNetEur = pickOvertimeCostEur - customerNetBenefitEur;
+  const unitsSold = Math.max(0, cleanMoney(src.unitsSold ?? src.salesUnits ?? 0));
+  const revenueEur = money('revenueEur');
+  const cogsEur = money('cogsEur'), freightEur = money('freightEur'), carbonCostEur = money('carbonCostEur');
+  const holdingEur = money('holdingEur'), stockoutPenaltyEur = money('stockoutPenaltyEur');
+  const liquidationLossEur = money('liquidationLossEur'), fixedOpexEur = money('fixedOpexEur');
+  const [lateChurnTaxEur, opsResponseCostEur, shockFeeEur] = OPS_COSTS.map(money);
+  const churnAndOpsEur = hasSplit ? lateChurnTaxEur + opsResponseCostEur + shockFeeEur : money('churnAndOpsEur');
+  const portfolioExitNetEur = money('handlingCostDeltaEur') + money('reintroSetupFeeEur')
+    + money('tailExitWriteOffEur') + money('policySwitchFeeEur') - money('complexitySavedEur');
+  const customerCtsNetEur = money('pickOvertimeCostEur') - money('customerNetBenefitEur');
+  const fashionLogDeltaEur = money('fashionLogDeltaEur');
   const portfolioCtsNetCostEur = hasPortfolioSplit
-    ? portfolioExitNetEur + fashionLogDeltaEur + customerCtsNetEur
-    : (hasPortfolioCts ? cleanMoney(src.portfolioCtsNetCostEur) : 0);
-  const fixedOpexEur = cleanMoney(src.fixedOpexEur);
-  const ebtEur =
-    revenueEur - cogsEur - freightEur - carbonCostEur -
-    holdingEur - stockoutPenaltyEur - liquidationLossEur - churnAndOpsEur - portfolioCtsNetCostEur - fixedOpexEur;
+    ? portfolioExitNetEur + fashionLogDeltaEur + customerCtsNetEur : money('portfolioCtsNetCostEur');
+  const ebtEur = revenueEur - cogsEur - freightEur - carbonCostEur - holdingEur
+    - stockoutPenaltyEur - liquidationLossEur - churnAndOpsEur - portfolioCtsNetCostEur - fixedOpexEur;
   const avgAspEur = unitsSold > 0 ? revenueEur / unitsSold : 40;
   return {
-    unitsSold,
-    avgAspEur,
-    revenueEur,
-    cogsEur,
-    freightEur,
-    carbonCostEur,
-    holdingEur,
-    stockoutPenaltyEur,
-    liquidationLossEur,
-    hasSplit,
-    lateChurnTaxEur,
-    opsResponseCostEur,
-    shockFeeEur,
-    churnAndOpsEur,
-    hasPortfolioCts,
-    hasPortfolioSplit,
-    portfolioExitNetEur,
-    fashionLogDeltaEur,
-    customerCtsNetEur,
-    portfolioCtsNetCostEur,
-    fixedOpexEur,
-    ebtEur,
+    unitsSold, avgAspEur, revenueEur, cogsEur, freightEur, carbonCostEur, holdingEur,
+    stockoutPenaltyEur, liquidationLossEur, hasSplit, lateChurnTaxEur, opsResponseCostEur,
+    shockFeeEur, churnAndOpsEur, hasPortfolioCts, hasPortfolioSplit, portfolioExitNetEur,
+    fashionLogDeltaEur, customerCtsNetEur, portfolioCtsNetCostEur, fixedOpexEur, ebtEur,
   };
 }
 
@@ -136,13 +105,7 @@ export function computeZeroPlugBridge({ budgetBaseline = {}, planMetrics = {} } 
 
   for (const d of drivers) {
     runningEur += d.deltaEur;
-    steps.push({
-      id: d.id,
-      label: d.label,
-      deltaEur: d.deltaEur,
-      runningEur,
-      kind: d.deltaEur >= 0 ? 'positive' : 'negative',
-    });
+    steps.push({ ...d, runningEur, kind: d.deltaEur >= 0 ? 'positive' : 'negative' });
   }
 
   steps.push({ id: 'plan', label: 'Plan EBT', deltaEur: p.ebtEur, runningEur: p.ebtEur, kind: 'end' });

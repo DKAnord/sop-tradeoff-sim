@@ -10,7 +10,7 @@ import {
 import { buildDecisionPostMortem } from '../src/engine/ibp-helpers.mjs';
 import { DEFAULT_LEVERS, simulateYear } from '../src/engine/model.mjs';
 import { evaluatePortfolioPolicy } from '../src/engine/portfolio-engine.mjs';
-import { evaluateSandboxAdvanced } from '../src/engine/sandbox-advanced.mjs';
+import { evaluateSandboxAdvanced } from '../src/engine/model.mjs';
 import { SHOCK_DECK } from '../src/engine/shocks.mjs';
 import { evaluateSupplyConstraints } from '../src/engine/supply-network.mjs';
 
@@ -55,7 +55,7 @@ test('ENG-1: Stage 1 Optimal Zone unified to 12–20%, smooth >20% penalty & 1:1
   }
 });
 
-test('ENG-2: Stage 2 effective WAPE & Stage 3 portfolio-scaled proposals keep Consensus inside [Stat, Sales]', () => {
+test('ENG-2: Range changes preserve historical errors and keep consensus between the scaled forecasts', () => {
   const game = createIbpGame({ scenarioId: 'boom_bust_peak', seed: 7712 });
   for (const autoDebias of [false, true]) {
     for (const salesWeightPct of [0, 15, 55, 100]) {
@@ -67,9 +67,7 @@ test('ENG-2: Stage 2 effective WAPE & Stage 3 portfolio-scaled proposals keep Co
         salesWeightPct,
         autoDebias,
       });
-      assert.equal(prev.arena.effectiveWapeDeltaPp, prev.portfolio.wapeDeltaPp);
-      assert.equal(prev.selectedModel.effectiveWapeDeltaPp, prev.portfolio.wapeDeltaPp);
-      assert.ok(prev.selectedModel.effectiveWapePct < prev.selectedModel.wapePct);
+      assert.deepEqual(prev.arena.models.map(m => m.wapePct), game.currentArena.models.map(m => m.wapePct));
 
       for (const p of prev.salesInputs.proposals) {
         const fid = p.familyId;

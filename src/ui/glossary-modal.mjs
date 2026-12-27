@@ -119,7 +119,7 @@ export function renderGlossaryModal(hostEl, {
         <div class="glossary-header">
           <div>
             <span class="badge badge-cobalt">${domainId === 'fashion_house' ? 'Fashion House (Aug–Jul)' : 'Consumer Goods (Jan–Dec)'}</span>
-            <h2 class="card-title" id="gl-modal-title" style="margin-top:4px">${iconSvg('layers', 16)} Plain-English Terms &amp; Timing Guide</h2>
+            <h2 class="card-title" id="gl-modal-title" style="margin-top:4px">${iconSvg('layers', 16)} Planning glossary</h2>
           </div>
           <div class="glossary-header-actions">
             <button type="button" class="btn btn-sm${curHints ? ' is-active' : ''}" data-hints-toggle="1" aria-pressed="${curHints}">

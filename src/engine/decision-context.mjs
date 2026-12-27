@@ -281,7 +281,7 @@ export function buildDecisionContext(game, preview = null, decision = null) {
   const needsAir = availableWosWeeks < coverPol.airNeedAvailWos || effLeadDays >= 44 || pm.stockoutUnits > 0;
   const wastingAir = dec.airChasePct > 0 && !needsAir && availableWosWeeks >= coverPol.airWasteAvailWos && pm.stockoutUnits === 0;
   const selOpt = dec.opsResponseId ? c.pushbackOptions?.find((o) => o.id === dec.opsResponseId) : null;
-  const starving = Boolean(selOpt && selOpt.id === 'ration_defer' && (selOpt.isPipelineStarving || (selOpt.netEnterpriseDeltaEur ?? 0) < 0));
+  const starving = Boolean(selOpt && selOpt.id === 'ration_defer' && selOpt.pipelineDeltaUnits < 0);
   const selTrustDelta = Math.round(selOpt?.trustDelta || 0);
   const selTrustTxt = selTrustDelta >= 0 ? `+${selTrustDelta} Trust` : `${selTrustDelta} Trust`;
   const targEv = markdownEvaluations[1], clearEv = markdownEvaluations[2];
@@ -309,15 +309,15 @@ export function buildDecisionContext(game, preview = null, decision = null) {
       id: 'portfolio', stage: 1, noteId: 'whale_curve_portfolio',
       tone: pf.sweetSpotStatus === 'optimal_zone' ? 'good' : pf.sweetSpotStatus === 'over_pruned' ? 'risk' : 'warn',
       badge: `${pf.activeSkuCount.toLocaleString('en-US')} SKUs · ${pf.sweetSpotStatus === 'optimal_zone' ? 'Pareto Zone' : pf.sweetSpotStatus === 'over_pruned' ? 'Over-Pruned' : 'Unpruned Tail'}`,
-      liveContext: pf.tailCutPct === 0 && (pf.targetTailCutPct || 0) === 0 ? `${baseSkusLabel} active SKUs carry full setup, WAPE noise & pick load (€0 complexity saved, ${pfSleeperRisk.toFixed(1)}% sleeper risk${pfReintroFee > 0 ? `, ${fmtEurShort(pfReintroFee)} re-intro fee` : ''}).`
-        : `${pf.tailCutPct}% active cut (${pf.activeSkuCount.toLocaleString('en-US')} SKUs) saves ${fmtEurShort(pf.complexityCostSavedEur)}/mo & ${pf.wapeDeltaPp.toFixed(2)} pp WAPE${pfExtraSuffix}.`,
+      liveContext: pf.tailCutPct === 0 && (pf.targetTailCutPct || 0) === 0 ? `${baseSkusLabel} active SKUs carry full setup and picking costs (€0 complexity saved, ${pfSleeperRisk.toFixed(1)}% sleeper risk${pfReintroFee > 0 ? `, ${fmtEurShort(pfReintroFee)} re-intro fee` : ''}).`
+        : `${pf.tailCutPct}% active cut (${pf.activeSkuCount.toLocaleString('en-US')} SKUs) saves ${fmtEurShort(pf.complexityCostSavedEur)}/mo${pfExtraSuffix}.`,
       ruleOfThumb: game?.domainId === 'fashion_house'
         ? 'Prune 18–30% long-tail SKUs via 2-Mo (-70%) or 3-Mo (-60%) run-out instead of 1-Mo (-90%) fire sale; max 4%/mo re-onboarding at €2.5k/%.'
         : 'Prune 12–20% long-tail SKUs via 2-Mo (-70%) or 3-Mo (-60%) run-out instead of 1-Mo (-90%) fire sale; max 4%/mo re-onboarding at €2.5k/%.',
     },
     demand: {
       id: 'demand', stage: 3, noteId: 'fva_debiasing', tone: commercialTone,
-      badge: dec.autoDebias ? `${(preview.selectedModel.effectiveWapePct ?? preview.selectedModel.wapePct).toFixed(1)}% WAPE · Debiased` : `Sales ${fmtSignedPct(askDeltaPct, 1)} · Raw Blend`,
+      badge: dec.autoDebias ? `${preview.selectedModel.wapePct.toFixed(1)}% WAPE · Debiased` : `Sales ${fmtSignedPct(askDeltaPct, 1)} · Raw Blend`,
       liveContext: `Sales asks ${fmtSignedPct(askDeltaPct, 1)} vs ${mdlShort} (D2C ${fmtSignedPct(ecom?.deltaPct ?? 0, 1)} high-FVA signal; ${isFashion ? 'Brand VP' : 'Retail VP'} ${fmtSignedPct(vp?.deltaPct ?? 0, 1)} bias${dec.autoDebias ? `, -${fmtK(cons.trimmedUnits)} u trimmed` : ''}).`,
       ruleOfThumb: `Blend 35–45% commercial weight with Auto-Debias ON to capture D2C signal without buying ${vpHistBias} ${vpFamLbl} hype.`,
     },
@@ -335,7 +335,7 @@ export function buildDecisionContext(game, preview = null, decision = null) {
       id: 'ops_stance', stage: 4, noteId: 'time_fences_bullwhip',
       tone: starving || c.pushbackSeverity === 'red' ? 'risk' : (c.pushbackSeverity === 'amber' || rampM1Pct >= 15 ? 'warn' : 'good'),
       badge: selOpt ? (selOpt.practitionerLabel || selOpt.label) : baselineOpsPosture.shortLabel,
-      liveContext: starving ? `Shortage Triage cuts ${fmtK(Math.abs(selOpt.pipelineDeltaUnits || 0))} supply units & erodes ${selTrustTxt} (Net ${fmtEurShort(selOpt.netEnterpriseDeltaEur, true)}).`
+      liveContext: starving ? `Rationing reduces incoming stock by ${fmtK(Math.abs(selOpt.pipelineDeltaUnits))} units. Projected monthly profit changes by ${fmtEurShort(selOpt.ebtDeltaEur, true)}.`
         : selOpt ? `${selOpt.practitionerLabel || selOpt.label} active: ${Math.round(c.basePeakHubUtilPct)}% → ${Math.round(c.peakHubUtilPct)}% peak DC (${selTrustTxt}, ${fmtEurShort(churnTaxEur)} M+0 churn).`
           : baselineOpsPosture.isRecommended ? `Pre-flex peak ${Math.round(c.basePeakHubUtilPct)}% DC / ${Math.round(c.factoryUtilPct)}% Mill (${nextM1Name} ${fmtSignedPct(rampM1Pct)}) — Hold Baseline (€0 flex) optimal.`
             : rampM1Pct >= 15 ? `${nextM1Name} ramps ${fmtSignedPct(rampM1Pct)} (${Math.round(c.basePeakHubUtilPct)}% DC now) — Pre-Build & Rebalance DCs smooths peak before M+0 locks.`
@@ -375,7 +375,7 @@ export function buildDecisionContext(game, preview = null, decision = null) {
     ? Math.round(Number(budgetUnitsRaw))
     : null;
   const demandForecastUnits = Math.round(Number(cons.totalConsensusUnits ?? pm.demandUnits ?? 0));
-  const supplyPlanUnits = Math.round(Number(c.constrainedSupplyUnits ?? win.physicalAvailable ?? 0));
+  const supplyPlanUnits = Math.min(pm.sellableUnits, pm.shippingCapacity);
   const salesTargetUnits = Math.round(Number(preview.salesInputs?.totalSalesUnits ?? demandForecastUnits));
   const fourNumbers = {
     demandForecastUnits,
@@ -399,7 +399,7 @@ export function buildDecisionContext(game, preview = null, decision = null) {
     preSoldDwellWeeks: curObSplit?.preSoldDwellWeeks ?? 1.2,
     soldFromStockEndWosWeeks,
     proactiveVsReactiveNote: ff.proactiveOffloadUnits > 0
-      ? `Proactive offload of ${fmtK(ff.proactiveOffloadUnits)} u saves ${fmtEurShort(ff.proactiveSavingsVsReactiveEur)} vs reactive double-handling.`
+      ? `Proactive offload of ${fmtK(ff.proactiveOffloadUnits)} u ${ff.proactiveSavingsVsReactiveEur < 0 ? 'adds' : 'saves'} ${fmtEurShort(Math.abs(ff.proactiveSavingsVsReactiveEur))} in handling vs no diversion.`
       : ff.reactiveOverflowUnits > 0
         ? `${fmtK(ff.reactiveOverflowUnits)} u reactive overflow at 1.5× handling — pre-stage wholesale waves to cut cost.`
         : 'Automated Hub wave speed stays within budget this month.',

@@ -88,6 +88,9 @@ test('all 4 scenarios play 12 full IBP months cleanly with zero-plug bridge & in
         game = res.game;
       }
 
+      const extra = commitIbpMonth(game, { airChasePct: 40, markdownAction: 'clearance' });
+      assert.equal(extra.game, game);
+      assert.equal(extra.monthResult, null);
       const review = evaluateIbpGame(game);
       assert.ok(VALID_RANKS.has(review.rank), `invalid rank: ${review.rank}`);
       assert.ok(VALID_ARCHETYPES.has(review.archetype), `invalid archetype: ${review.archetype}`);

@@ -2,8 +2,8 @@
  * Vintage Forecast Value-Add (FVA) & Late-Churn tax tracker (zero dependencies).
  * Tracks Lag-1 frozen (16%), Lag-2 slushy (8%), and Lag-3/4 liquid (0%) revisions.
  */
-import { FAMILIES, FAMILY_BY_ID, FAMILY_IDS, MONTH_NAMES } from './catalog.mjs';
-import { getDomainPack } from './domain-packs.mjs';
+import { FAMILY_IDS } from './catalog.mjs';
+import { getAvgUnitCogs, getDomainFamMap, getDomainPack } from './domain-packs.mjs';
 import { computePortfolioValueMetrics, computeProbabilisticScores } from './forecast-metrics.mjs';
 import { round } from './rng.mjs';
 
@@ -13,20 +13,6 @@ export const CHURN_TAX_RATES = Object.freeze({
   lag3: 0,
   lag4: 0,
 });
-
-const AVG_UNIT_COGS = FAMILIES.reduce((sum, f) => sum + f.share * f.cogsEur, 0);
-const FASHION_FAMILIES_BY_ID = Object.freeze(
-  Object.fromEntries(getDomainPack('fashion_house').families.map((f) => [f.id, f])),
-);
-const FASHION_AVG_UNIT_COGS = getDomainPack('fashion_house').families.reduce((sum, f) => sum + f.share * f.cogsEur, 0);
-
-function getDomainFamMap(domainId = 'consumer_goods') {
-  return domainId === 'fashion_house' ? FASHION_FAMILIES_BY_ID : FAMILY_BY_ID;
-}
-
-function getAvgUnitCogs(domainId = 'consumer_goods') {
-  return domainId === 'fashion_house' ? FASHION_AVG_UNIT_COGS : AVG_UNIT_COGS;
-}
 
 function sumFamilies(map) {
   let total = 0;

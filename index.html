@@ -3,19 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect x='2' y='2' width='24' height='24' rx='7' fill='%23E6F4F2' stroke='%230F766E' stroke-width='2'/%3E%3Cpath d='M7 18.5C9.5 13 13 10.5 21 9.5' fill='none' stroke='%230F766E' stroke-width='2.2' stroke-linecap='round'/%3E%3Ccircle cx='13.5' cy='13.2' r='2.6' fill='%232563EB'/%3E%3C/svg%3E" />
-  <meta name="description" content="ChainCraft — Enterprise IBP Control Tower: zero-dependency 6-stage S&amp;OP simulation game, SKU portfolio rationalization, statistical forecast arena, 5-constraint shadow-price tower, customer Cost-to-Serve allocation, zero-plug PVM financial bridge, and Pareto trade-off explorer." />
-  <title>ChainCraft — Enterprise IBP Control Tower</title>
-  <link rel="stylesheet" href="./styles/tokens.css" />
-  <link rel="stylesheet" href="./styles/layout.css" />
-  <link rel="stylesheet" href="./styles/components.css" />
-  <link rel="stylesheet" href="./styles/ibp.css" />
-  <link rel="stylesheet" href="./styles/month-close.css" />
-  <link rel="stylesheet" href="./styles/advanced-ibp.css" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 22'%3E%3Cpath fill='%23772937' d='M0 21 7 1h4L4 21zM7 21l7-20h4l-7 20zM14 21l7-20h4l-7 20z'/%3E%3C/svg%3E" />
+  <meta name="description" content="Explore how commercial, operations and supply decisions affect service and profit in a simulated business." />
+  <title>ChainCraft — Integrated planning</title>
+  <link rel="stylesheet" href="./styles/base.css" />
+  <link rel="stylesheet" href="./styles/cockpit.css" />
   <link rel="stylesheet" href="./styles/multiplayer.css" />
-  <link rel="stylesheet" href="./styles/roleplay.css" />
-  <link rel="stylesheet" href="./styles/cockpit-overhaul.css" />
-  <link rel="stylesheet" href="./styles/glossary.css" />
+  <link rel="stylesheet" href="./styles/editorial.css" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to workspace</a>
@@ -24,38 +18,33 @@
     <div class="topbar-inner">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
-            <rect x="2" y="2" width="24" height="24" rx="7" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="1.6" />
-            <path d="M7 18.5C9.5 13 13 10.5 21 9.5" stroke="var(--primary)" stroke-width="2" stroke-linecap="round" />
-            <path d="M7 20.5H20.5" stroke="var(--cobalt)" stroke-width="1.6" stroke-linecap="round" opacity="0.45" />
-            <circle cx="13.5" cy="13.2" r="2.5" fill="var(--cobalt)" />
-          </svg>
+          <svg width="29" height="25" viewBox="0 0 26 22" fill="currentColor"><path d="M0 21 7 1h4L4 21zM7 21l7-20h4l-7 20zM14 21l7-20h4l-7 20z"/></svg>
         </span>
         <div class="brand-copy">
           <span class="brand-name">ChainCraft</span>
-          <span class="brand-sub">Enterprise IBP Control Tower</span>
+          <span class="brand-sub">Integrated planning</span>
         </div>
       </div>
 
       <div class="topbar-nav-group">
         <nav class="mode-switch" role="tablist" aria-label="Simulation mode">
           <button id="tab-game" class="mode-btn is-active" role="tab" aria-selected="true" aria-controls="game-panel" data-mode="game" type="button">
-            12-Month IBP Game
+            Simulation
           </button>
           <button id="tab-sandbox" class="mode-btn" role="tab" aria-selected="false" aria-controls="sandbox-panel" data-mode="sandbox" type="button">
-            Sandbox Explorable
+            Sandbox
           </button>
         </nav>
 
-        <div id="depth-switch" class="depth-switch" role="group" aria-label="Cockpit depth">
-          <button id="depth-simple" class="depth-btn is-active" type="button" data-depth="simple" aria-pressed="true">Executive (Simple)</button>
-          <button id="depth-deep" class="depth-btn" type="button" data-depth="deep" aria-pressed="false">Deep IBP Workbench</button>
+        <div id="depth-switch" class="depth-switch" role="group" aria-label="Planning view">
+          <button id="depth-simple" class="depth-btn is-active" type="button" data-depth="simple" aria-pressed="true">Executive</button>
+          <button id="depth-deep" class="depth-btn" type="button" data-depth="deep" aria-pressed="false">Detailed</button>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <button id="glossary-open-btn" class="icon-btn" type="button" aria-label="Open plain-English glossary and timing guide" title="Plain-English Terms &amp; Timing Guide (G)"><span>? Terms</span></button>
-        <button id="mp-open-btn" class="icon-btn mp-open-btn" type="button" aria-label="Host or join live multiplayer room" title="Host or Join Live Multiplayer Game"><span>Host / Join Live</span></button>
+        <button id="glossary-open-btn" class="icon-btn" type="button" aria-label="Open plain-English glossary and timing guide" title="Plain-English Terms &amp; Timing Guide (G)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15"/></svg><span>Glossary</span></button>
+        <button id="mp-open-btn" class="icon-btn mp-open-btn" type="button" aria-label="Host or join live multiplayer room" title="Host or Join Live Multiplayer Game"><span>Live room</span></button>
         <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch color theme" title="Toggle Light / Dark (T)">
           <span id="theme-icon" aria-hidden="true"></span>
           <span class="theme-label">Dark</span>
@@ -71,8 +60,8 @@
 
   <footer class="app-footer">
     <div class="footer-inner">
-      <p>Synthetic European IBP baselines: Consumer Goods (€24M · 600k units/yr · 1,200 SKUs) &amp; Multi-Brand Fashion House (FY Aug–Jul · 100k SKUs · 90/10 tail · dual-hub flow). 6-stage closed-loop IBP with SKU Pareto pruning, 5-constraint shadow prices, customer Cost-to-Serve allocation, zero-plug PVM reconciliation, GLEC freight factors (Ocean 0.444 · Air 9.12 kg CO₂e/u), and EU ETS carbon pricing.</p>
-      <p class="footer-meta">100% offline · Zero external dependencies<span class="footer-keys"> · Keys: <kbd>1</kbd> Game, <kbd>2</kbd> Sandbox, <kbd>D</kbd> Depth, <kbd>T</kbd> Theme</span></p>
+      <span>Simulated data · For training and discussion</span>
+      <span class="footer-keys">Shortcuts &nbsp; <kbd>1</kbd> Simulation &nbsp; <kbd>2</kbd> Sandbox &nbsp; <kbd>D</kbd> View &nbsp; <kbd>G</kbd> Glossary &nbsp; <kbd>T</kbd> Theme</span>
     </div>
   </footer>
 

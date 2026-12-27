@@ -5,18 +5,18 @@
 
 import { getDomainPack } from '../engine/domain-packs.mjs';
 import { resolvePackLabel } from '../engine/label-pack.mjs';
-import { fmtEurM, fmtPct, formatSignedEur, formatTons } from './format.mjs';
+import { fmtEurM, formatPct, formatSignedEur, formatTons } from './format.mjs';
 
 const PALETTES = {
   light: {
-    bg: '#F6F8FB', card: '#FFFFFF', subtle: '#F2F5F9', border: '#DCE2EB', ink: '#14181F', muted: '#526071',
-    primary: '#0F766E', primarySoft: '#E6F4F2', cobalt: '#2563EB', cobaltSoft: '#EBF2FE',
-    amber: '#B45309', amberSoft: '#FEF3C7', crimson: '#DC2626', crimsonSoft: '#FEECEC', track: '#E5EAF1',
+    bg: '#f3f1ec', card: '#fdfcf9', subtle: '#f3f1ec', border: '#dbd8d1', ink: '#201f1d', muted: '#67635d',
+    primary: '#772937', primarySoft: '#f6ecec', cobalt: '#3d6270', cobaltSoft: '#ebf0f1',
+    amber: '#924010', amberSoft: '#fbf1e2', crimson: '#ba4130', crimsonSoft: '#fbeee9', track: '#e7e3dc',
   },
   dark: {
-    bg: '#0E1217', card: '#171D26', subtle: '#1C2430', border: '#2A3342', ink: '#F2F4F8', muted: '#96A3B5',
-    primary: '#2DD4BF', primarySoft: 'rgba(45, 212, 191, 0.16)', cobalt: '#60A5FA', cobaltSoft: 'rgba(96, 165, 250, 0.18)',
-    amber: '#FBBF24', amberSoft: 'rgba(251, 191, 36, 0.16)', crimson: '#F87171', crimsonSoft: 'rgba(248, 113, 113, 0.16)', track: '#252F3E',
+    bg: '#191918', card: '#1e1e1d', subtle: '#292826', border: '#44423e', ink: '#f7f5ef', muted: '#bbb7b0',
+    primary: '#f3afb8', primarySoft: '#40272b', cobalt: '#95bfcd', cobaltSoft: '#213238',
+    amber: '#ffc084', amberSoft: '#382b1f', crimson: '#ffa590', crimsonSoft: '#3d2824', track: '#4e4b46',
   },
 };
 
@@ -151,37 +151,27 @@ export function renderScoreCardCanvas(canvas, review, options = {}) {
   ctx.fillStyle = p.bg;
   ctx.fillRect(0, 0, 1200, 675);
   ctx.fillStyle = p.card;
-  drawRoundRect(ctx, 40, 34, 1120, 607, 22);
+  drawRoundRect(ctx, 40, 34, 1120, 607, 8);
   ctx.fill();
   ctx.strokeStyle = p.border;
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Brand mark top-left
-  ctx.fillStyle = p.primarySoft;
-  drawRoundRect(ctx, 80, 64, 44, 44, 12);
-  ctx.fill();
-  ctx.strokeStyle = p.primary;
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(91, 96);
-  ctx.quadraticCurveTo(100, 78, 114, 77);
-  ctx.strokeStyle = p.primary;
-  ctx.lineWidth = 3;
-  ctx.lineCap = 'round';
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(102, 85, 3.8, 0, Math.PI * 2);
-  ctx.fillStyle = p.cobalt;
-  ctx.fill();
-
+  ctx.fillStyle = p.primary;
+  for (const x of [80, 92, 104]) {
+    ctx.beginPath();
+    ctx.moveTo(x, 101);
+    ctx.lineTo(x + 12, 67);
+    ctx.lineTo(x + 19, 67);
+    ctx.lineTo(x + 7, 101);
+    ctx.fill();
+  }
   ctx.fillStyle = p.ink;
-  ctx.font = `700 23px ${font}`;
+  ctx.font = 'bold 27px Georgia, serif';
   ctx.fillText('ChainCraft', 138, 87);
   ctx.fillStyle = p.muted;
   ctx.font = `500 15px ${font}`;
-  ctx.fillText(orgName ? `${orgName} · Enterprise IBP Control Tower · 12-Month Review` : 'Enterprise IBP Control Tower · 12-Month Boardroom Review', 138, 108);
+  ctx.fillText(fitText(ctx, `${orgName || 'Integrated planning'} · Annual review`, 550), 138, 108);
 
   // Scenario + seed pill top-right
   const scenarioText = fitText(ctx, `${review?.scenarioName || 'Scenario'}  ·  Seed ${review?.seed ?? 2026}`, 360);
@@ -236,7 +226,7 @@ export function renderScoreCardCanvas(canvas, review, options = {}) {
   ctx.font = `600 12px ${font}`;
   ctx.fillText('BALANCED SCORE', scoreBoxX + 18, 180);
   const scoreStr = pScore.toFixed(1);
-  const vsStr = `vs ${bScore.toFixed(1)} OR`;
+  const vsStr = `vs ${bScore.toFixed(1)}`;
   ctx.fillStyle = p.ink;
   ctx.font = `800 32px ${font}`;
   const scoreW = ctx.measureText(scoreStr).width;
@@ -261,7 +251,7 @@ export function renderScoreCardCanvas(canvas, review, options = {}) {
     { label: 'Annual EBT', you: fmtEurM(pEbt, 2), or: fmtEurM(bEbt, 2), youVal: pEbt, orVal: bEbt, zeroAnchored: true, min: ebtMin, max: ebtMax },
     { label: 'Peak Working Capital (↓ better)', you: fmtEurM(pWc, 2), or: fmtEurM(bWc, 2), hR: lowerBetterEff(pWc, bWc, 400_000), bR: lowerBetterEff(bWc, pWc, 400_000) },
     {
-      label: 'Fill Rate (Service)', you: fmtPct(m.player.serviceLevelPct), or: fmtPct(m.bot.serviceLevelPct),
+      label: 'Fill Rate (Service)', you: formatPct(m.player.serviceLevelPct), or: formatPct(m.bot.serviceLevelPct),
       hR: Math.max(0.05, Math.min(1, (Number(m.player.serviceLevelPct) || 0) / 100)),
       bR: Math.max(0.05, Math.min(1, (Number(m.bot.serviceLevelPct) || 0) / 100)),
     },
@@ -306,23 +296,23 @@ export function renderScoreCardCanvas(canvas, review, options = {}) {
 
     ctx.fillStyle = b.zeroAnchored && b.orVal < 0 ? p.crimson : p.cobalt;
     ctx.font = `600 13px ${font}`;
-    ctx.fillText(`OR: ${b.or}`, x + barW + 18, y + 43);
+    ctx.fillText(`Ref. ${b.or}`, x + barW + 18, y + 43);
   });
 
   // Coaching quote band
   ctx.fillStyle = p.primarySoft;
-  drawRoundRect(ctx, 80, 512, 1040, 66, 14);
+  drawRoundRect(ctx, 80, 512, 1040, 66, 6);
   ctx.fill();
   ctx.fillStyle = p.ink;
   ctx.font = `600 15.5px ${font}`;
-  const coachText = `Boardroom Note: ${m.coachingQuote}`;
+  const coachText = m.coachingQuote;
   const singleLine = ctx.measureText(coachText).width <= 996;
   wrapText(ctx, coachText, 102, singleLine ? 551 : 539, 996, 22, 2);
 
   // Clean balanced footer with 6-Pillar SKUs & OTIF SLA metadata pill
   ctx.fillStyle = p.muted;
   ctx.font = `600 13.5px ${font}`;
-  ctx.fillText('ChainCraft · Offline 6-Stage IBP', 80, 611);
+  ctx.fillText('ChainCraft · Simulated data', 80, 611);
 
   const slaTxt = m.pSla > 0 ? formatSignedEur(-m.pSla) : '€0';
   const ctsTxt = Math.abs(m.pCtsAdv) >= 500 ? ` · CTS ${formatSignedEur(m.pCtsAdv)}` : '';
@@ -342,12 +332,9 @@ export function renderScoreCardCanvas(canvas, review, options = {}) {
   ctx.textAlign = 'right';
   ctx.fillStyle = p.primary;
   ctx.font = `700 13.5px ${font}`;
-  ctx.fillText(isFashion ? `${pack.fiscalLabel} · You vs. OR Bot` : '€24M EU Baseline · You vs. OR Bot', 1120, 611);
+  ctx.fillText(isFashion ? `${pack.fiscalLabel} · vs. computer plan` : '€24M EU Baseline · vs. computer plan', 1120, 611);
   ctx.textAlign = 'left';
 }
-
-export const renderScoreCard = (canvas, review, cardTheme = 'light') =>
-  renderScoreCardCanvas(canvas, review, { theme: cardTheme });
 
 export function downloadScoreCardPng(canvas, filename = 'chaincraft-scorecard.png') {
   const raw = String(filename || 'season');

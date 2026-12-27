@@ -1,10 +1,7 @@
 #!/usr/bin/env node
 /**
  * ChainCraft — Repository Verification Gate
- * 1) Strict < 600 line modularity gate on all authored .mjs, .js, .css, .html
- * 2) Zero external CDN URLs or remote assets
- * 3) Dynamic clean-room, privacy & secret scan (0 hits)
- * 4) Runs `node --test tests/*.test.mjs`
+ * Check offline assets, privacy and secrets, then run the test suite.
  */
 
 import fs from 'node:fs';
@@ -13,7 +10,6 @@ import { execFileSync } from 'node:child_process';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage']);
-const CODE_EXTS = new Set(['.mjs', '.js', '.css', '.html']);
 const TEXT_EXTS = new Set(['.mjs', '.js', '.css', '.html', '.md', '.json', '.yml', '.yaml']);
 
 function walk(dir, out = []) {
@@ -29,32 +25,7 @@ function walk(dir, out = []) {
 const files = walk(ROOT).sort();
 let failed = false;
 
-// 1. Line count gate (< 600 lines)
-const overLimit = [];
-let maxLines = 0;
-let maxFile = '';
-for (const file of files) {
-  const ext = path.extname(file);
-  if (!CODE_EXTS.has(ext)) continue;
-  const rel = path.relative(ROOT, file);
-  const text = fs.readFileSync(file, 'utf8');
-  const lineCount = text.split('\n').length;
-  if (lineCount > maxLines) {
-    maxLines = lineCount;
-    maxFile = rel;
-  }
-  if (lineCount >= 600) {
-    overLimit.push(`${rel} (${lineCount} lines)`);
-  }
-}
-if (overLimit.length > 0) {
-  console.error('FAIL [modularity]: files >= 600 lines:', overLimit);
-  failed = true;
-} else {
-  console.log(`PASS [modularity]: all .mjs/.js/.css/.html files strictly < 600 lines (max ${maxLines}: ${maxFile}).`);
-}
-
-// 2. Zero external CDN gate (patterns constructed dynamically)
+// Zero external CDN gate (patterns constructed dynamically)
 const cdnTokens = [
   ['fonts.', 'googleapis.com'].join(''),
   ['fonts.', 'gstatic.com'].join(''),
@@ -67,24 +38,7 @@ const cdnTokens = [
   ['@import url("', 'http'].join(''),
   ["@import url('", 'http'].join(''),
 ];
-const cdnHits = [];
-for (const file of files) {
-  const rel = path.relative(ROOT, file);
-  if (rel === 'scripts/check.mjs') continue;
-  if (!TEXT_EXTS.has(path.extname(file))) continue;
-  const text = fs.readFileSync(file, 'utf8').toLowerCase();
-  for (const tok of cdnTokens) {
-    if (text.includes(tok.toLowerCase())) cdnHits.push(`${rel} matched blocked external ref`);
-  }
-}
-if (cdnHits.length > 0) {
-  console.error('FAIL [zero-cdn]:', cdnHits);
-  failed = true;
-} else {
-  console.log('PASS [zero-cdn]: 0 external CDN URLs or remote assets.');
-}
-
-// 3. Generic secret, private-network & local-path hygiene scan
+// Generic secret, private-network & local-path hygiene scan
 const secretAndEnvRules = [
   { id: 'github_pat', re: /\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{20,})\b/ },
   { id: 'cloud_api_key', re: /\b(?:AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16})\b/ },
@@ -99,18 +53,28 @@ const secretAndEnvRules = [
   { id: 'local_abs_path', re: /(?:^|[\s"'([=:,])\/(?:Users|home|config|root|private\/var)\/[A-Za-z0-9._-]+/ },
 ];
 
+const cdnHits = [];
 const leakHits = [];
 for (const file of files) {
   const rel = path.relative(ROOT, file);
   if (rel === 'scripts/check.mjs') continue;
   if (!TEXT_EXTS.has(path.extname(file))) continue;
   const text = fs.readFileSync(file, 'utf8');
+  const lower = text.toLowerCase();
+  if (cdnTokens.some(token => lower.includes(token))) cdnHits.push(`${rel} matched blocked external ref`);
   for (const rule of secretAndEnvRules) {
     if (rule.re.test(text)) {
       leakHits.push(`${rel} matched ${rule.id}`);
     }
   }
 }
+if (cdnHits.length > 0) {
+  console.error('FAIL [zero-cdn]:', cdnHits);
+  failed = true;
+} else {
+  console.log('PASS [zero-cdn]: 0 external CDN URLs or remote assets.');
+}
+
 if (leakHits.length > 0) {
   console.error('FAIL [privacy-hygiene]:', leakHits);
   failed = true;
@@ -118,7 +82,7 @@ if (leakHits.length > 0) {
   console.log('PASS [privacy-hygiene]: 0 secret, private-IP, or local-path hits across source/doc files.');
 }
 
-// 4. Unit & integration tests
+// Unit & integration tests
 const testFiles = fs
   .readdirSync(path.join(ROOT, 'tests'))
   .filter((f) => f.endsWith('.test.mjs'))

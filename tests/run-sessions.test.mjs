@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SCENARIOS } from '../src/engine/shocks.mjs';
+import { ALL_SCENARIOS, SCENARIOS } from '../src/engine/shocks.mjs';
 import { createIbpGame, getDefaultMonthDecision, commitIbpMonth } from '../src/engine/ibp-cycle.mjs';
 import { createSessionStore, formatRunMonthLabel, buildCompactMissionStripHtml } from '../src/ui/run-sessions.mjs';
 
@@ -28,7 +28,7 @@ test('saved IBP game state round-trips bit-identically through JSON storage', ()
     game: r.game,
     decision: savedDecision,
     stage: 3,
-    adoptedPackageId: null,
+    comparison: { opening: savedDecision },
     selectedNodeId: 'north_hub',
     lastMonthResult: r.monthResult,
   }), true);
@@ -37,6 +37,7 @@ test('saved IBP game state round-trips bit-identically through JSON storage', ()
   assert.ok(reloaded);
   assert.equal(reloaded.game.monthIndex, 2);
   assert.equal(reloaded.stage, 3);
+  assert.deepEqual(reloaded.comparison.opening, savedDecision);
   assert.equal(reloaded.selectedNodeId, 'north_hub');
 
   const directNext = commitIbpMonth(r.game, savedDecision);
@@ -70,7 +71,7 @@ test('switching scenarios preserves independent runs and clearing only wipes act
 });
 
 test('completed run badge displays checkmark and corrupt JSON fails safely', () => {
-  const badStorage = makeMemoryStorage({ chaincraft_ibp_sessions_v1: '{not valid json' });
+  const badStorage = makeMemoryStorage({ chaincraft_ibp_sessions_v2: '{not valid json' });
   const emptyStore = createSessionStore(SCENARIOS, { storage: badStorage });
   assert.equal(emptyStore.hasAnySaved(), false);
   assert.equal(emptyStore.load('balanced_year'), null);
@@ -102,4 +103,50 @@ test('buildCompactMissionStripHtml renders Game Menu, Seed, Risk Radar, and hand
   assert.ok(!mpHtml.includes('id="gm-open-menu"'));
   assert.ok(mpHtml.includes('ROOM K7M4P2'));
   assert.ok(mpHtml.includes('-15% SKUs'));
+});
+
+test('decision edit across 8 late-year scenarios writes only a small draft key and rehydrates bit-identically', () => {
+  const map = new Map();
+  let writtenChars = 0;
+  let writtenKeys = [];
+  const storage = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => { const s = String(v); writtenChars += s.length; writtenKeys.push(k); map.set(k, s); },
+    removeItem: (k) => map.delete(k),
+  };
+  const store = createSessionStore(ALL_SCENARIOS, { storage });
+  const games = new Map();
+  for (const sc of ALL_SCENARIOS) {
+    let g = createIbpGame({ scenarioId: sc.id });
+    let lastMonthResult = null;
+    for (let m = 0; m < 10; m += 1) {
+      const r = commitIbpMonth(g, getDefaultMonthDecision(g));
+      g = r.game;
+      lastMonthResult = r.monthResult;
+    }
+    games.set(sc.id, g);
+    store.save({
+      scenarioId: sc.id, seed: g.seed, game: g,
+      decision: getDefaultMonthDecision(g), depth: 'deep', stage: 3, comparison: {}, lastMonthResult,
+    });
+  }
+
+  writtenChars = 0;
+  writtenKeys = [];
+  const target = ALL_SCENARIOS[ALL_SCENARIOS.length - 1];
+  const targetGame = games.get(target.id);
+  store.save({
+    scenarioId: target.id, seed: targetGame.seed, game: targetGame,
+    decision: { ...getDefaultMonthDecision(targetGame), salesWeightPct: 65, airChasePct: 5 },
+    depth: 'deep', stage: 3, comparison: {}, lastMonthResult: targetGame.monthResults.at(-1),
+  });
+  assert.ok(writtenChars < 5_000, `Expected <5,000 chars written on decision edit, got ${writtenChars}`);
+  assert.deepEqual(writtenKeys, [`chaincraft_ibp_draft_v2:${target.id}`]);
+
+  const reloaded = createSessionStore(ALL_SCENARIOS, { storage });
+  for (const sc of ALL_SCENARIOS) {
+    const slot = reloaded.load(sc.id);
+    assert.ok(slot, `Expected saved slot for ${sc.id}`);
+    assert.deepEqual(slot.game, games.get(sc.id));
+  }
 });

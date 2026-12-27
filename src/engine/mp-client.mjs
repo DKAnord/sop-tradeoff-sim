@@ -1,18 +1,130 @@
 /**
- * ChainCraft — Dual-Transport Real-Time Multiplayer Client (Arena + 5-Seat Role-Play)
+ * ChainCraft — Dual-Transport Real-Time Multiplayer Client & Local Tab Bus
  * Connects to the Cloudflare Worker + Durable Object WebSocket relay (or custom LAN relay)
  * with automatic exponential reconnect and zero-config BroadcastChannel multi-tab fallback.
  */
-import {
-  PLAYER_ID_RE, VALID_SEATS, cleanText, isRoomFogActive, normalizeConfig, createLocalRoomEngine,
-} from './mp-local-bus.mjs';
 
-export { VALID_SEATS, isRoomFogActive };
+import {
+  ROOM_CODE_RE, PLAYER_ID_RE, VALID_SEATS, cleanText,
+  normalizeConfig as normalize, createRoomRecord, addPlayer,
+  ensureHostAutoSeat, autoSeatJoiner, syncRoleplayReadyFlags, allPlayersReady,
+  allSeatsReady, toRoomSnapshot, startRound, updateLobby,
+  turnDeadline, recordArenaMonth, recordTeamMetrics, revealSyncMonth,
+  revealRoleplayMonth, saveRoleDraft, applyRoleTurnSubmission,
+} from './room-protocol.mjs';
+
+// --- Local Multi-Tab Room Engine ---
+
+// Local rooms historically accept arbitrary scenario labels. The LAN relay validates IDs.
+const normalizeConfig = (raw, prev) => normalize(raw, prev, false);
+
+export function createLocalRoomEngine(roomCode, hostSecret, initialConfig) {
+  const room = createRoomRecord(roomCode, null, initialConfig, normalizeConfig);
+  const state = () => [{ payload: { type: 'room_state', room: toRoomSnapshot(room) } }];
+  const revealSync = () => [{ payload: revealSyncMonth(room, room.currentMonth, turnDeadline) }];
+  const revealRoleplay = (drafts = false) => [{ payload: revealRoleplayMonth(room, room.currentMonth, turnDeadline, drafts) }];
+  const checkSeats = () => {
+    syncRoleplayReadyFlags(room);
+    return allSeatsReady(room) ? revealRoleplay() : state();
+  };
+  const checkPlayers = () => allPlayersReady(room) ? revealSync() : state();
+
+  return function dispatch(senderId, msg) {
+    if (msg.type === 'create_room' || msg.type === 'join_room') {
+      const pid = String(msg.playerId || senderId || '').trim();
+      if (!PLAYER_ID_RE.test(pid)) return [];
+      const p = room.players.find(x => x.playerId === pid);
+      if (!p) addPlayer(room, pid, msg.name);
+      else {
+        p.connected = true;
+        if (msg.name) p.name = cleanText(msg.name, 24, p.name);
+      }
+      if (msg.hostSecret && msg.hostSecret === hostSecret) room.hostPlayerId = pid;
+      if (msg.type === 'create_room') ensureHostAutoSeat(room, msg.config || initialConfig);
+      else if (!p) autoSeatJoiner(room, pid);
+      return state();
+    }
+    if (msg.type === 'leave_room') {
+      const p = room.players.find((x) => x.playerId === senderId);
+      if (!p) return [];
+      p.connected = false;
+      if (room.phase === 'playing' && room.config.matchType === 'roleplay') {
+        return checkSeats();
+      } else if (room.phase === 'playing' && room.config.paceMode === 'sync') {
+        return checkPlayers();
+      }
+      return state();
+    }
+    const isHostAuth = Boolean(msg.hostSecret && msg.hostSecret === hostSecret);
+    if (['update_config', 'start_game', 'force_reveal', 'rematch', 'toggle_fog'].includes(msg.type)) {
+      if (!isHostAuth) return [{ target: senderId, payload: { type: 'error', code: 'forbidden', message: 'Host authorization failed.' } }];
+      if (msg.type === 'toggle_fog') { room.config.fogOverride = msg.fogOverride === 'fog' ? 'fog' : msg.fogOverride === 'clear' ? 'clear' : null; return state(); }
+      if (msg.type === 'update_config') {
+        if (room.phase !== 'lobby') return [{ target: senderId, payload: { type: 'error', code: 'invalid_phase', message: 'Config locked.' } }];
+        updateLobby(room, msg.config, normalizeConfig);
+        return state();
+      }
+      if (msg.type === 'start_game' || msg.type === 'rematch') {
+        return [{ payload: startRound(room, msg, turnDeadline, normalizeConfig) }];
+      }
+      if (room.phase === 'playing' && (msg.monthIndex === undefined || Number(msg.monthIndex) === room.currentMonth)) {
+        if (room.config.matchType === 'roleplay') return revealRoleplay(true);
+        if (room.config.paceMode === 'sync') return revealSync();
+      }
+      return [];
+    }
+    if (msg.type === 'claim_seat') {
+      if (room.phase !== 'lobby' && room.phase !== 'playing') return [{ target: senderId, payload: { type: 'error', code: 'invalid_phase', message: 'Seats locked.' } }];
+      const seatId = String(msg.seatId ?? '');
+      if (!VALID_SEATS.includes(seatId)) return [{ target: senderId, payload: { type: 'error', code: 'invalid_seat', message: 'Invalid seat.' } }];
+      const curId = room.seats[seatId] || null, curOwner = curId ? room.players.find((p) => p.playerId === curId) : null;
+      const ownerFree = !curId || !curOwner || !curOwner.connected;
+      if (msg.action === 'release') {
+        if (curId && !isHostAuth && curId !== senderId && !(room.phase === 'lobby' && ownerFree)) return [{ target: senderId, payload: { type: 'error', code: 'forbidden', message: 'Cannot release active peer seat.' } }];
+        room.seats[seatId] = null;
+        if (room.phase === 'playing' && !room.roleSubmissions[room.currentMonth]?.[seatId]) delete room.roleDrafts[seatId];
+      } else {
+        const rawTarget = msg.targetPlayerId ? String(msg.targetPlayerId).trim() : '';
+        if (rawTarget && rawTarget !== senderId && (!isHostAuth || !room.players.some((p) => p.playerId === rawTarget))) return [{ target: senderId, payload: { type: 'error', code: 'forbidden', message: 'Seat assignment denied.' } }];
+        if (!isHostAuth && curId !== senderId && !ownerFree) return [{ target: senderId, payload: { type: 'error', code: 'seat_taken', message: 'Seat held by active player.' } }];
+        room.seats[seatId] = rawTarget || senderId || room.hostPlayerId;
+      }
+      if (room.phase === 'playing' && room.config.matchType === 'roleplay') {
+        return checkSeats();
+      }
+      return state();
+    }
+    const p = room.players.find((x) => x.playerId === senderId);
+    if (msg.type === 'draft_role') {
+      return saveRoleDraft(room, p, msg) ? state() : [];
+    }
+    if (msg.type === 'submit_role_turn') {
+      const { accepted, shouldReveal } = applyRoleTurnSubmission(room, p, msg);
+      if (!accepted) return [];
+      return shouldReveal ? revealRoleplay() : state();
+    }
+    if (msg.type === 'team_metrics' || msg.type === 'progress_ping') {
+      return recordTeamMetrics(room, p, msg) ? state() : [];
+    }
+    if (msg.type === 'submit_month') {
+      const result = recordArenaMonth(room, p, msg);
+      if (!result) return [];
+      if (result.sync) return checkPlayers();
+      return [
+        { payload: { type: 'room_state', room: result.reveal.room } },
+        { target: senderId, payload: result.reveal },
+      ];
+    }
+    return [];
+  };
+}
+
+// --- WebSocket & BroadcastChannel Client ---
+
 export const DEFAULT_RELAY_URL = 'wss://chaincraft-live.dkanord.workers.dev/ws';
 export const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const STORAGE_KEY = 'chaincraft_mp_identity_v1';
-const ROOM_CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
 const DEFAULT_BACKOFF_MS = [600, 1400, 3000];
 
 function randomBytes(len) {

@@ -32,7 +32,7 @@ import {
 import { cloneActor } from '../src/engine/ibp-helpers.mjs';
 import { FASHION_SCENARIOS } from '../src/engine/domain-packs.mjs';
 import { SCENARIOS, getShockForMonth } from '../src/engine/shocks.mjs';
-import { buildScenarioRunSchedule } from '../src/engine/probabilistic-run.mjs';
+import { buildScenarioRunSchedule } from '../src/engine/shocks.mjs';
 import { runExecutiveDebate } from '../src/engine/finance-bridge.mjs';
 import { attributeTurnDecisions, simulateCounterfactualMonth } from '../src/engine/turn-attribution.mjs';
 import { createSessionStore } from '../src/ui/run-sessions.mjs';
@@ -96,7 +96,7 @@ test('tail exit pace monotonicity, unit markdown loss & 3-month queue ramp', () 
   assert.equal(s3.complexityCostSavedEur, p1.complexityCostSavedEur);
 });
 
-test('late-year instant tail cut is net negative & attribution flags panic fire sale', () => {
+test('Late-year range cut compares with the same month without the cut', () => {
   let g = createIbpGame({ scenarioId: 'balanced_year', seed: 2026 });
   for (let m = 0; m < 10; m += 1) {
     g = commitIbpMonth(g, { ...getDefaultMonthDecision(g), tailCutPct: 0 }).game;
@@ -113,7 +113,8 @@ test('late-year instant tail cut is net negative & attribution flags panic fire 
     decision: { ...getDefaultMonthDecision(g), tailCutPct: 18, tailExitPace: 'instant_1m' },
   });
   const pfNeg = attr.negatives.find((n) => n.id === 'portfolio_sku');
-  assert.ok(pfNeg && /fire sale|-90%/i.test(`${pfNeg.title} ${pfNeg.detail}`), `Expected fire-sale negative, got ${JSON.stringify(attr.negatives)}`);
+  assert.ok(pfNeg.ebtImpactEur < 0);
+  assert.equal(pfNeg.alternativeEbtEur, commitIbpMonth(g, getDefaultMonthDecision(g)).monthResult.player.ebtEur);
 });
 
 test('fashion clearance intensity curve rewards paced 15% exits over 50% panic dump', () => {

@@ -3,15 +3,22 @@
  * Clean-room industry configurations decoupled from core simulation formulas.
  */
 
+import { defineSeat, rationale, freezeSeatMap } from './seat-rules.mjs';
 import {
-  ANNUAL_BASE_UNITS, DEFAULT_HUBS, FAMILIES,
+  ANNUAL_BASE_UNITS, DEFAULT_HUBS, FAMILIES, FAMILY_BY_ID,
   MONTH_NAMES, SEASONALITY_WEIGHTS, STAKEHOLDERS,
 } from './catalog.mjs';
 
 const frz = Object.freeze;
-const mkOpt = (id, label, detail, effects) => frz({ id, label, detail, effects: frz(effects) });
-const mkShock = (id, title, badge, severity, leadTimeDelta, demandMult, carbonPriceEur, factoryCapMult, hubCapMult, promoBoost, summary, options) =>
-  frz({ id, title, badge, severity, leadTimeDelta, demandMult, carbonPriceEur, factoryCapMult, hubCapMult, promoBoost, summary, options: frz(options) });
+export const shockOption = (id, label, detail, effects) => frz({ id, label, detail, effects: frz(effects) });
+
+// Neutral effects are implicit in the catalog. Consumers always receive a complete shock.
+export function defineShockDeck(entries) {
+  return frz(Object.fromEntries(Object.entries(entries).map(([id, shock]) => [id, frz({
+    id, leadTimeDelta: 0, demandMult: 1, carbonPriceEur: null, factoryCapMult: 1, hubCapMult: 1, promoBoost: 0,
+    ...shock, options: frz(shock.options),
+  })])));
+}
 
 export const DOMAIN_IDS = frz(['consumer_goods', 'fashion_house']);
 
@@ -60,16 +67,16 @@ export const FASHION_FAMILIES = frz([
   }),
 ]);
 
-export const FASHION_BASE_TARGET_SELLABLE_WEEKS = Math.round(
+const FASHION_BASE_TARGET_SELLABLE_WEEKS = Math.round(
   FASHION_FAMILIES.reduce((s, f) => s + f.share * f.targetCoverWeeks, 0) * 100,
 ) / 100;
 
-export const FASHION_BASE_STOCK_BACKED_WEEKS = Math.round(
+const FASHION_BASE_STOCK_BACKED_WEEKS = Math.round(
   (FASHION_FAMILIES.reduce((s, f) => s + f.share * (1 - f.preSoldBaseShare) * f.stockBackedCoverWeeks, 0)
     / FASHION_FAMILIES.reduce((s, f) => s + f.share * (1 - f.preSoldBaseShare), 0)) * 100,
 ) / 100;
 
-export const DOMAIN_COVER_POLICIES = frz({
+const DOMAIN_COVER_POLICIES = frz({
   consumer_goods: frz({
     domainId: 'consumer_goods',
     initOnHandMonths: 0.72,
@@ -119,7 +126,7 @@ export const DOMAIN_COVER_POLICIES = frz({
   }),
 });
 
-export const DOMAIN_LOGISTICS_PROFILES = frz({
+const DOMAIN_LOGISTICS_PROFILES = frz({
   consumer_goods: frz({
     domainId: 'consumer_goods',
     unitMassKg: 1.60,
@@ -177,70 +184,69 @@ export const FASHION_STAKEHOLDERS = frz([
   frz({ id: 'ka_dir', name: 'Core / Denim Brand Director', familyId: 'core', historicalBiasPct: -5.0, historicalFvaPp: -0.8, trustWeight: 0.28 }),
 ]);
 
-export const FASHION_SHOCK_DECK = frz({
-  aw_weather_delay: mkShock(
-    'aw_weather_delay', 'Warm Autumn Weather Delay', '-14% Sep / AW Shift', 'risk',
-    0, 0.86, null, 1.0, 0.90, -0.08,
-    'Unseasonably warm weather stalls early outerwear sell-through, shifting AW demand later while incoming main-collection cartons crowd warehouse bins.',
-    [
-      mkOpt('hold_aw_stock', 'Hold AW Stock in Overflow', 'Preserve full ticket prices; accept softer early sell-through and 0.90× hub space.',
-        { demandMult: 0.86, promoBoost: -0.08, hubCapMult: 0.90, warehouseFactorSet: 1.25 }),
-      mkOpt('early_aw_promo', 'Targeted Early-Season Promo', 'Invest €75k in wholesale & digital push to lift sell-through back to 95% of plan.',
+export const FASHION_SHOCK_DECK = defineShockDeck({
+  aw_weather_delay: {
+    title: 'Warm Autumn Weather Delay', badge: '-14% Sep / AW Shift', severity: 'risk',
+    demandMult: 0.86, hubCapMult: 0.9, promoBoost: -0.08,
+    summary: 'Unseasonably warm weather stalls early outerwear sell-through, shifting AW demand later while incoming main-collection cartons crowd warehouse bins.',
+    options: [
+      shockOption('hold_aw_stock', 'Hold AW Stock in Overflow', 'Preserve full ticket prices; accept softer early sell-through and 0.90× hub space.',
+        { demandMult: 0.86, promoBoost: -0.08, hubCapMult: 0.9, warehouseFactorSet: 1.25 }),
+      shockOption('early_aw_promo', 'Targeted Early-Season Promo', 'Invest €75k in wholesale & digital push to lift sell-through back to 95% of plan.',
         { demandMult: 0.95, cashDeltaEur: -75_000, promoBoost: 0.06, hubCapMult: 0.95 }),
-      mkOpt('defer_main_wave', 'Stagger Main-Collection Inbound', 'Pay €65k supplier deferral fee to trim 12,000 units from the imminent ocean arrival.',
+      shockOption('defer_main_wave', 'Stagger Main-Collection Inbound', 'Pay €65k supplier deferral fee to trim 12,000 units from the imminent ocean arrival.',
         { demandMult: 0.86, cashDeltaEur: -65_000, trimPipelineUnits: 12_000, hubCapMult: 0.96 }),
     ],
-  ),
-  aw_wholesale_wave: mkShock(
-    'aw_wholesale_wave', 'Wholesale Pre-Order Surge', '+28% Wave Spike', 'warn',
-    0, 1.28, null, 0.95, 0.88, 0.14,
-    'Key retail accounts bring forward AW pre-order drops into the same shipping window, testing Automated Hub wave-speed capacity.',
-    [
-      mkOpt('absorb_reactive', 'Run Automated Hub Flat-Out', 'Push peak wave through Automated Hub and spill excess to reactive manual overflow.',
+  },
+  aw_wholesale_wave: {
+    title: 'Wholesale Pre-Order Surge', badge: '+28% Wave Spike', severity: 'warn',
+    demandMult: 1.28, factoryCapMult: 0.95, hubCapMult: 0.88, promoBoost: 0.14,
+    summary: 'Key retail accounts bring forward AW pre-order drops into the same shipping window, testing Automated Hub wave-speed capacity.',
+    options: [
+      shockOption('absorb_reactive', 'Run Automated Hub Flat-Out', 'Push peak wave through Automated Hub and spill excess to reactive manual overflow.',
         { demandMult: 1.28, hubCapMult: 0.88, promoBoost: 0.14 }),
-      mkOpt('proactive_manual_split', 'Pre-Stage Wholesale at Manual Site', 'Pay €90k staging fee to protect Automated Hub wave flow and keep 0.97× hub speed.',
-        { demandMult: 1.24, cashDeltaEur: -90_000, hubCapMult: 0.97, promoBoost: 0.10 }),
-      mkOpt('stagger_retail_drops', 'Stagger Account Delivery Windows', 'Phase non-tier-1 drops by two weeks; moderates demand peak to +18% with cleaner flow.',
-        { demandMult: 1.18, hubCapMult: 1.0, promoBoost: 0.06 }),
+      shockOption('proactive_manual_split', 'Pre-Stage Wholesale at Manual Site', 'Pay €90k staging fee to protect Automated Hub wave flow and keep 0.97× hub speed.',
+        { demandMult: 1.24, cashDeltaEur: -90_000, hubCapMult: 0.97, promoBoost: 0.1 }),
+      shockOption('stagger_retail_drops', 'Stagger Account Delivery Windows', 'Phase non-tier-1 drops by two weeks; moderates demand peak to +18% with cleaner flow.',
+        { demandMult: 1.18, hubCapMult: 1, promoBoost: 0.06 }),
     ],
-  ),
-  ss_cold_spring: mkShock(
-    'ss_cold_spring', 'Late Cold Spring Shift', '-18% SS Start', 'warn',
-    0, 0.82, null, 1.0, 0.92, -0.06,
-    'Prolonged spring chill slows lightwear and denim reorders while leftover AW non-movers still occupy Manual Overflow Site racking.',
-    [
-      mkOpt('protect_ss_margin', 'Hold Full Price & Wait', 'Avoid early discounts; carry slower stock into late spring with tighter bin space.',
+  },
+  ss_cold_spring: {
+    title: 'Late Cold Spring Shift', badge: '-18% SS Start', severity: 'warn',
+    demandMult: 0.82, hubCapMult: 0.92, promoBoost: -0.06,
+    summary: 'Prolonged spring chill slows lightwear and denim reorders while leftover AW non-movers still occupy Manual Overflow Site racking.',
+    options: [
+      shockOption('protect_ss_margin', 'Hold Full Price & Wait', 'Avoid early discounts; carry slower stock into late spring with tighter bin space.',
         { demandMult: 0.82, hubCapMult: 0.92, promoBoost: -0.06 }),
-      mkOpt('clear_tail_now', 'Proactive Outlet Clearance', 'Spend €60k on partner-channel clearance to move slow stock and free 0.99× space.',
+      shockOption('clear_tail_now', 'Proactive Outlet Clearance', 'Spend €60k on partner-channel clearance to move slow stock and free 0.99× space.',
         { demandMult: 0.91, cashDeltaEur: -60_000, hubCapMult: 0.99, promoBoost: 0.05 }),
     ],
-  ),
-  fashion_scope3_audit: mkShock(
-    'fashion_scope3_audit', 'Scope 3 & Circularity Crunch', '€135 / tCO₂e', 'risk',
-    2, 1.0, 135, 0.94, 1.0, 0,
-    'Stricter apparel Scope 3 reporting and recycled-fiber checks push carbon tariffs to €135/tCO₂e and tighten fast-trend air-freight budgets.',
-    [
-      mkOpt('absorb_scope3_fee', 'Pay Spot Carbon Allowances', 'Absorb €135/tCO₂e immediately across all ocean and express air replenishments.',
+  },
+  fashion_scope3_audit: {
+    title: 'Scope 3 & Circularity Crunch', badge: '€135 / tCO₂e', severity: 'risk',
+    leadTimeDelta: 2, carbonPriceEur: 135, factoryCapMult: 0.94,
+    summary: 'Stricter apparel Scope 3 reporting and recycled-fiber checks push carbon tariffs to €135/tCO₂e and tighten fast-trend air-freight budgets.',
+    options: [
+      shockOption('absorb_scope3_fee', 'Pay Spot Carbon Allowances', 'Absorb €135/tCO₂e immediately across all ocean and express air replenishments.',
         { carbonPriceSet: 135, carbonPriceEur: 135, leadTimeDelta: 2, factoryCapMult: 0.94 }),
-      mkOpt('green_corridor_cert', 'Book Low-Carbon Air & Ocean', 'Pre-fund €105k certified bio-bunker & SAF book to cut air intensity 25% at €118/t.',
+      shockOption('green_corridor_cert', 'Book Low-Carbon Air & Ocean', 'Pre-fund €105k certified bio-bunker & SAF book to cut air intensity 25% at €118/t.',
         { carbonPriceSet: 118, carbonPriceEur: 118, airDistanceScale: 0.75, cashDeltaEur: -105_000, factoryCapMult: 0.96 }),
-      mkOpt('nearshore_core_shift', 'Shift Core Capsule Nearshore', 'Pay €120k mill reservation to trim transit noise and soften carbon price to €122/t.',
+      shockOption('nearshore_core_shift', 'Shift Core Capsule Nearshore', 'Pay €120k mill reservation to trim transit noise and soften carbon price to €122/t.',
         { carbonPriceSet: 122, carbonPriceEur: 122, leadTimeDelta: -3, cashDeltaEur: -120_000, factoryCapMult: 0.98 }),
     ],
-  ),
-  eta_sawtooth_slip: mkShock(
-    'eta_sawtooth_slip', 'Port vs. Warehouse ETA Sawtooth Slip', '+12d Port→WH Slip', 'warn',
-    0, 1.0, null, 1.0, 1.0, 0,
-    'Sea POs looked on-time for M0 on carrier/port ETA, then slipped 10–14 days at port/customs into M+1—dipping M0 arrivals and creating an M+1 receiving/overflow spike.',
-    [
-      mkOpt('accept_sawtooth', 'Accept Sawtooth Re-Phase', 'Let 28% of M0 ocean arrivals slip into M+1; zero fee, M+1 hub capacity 0.88×.',
+  },
+  eta_sawtooth_slip: {
+    title: 'Port vs. Warehouse ETA Sawtooth Slip', badge: '+12d Port→WH Slip', severity: 'warn',
+    summary: 'Sea POs looked on-time for M0 on carrier/port ETA, then slipped 10–14 days at port/customs into M+1—dipping M0 arrivals and creating an M+1 receiving/overflow spike.',
+    options: [
+      shockOption('accept_sawtooth', 'Accept Sawtooth Re-Phase', 'Let 28% of M0 ocean arrivals slip into M+1; zero fee, M+1 hub capacity 0.88×.',
         { delayArrivalsShare: 0.28, nextMonthHubCapMult: 0.88, cashDeltaEur: 0 }),
-      mkOpt('customs_drayage_expedite', 'Expedite Customs & Drayage', 'Pay €52k priority gate & drayage to cap slip at 10% and keep M+1 hub at 0.96×.',
-        { delayArrivalsShare: 0.10, nextMonthHubCapMult: 0.96, cashDeltaEur: -52_000 }),
-      mkOpt('pre_divert_manual_wave', 'Pre-Divert Spill to Manual Site', 'Pay €28k pre-booking to divert 18% delayed tail smoothly (+12% proactive offload boost, 0.94× M+1 cap).',
+      shockOption('customs_drayage_expedite', 'Expedite Customs & Drayage', 'Pay €52k priority gate & drayage to cap slip at 10% and keep M+1 hub at 0.96×.',
+        { delayArrivalsShare: 0.1, nextMonthHubCapMult: 0.96, cashDeltaEur: -52_000 }),
+      shockOption('pre_divert_manual_wave', 'Pre-Divert Spill to Manual Site', 'Pay €28k pre-booking to divert 18% delayed tail smoothly (+12% proactive offload boost, 0.94× M+1 cap).',
         { delayArrivalsShare: 0.18, nextMonthHubCapMult: 0.94, cashDeltaEur: -28_000, proactiveOffloadBoostPct: 12 }),
     ],
-  ),
+  },
 });
 
 export const FASHION_SCENARIOS = frz([
@@ -274,63 +280,51 @@ export const FASHION_SCENARIOS = frz([
   }),
 ]);
 
-const SEAT_IDS = frz(['portfolio', 'sales', 'operations', 'logistics', 'customer']);
-const mkRat = (id, label, text) => frz({ id, label, text });
-const mkSeat = (id, seatNum, stageNum, title, shortTitle, ownedKeys, leversSummary, mandate, blindSpotSummary, rationales) =>
-  frz({ id, seatNum, stageNum, title, shortTitle, ownedKeys: frz(ownedKeys), leversSummary, mandate, blindSpotSummary, rationales: frz(rationales) });
-const attachIter = (obj) => {
-  Object.defineProperty(obj, Symbol.iterator, {
-    value: function* iterateSeats() { for (const k of SEAT_IDS) yield obj[k]; },
-    enumerable: false,
-  });
-  return frz(obj);
-};
-
-export const FASHION_ROLEPLAY_SEATS = attachIter({
-  portfolio: mkSeat('portfolio', 1, 1, 'Assortment & Brand Tail', 'Brand Tail',
+export const FASHION_ROLEPLAY_SEATS = freezeSeatMap({
+  portfolio: defineSeat('portfolio', 1, 1, 'Assortment planning', 'Assortment',
     ['tailCutPct', 'npiGate', 'prepackRatio'],
-    '100k SKU Tail Cut · Capsule Gate · Pre-Pack Mode',
-    'Trim the 90/10 style tail across houses without starving core replenishment or hero drops',
-    'Does not see Automated Hub wave-speed spills or Manual Overflow Site non-mover rent', [
-      mkRat('protect_breadth', 'Defend Style Breadth', 'Keeping broad multi-brand assortments to maximize wholesale showroom options'),
-      mkRat('prune_noise', 'Cut 22% Long-Tail', 'Rationalizing low-velocity style-colorways to shrink non-movers and forecast noise'),
-      mkRat('phase_capsule', 'Phase Trend Drops', 'Staging fast-trend capsules into top doors to calm upstream flow'),
+    'Product range · New launches · Packing · Clearance',
+    'Free up warehouse space without cutting a style that could take off.',
+    'Ask Logistics how much it costs to keep slow stock and handle extra volume.', [
+      rationale('protect_breadth', 'Keep variety', 'Keep a wide choice of styles for wholesale customers.'),
+      rationale('prune_noise', 'Reduce handling', 'Remove slow sellers to simplify picking and storage.'),
+      rationale('phase_capsule', 'Stage the launch', 'Test new styles in selected stores before a full launch.'),
     ]),
-  sales: mkSeat('sales', 2, 3, 'Brand Margin & Demand VP', 'Brand Demand',
+  sales: defineSeat('sales', 2, 3, 'Sales and demand', 'Sales',
     ['modelId', 'salesWeightPct', 'autoDebias', 'markdownAction'],
-    'Forecast Model · Brand Weight % · Auto-Debias · Clearance',
-    'Balance high face gross margin (~62%) against realistic weather-adjusted sell-through',
-    'Does not see reactive 6.0× manual overflow charges or late-arrival non-mover cliffs', [
-      mkRat('chase_upside', 'Back Brand Ambition', 'Backing brand director growth targets and full-price AW/SS margin plans'),
-      mkRat('debias_guard', 'Debiased Sell-Through', 'Anchoring on Ensemble baseline with Auto-Debias to filter brand optimism'),
-      mkRat('clear_overhang', 'Proactive Clearance', 'Running disciplined Jan/Jul clearance before stock traps manual racking'),
+    'Forecast model · Sales estimate · Bias adjustment · Pricing',
+    'Agree on a sales forecast and price that reflect the orders you expect to win.',
+    'Ask Logistics how much extra volume the automated hub can handle.', [
+      rationale('chase_upside', 'Expect growth', 'Give the sales team’s latest order signals more weight.'),
+      rationale('debias_guard', 'Limit optimism', 'Reduce the effect of past optimism in sales forecasts.'),
+      rationale('clear_overhang', 'Release cash', 'Move unsold stock before the end of the season.'),
     ]),
-  operations: mkSeat('operations', 3, 4, 'Supply & Flow Planning Lead', 'Flow Planning',
+  operations: defineSeat('operations', 3, 4, 'Operations planning', 'Operations',
     ['opsResponseId', 'pullForwardPct'],
-    'Capacity Response · Wave Pull-Forward %',
-    'Smooth NOOS, Main & Express inbound waves so Automated Hub throughput stays inside budget',
-    'Does not see wholesale OTIF chargeback cliffs or hidden express-air Scope 3 leakage', [
-      mkRat('guard_cogs', 'Hold Shift Budget', 'Protecting regular-shift cost baseline and rationing excess surge'),
-      mkRat('flex_for_peak', 'Unlock Flex Capacity', 'Funding weekend shifts & 3PL flex to absorb peak wholesale drops'),
-      mkRat('smooth_early', 'Smooth Pre-Build', 'Pulling NOOS & Core replenishment forward ahead of AW/SS peaks'),
+    'Capacity · Production timing',
+    'Protect delivery dates and decide whether extra shifts are worth the cost.',
+    'Ask Finance which accounts would face penalties for late delivery.', [
+      rationale('guard_cogs', 'Protect budget', 'Keep production within the regular shift budget.'),
+      rationale('flex_for_peak', 'Add capacity', 'Pay for extra capacity to protect peak deliveries.'),
+      rationale('smooth_early', 'Start earlier', 'Make core products early to free up capacity for the peak.'),
     ]),
-  logistics: mkSeat('logistics', 4, 4, 'Network & Hub Logistics Lead', 'Flow & Hubs',
+  logistics: defineSeat('logistics', 4, 4, 'Logistics and distribution', 'Logistics',
     ['airChasePct', 'hubShiftPct', 'shockOptionId'],
-    'Express Air % · Manual Pre-Offload % · Shock Response',
-    'Proactively pre-stage wholesale waves at 4.0× instead of triggering 6.0× reactive overflow',
-    'Does not see brand director bias or true all-in pocket margin after hidden leakage', [
-      mkRat('bridge_transit', 'Express Air Rescue', 'Chasing late-arriving trend drops with express air within freight allowance'),
-      mkRat('hold_green_cap', 'Guard Scope 3 Cap', 'Clamping express air to defend Scope 3 carbon targets across brands'),
-      mkRat('rebalance_dcs', 'Proactive Manual Split', 'Pre-staging AW wholesale volume at Manual Overflow Site before wave bind'),
+    'Air freight · Warehouse routing · Disruptions',
+    'Balance the cost of routing orders early against more expensive last-minute handling.',
+    'Ask Sales how much of the expected volume is already confirmed.', [
+      rationale('bridge_transit', 'Protect delivery', 'Use air freight to protect delivery dates.'),
+      rationale('hold_green_cap', 'Limit emissions', 'Keep products on ocean freight to limit emissions.'),
+      rationale('rebalance_dcs', 'Route early', 'Send wholesale orders to the manual site before the peak.'),
     ]),
-  customer: mkSeat('customer', 5, 5, 'IBP Finance & Clearance Controller', 'IBP Finance',
+  customer: defineSeat('customer', 5, 5, 'Finance and key accounts', 'Finance',
     ['customerPolicy', 'customerPriorities'],
-    'Channel Allocation · All-In Margin & Clearance Guard',
-    'Convert high face gross margin into real all-in EBT by protecting key accounts & clearing tail stock',
-    'Sees upstream mill & manual overflow bottlenecks only after inbound waves arrive', [
-      mkRat('shield_ka_sla', 'Protect Wholesale SLA', 'Defending 95% key-account OTIF floors ahead of discretionary channels'),
-      mkRat('maximize_pocket_lp', 'All-In Margin LP', 'Optimizing net pocket contribution net of overflow, Scope 3 & markdowns'),
-      mkRat('prioritize_d2c_cash', 'Fast D2C Cash / Parity', 'Prioritizing quick-pay direct cash or equal pro-rata allocation'),
+    'Customer allocation · Channel priorities',
+    'Decide who gets scarce stock. Weigh margin and cash against delivery commitments.',
+    'Ask Operations how much stock will be available for each channel.', [
+      rationale('shield_ka_sla', 'Protect accounts', 'Meet delivery commitments to key accounts first.'),
+      rationale('maximize_pocket_lp', 'Protect margin', 'Allocate stock where it earns the most after costs.'),
+      rationale('prioritize_d2c_cash', 'Release cash', 'Favour channels that pay quickly.'),
     ]),
 });
 
@@ -364,18 +358,22 @@ export function getDomainPack(idOrDomain) {
   return DOMAIN_PACKS[idOrDomain === 'fashion_house' || isFashionScenario(idOrDomain) ? 'fashion_house' : 'consumer_goods'];
 }
 
-export function getDomainWeightedCogs(idOrDomain = 'consumer_goods') {
-  const fams = getDomainPack(idOrDomain).families;
-  return Math.round(fams.reduce((s, f) => s + f.share * f.cogsEur, 0) * 100) / 100;
-}
+const fashionById = frz(Object.fromEntries(FASHION_FAMILIES.map(f => [f.id, f])));
+export const getDomainFamMap = domainId => domainId === 'fashion_house' ? fashionById : FAMILY_BY_ID;
+
+const averageCosts = Object.fromEntries(Object.values(DOMAIN_PACKS).map(({ id, families }) => [
+  id, families.reduce((sum, f) => sum + f.share * f.cogsEur, 0),
+]));
+
+// Vintage error costs use the unrounded average, while monthly accounting uses cents.
+export const getAvgUnitCogs = domainId => averageCosts[getDomainPack(domainId).id];
+export const getDomainWeightedCogs = domainId => Math.round(getAvgUnitCogs(domainId) * 100) / 100;
 
 export function getDomainCoverPolicy(idOrDomain = 'consumer_goods') {
-  const key = idOrDomain === 'fashion_house' || isFashionScenario(idOrDomain) ? 'fashion_house' : 'consumer_goods';
-  return DOMAIN_COVER_POLICIES[key];
+  return DOMAIN_COVER_POLICIES[getDomainPack(idOrDomain).id];
 }
 
 export function getDomainLogisticsProfile(idOrDomain = 'consumer_goods') {
   const rawId = typeof idOrDomain === 'object' && idOrDomain ? (idOrDomain.domainId ?? idOrDomain.id) : idOrDomain;
-  const key = rawId === 'fashion_house' || isFashionScenario(rawId) ? 'fashion_house' : 'consumer_goods';
-  return DOMAIN_LOGISTICS_PROFILES[key];
+  return DOMAIN_LOGISTICS_PROFILES[getDomainPack(rawId).id];
 }

@@ -87,7 +87,6 @@ test('full 12-month 6-stage playthrough across all 4 scenarios maintains zero-pl
           game,
           decision,
           stage: 5,
-          adoptedPackageId: 'balanced_consensus',
           selectedNodeId: 'north_hub',
         }), true);
         const restored = createSessionStore(SCENARIOS, { storage }).load(sc.id);

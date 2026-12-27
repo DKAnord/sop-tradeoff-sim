@@ -7,9 +7,12 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import {
-  ROOM_CODE_RE, PLAYER_ID_RE, VALID_SEATS, MAX_PLAYERS, cleanText, emptySeats, normalizeConfig, normalizeSummary, normalizeTeamSummary, sanitizeSeatDecision, resetPlayerMetrics,
-  createRoomRecord, ensureHostAutoSeat, autoSeatJoiner, syncRoleplayReadyFlags, getActiveHumanSeats, toRoomSnapshot, buildStandings, applySubmission, revealSyncMonth, revealRoleplayMonth, applySeatClaim, applyRoleTurnSubmission,
-} from './room-protocol.mjs';
+  ROOM_CODE_RE, PLAYER_ID_RE, MAX_PLAYERS, cleanText, normalizeConfig,
+  createRoomRecord, addPlayer, ensureHostAutoSeat, autoSeatJoiner, syncRoleplayReadyFlags,
+  allPlayersReady, allSeatsReady, toRoomSnapshot, startRound, updateLobby, turnDeadline,
+  recordArenaMonth, recordTeamMetrics, revealSyncMonth, revealRoleplayMonth,
+  applySeatClaim, saveRoleDraft, applyRoleTurnSubmission,
+} from '../src/engine/room-protocol.mjs';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_MSG_BYTES = 8192, MAX_FRAME_BYTES = 65536, RATE_LIMIT_COUNT = 30, RATE_LIMIT_WINDOW_MS = 5000;
@@ -37,7 +40,7 @@ export async function startLocalRelayServer({ port = 0, host = '127.0.0.1', ttlM
   const rooms = new Map(), connsByRoom = new Map(), allSockets = new Set();
   const getConns = (code) => { if (!connsByRoom.has(code)) connsByRoom.set(code, new Set()); return connsByRoom.get(code); };
   const broadcast = (code, msg) => { for (const c of getConns(code)) sendJson(c, msg); };
-  const computeDeadline = (cfg) => ((cfg.paceMode === 'sync' || cfg.matchType === 'roleplay') && cfg.timerSec > 0 ? Date.now() + cfg.timerSec * timerScaleMs : null);
+  const computeDeadline = config => turnDeadline(config, timerScaleMs);
   const broadcastState = (room, bumpTtl = true) => { scheduleRoomAlarm(room, bumpTtl); broadcast(room.roomCode, { type: 'room_state', room: toRoomSnapshot(room) }); };
   const emitReveal = (room, evt) => { if (evt) { scheduleRoomAlarm(room); broadcast(room.roomCode, evt); } };
 
@@ -64,13 +67,14 @@ export async function startLocalRelayServer({ port = 0, host = '127.0.0.1', ttlM
     room.alarmTimer.unref?.();
   }
   function checkSyncReady(room) {
-    const connected = room.phase === 'playing' && room.config.paceMode === 'sync' && room.config.matchType !== 'roleplay' ? room.players.filter((p) => p.connected) : [];
-    return connected.length >= 1 && connected.every((p) => p.readyForCurrentMonth) ? (emitReveal(room, revealSyncMonth(room, room.currentMonth, computeDeadline)), true) : false;
+    if (room.phase !== 'playing' || room.config.paceMode !== 'sync' || room.config.matchType === 'roleplay' || !allPlayersReady(room)) return false;
+    emitReveal(room, revealSyncMonth(room, room.currentMonth, computeDeadline));
+    return true;
   }
   function checkRoleplayReady(room) {
-    if (room.phase !== 'playing' || room.config.matchType !== 'roleplay') return false;
-    const active = getActiveHumanSeats(room), subs = room.roleSubmissions[room.currentMonth] || {};
-    return active.length >= 1 && active.every((s) => Boolean(subs[s])) ? (emitReveal(room, revealRoleplayMonth(room, room.currentMonth, computeDeadline, false)), true) : false;
+    if (room.phase !== 'playing' || room.config.matchType !== 'roleplay' || !allSeatsReady(room)) return false;
+    emitReveal(room, revealRoleplayMonth(room, room.currentMonth, computeDeadline));
+    return true;
   }
   function upsertPlayer(conn, room, msg) {
     const playerId = String(msg.playerId ?? '').trim(), reconnectToken = String(msg.reconnectToken ?? '');
@@ -82,9 +86,8 @@ export async function startLocalRelayServer({ port = 0, host = '127.0.0.1', ttlM
       if (msg.name !== undefined) player.name = cleanText(msg.name, 24, player.name);
     } else {
       if (room.players.length >= MAX_PLAYERS) { sendErr(conn, 'room_full', 'Room is full.'); return null; }
-      const joinOrder = room.nextJoinOrder++;
-      player = resetPlayerMetrics({ playerId, reconnectTokenHash: tokenHash, name: cleanText(msg.name, 24, 'Planner'), colorIdx: joinOrder % 8, joinOrder, connected: true }, room.phase === 'playing' && room.config.paceMode === 'sync' ? room.currentMonth : 0);
-      room.players.push(player);
+      player = addPlayer(room, playerId, msg.name);
+      player.reconnectTokenHash = tokenHash;
     }
     if (typeof msg.hostSecret === 'string' && msg.hostSecret && sha256Hex(msg.hostSecret) === room.hostTokenHash) room.hostPlayerId = playerId;
     conn.playerId = playerId;
@@ -133,18 +136,12 @@ export async function startLocalRelayServer({ port = 0, host = '127.0.0.1', ttlM
         broadcastState(room);
       } else if (msg.type === 'update_config') {
         if (room.phase !== 'lobby') { sendErr(conn, 'invalid_phase', 'Config locked.'); return; }
-        const prevType = room.config.matchType;
-        room.config = normalizeConfig(msg.config, room.config);
-        if (room.config.matchType === 'arena' && prevType === 'roleplay') room.seats = emptySeats();
-        ensureHostAutoSeat(room, msg.config); broadcastState(room);
+        updateLobby(room, msg.config);
+        broadcastState(room);
       } else if (msg.type === 'start_game' || msg.type === 'rematch') {
-        const rawCfg = msg.type === 'start_game' ? (msg.config || {}) : (msg.config ? { ...msg, ...msg.config } : msg);
-        room.config = normalizeConfig(rawCfg, room.config);
-        if (msg.type === 'rematch' && rawCfg.fogOverride === undefined) room.config.fogOverride = null;
-        ensureHostAutoSeat(room, rawCfg);
-        Object.assign(room, { phase: 'playing', currentMonth: 0, lastReveal: null, lastRoleReveal: null, roleDrafts: {}, roleSubmissions: {}, teamSummary: null, turnDeadlineMs: computeDeadline(room.config) });
-        for (const p of room.players) resetPlayerMetrics(p, 0);
-        scheduleRoomAlarm(room); broadcast(conn.roomCode, { type: msg.type === 'start_game' ? 'game_started' : 'rematch_started', room: toRoomSnapshot(room) });
+        const payload = startRound(room, msg, computeDeadline);
+        scheduleRoomAlarm(room);
+        broadcast(conn.roomCode, payload);
       } else if (room.phase === 'playing' && (msg.monthIndex === undefined || Number(msg.monthIndex) === room.currentMonth)) {
         if (room.config.matchType === 'roleplay') emitReveal(room, revealRoleplayMonth(room, room.currentMonth, computeDeadline, true));
         else if (room.config.paceMode === 'sync') emitReveal(room, revealSyncMonth(room, room.currentMonth, computeDeadline));
@@ -159,10 +156,8 @@ export async function startLocalRelayServer({ port = 0, host = '127.0.0.1', ttlM
     }
     const player = conn.playerId ? room.players.find((p) => p.playerId === conn.playerId) : null;
     if (msg.type === 'draft_role') {
-      const seatId = String(msg.seatId ?? ''), mIdx = Math.trunc(Number(msg.monthIndex));
-      if (!player || room.phase !== 'playing' || room.config.matchType !== 'roleplay' || !VALID_SEATS.includes(seatId) || room.seats[seatId] !== conn.playerId || mIdx !== room.currentMonth || room.roleSubmissions[mIdx]?.[seatId]) return;
-      room.roleDrafts[seatId] = { ...sanitizeSeatDecision(msg.decision), playerId: player.playerId, playerName: player.name };
-      broadcastState(room); return;
+      if (saveRoleDraft(room, player, msg)) broadcastState(room);
+      return;
     }
     if (msg.type === 'submit_role_turn') {
       const { accepted, shouldReveal } = applyRoleTurnSubmission(room, player, msg);
@@ -170,29 +165,21 @@ export async function startLocalRelayServer({ port = 0, host = '127.0.0.1', ttlM
       return;
     }
     if (msg.type === 'team_metrics' || msg.type === 'progress_ping') {
-      const mIdx = Math.trunc(Number(msg.monthIndex));
-      if (!player || (room.phase !== 'playing' && room.phase !== 'finished') || !Number.isInteger(mIdx) || mIdx < 0 || mIdx > 12 || (room.teamSummary && mIdx < room.teamSummary.monthIndex)) return;
-      const next = normalizeTeamSummary(msg.summary || {}, mIdx), prev = room.teamSummary;
-      room.teamSummary = next;
+      const prev = room.teamSummary;
+      if (!recordTeamMetrics(room, player, msg)) return;
+      const next = room.teamSummary;
       if (!prev || prev.monthIndex !== next.monthIndex || prev.cumEbtEur !== next.cumEbtEur || prev.balancedScore !== next.balancedScore || prev.lastCollisionTitle !== next.lastCollisionTitle) broadcastState(room);
       return;
     }
     if (msg.type === 'submit_month') {
-      const mIdx = Math.trunc(Number(msg.monthIndex));
-      if (!player || room.phase !== 'playing' || room.config.matchType === 'roleplay' || !Number.isInteger(mIdx) || mIdx < 0 || mIdx > 11) return;
-      const summary = normalizeSummary(msg.summary);
-      if (room.config.paceMode === 'sync') {
-        if (mIdx !== room.currentMonth || player.readyForCurrentMonth) return;
-        player.submissions[mIdx] = summary; player.readyForCurrentMonth = true;
+      const result = recordArenaMonth(room, player, msg);
+      if (!result) return;
+      if (result.sync) {
         if (!checkSyncReady(room)) broadcastState(room);
       } else {
-        player.submissions[mIdx] = summary; applySubmission(player, mIdx, summary);
-        room.currentMonth = Math.max(room.currentMonth, ...room.players.map((p) => p.monthIndex));
-        const connected = room.players.filter((p) => p.connected);
-        if (connected.length >= 1 && connected.every((p) => p.finished)) { room.phase = 'finished'; room.turnDeadlineMs = null; }
-        const roundStandings = buildStandings(room, mIdx, false), snap = toRoomSnapshot(room);
-        scheduleRoomAlarm(room); broadcast(conn.roomCode, { type: 'room_state', room: snap });
-        sendJson(conn, { type: 'month_revealed', monthIndex: mIdx, roundStandings, room: snap });
+        scheduleRoomAlarm(room);
+        broadcast(conn.roomCode, { type: 'room_state', room: result.reveal.room });
+        sendJson(conn, result.reveal);
       }
     }
   }

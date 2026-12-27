@@ -373,10 +373,8 @@ export function evaluateFashionFlow({
     cleanDemand * cleanWholesaleShare * (m <= 3 ? 1.48 : m <= 5 ? 1.15 : 1.05) * workloadMix.waveConcMult,
   );
   const proactiveOffloadUnits = Math.round((wholesaleWaveUnits * cleanProactivePct) / 100);
-  const autoWaveLoadUnits = Math.max(
-    0,
-    Math.round(cleanDemand + wholesaleWaveUnits * 0.35 - proactiveOffloadUnits),
-  );
+  const unroutedLoad = Math.round(cleanDemand + wholesaleWaveUnits * 0.35);
+  const autoWaveLoadUnits = Math.max(0, unroutedLoad - proactiveOffloadUnits);
   const autoWaveUtilPct = round((autoWaveLoadUnits / Math.max(1, autoWaveCap)) * 100, 1);
   const reactiveOverflowUnits = Math.max(0, autoWaveLoadUnits - autoWaveCap);
 
@@ -428,9 +426,9 @@ export function evaluateFashionFlow({
   else if (seasonTag === 'SS' && manualSpaceUtilPct >= 85) bindingMode = 'ss_nonmover_space';
   else if (manualSpaceUtilPct >= 95) bindingMode = 'ss_nonmover_space';
 
-  const proactiveSavingsVsReactiveEur = Math.max(0, Math.round(
-    proactiveOffloadUnits * (REACTIVE_INCR_EUR - PROACTIVE_INCR_EUR),
-  ) - shortNoticeRampFeeEur);
+  // Compare handling bills at the same volume. Below capacity, diversion costs money.
+  const reactiveOnlyCostEur = Math.round(Math.max(0, unroutedLoad - autoWaveCap) * REACTIVE_INCR_EUR);
+  const proactiveSavingsVsReactiveEur = reactiveOnlyCostEur - manualOverflowCostEur;
   const weatherDemandMult = Number(weatherProfile?.monthlyDemandMults?.[m] ?? 1.0);
 
   return {

@@ -5,6 +5,7 @@
  * and the fast 21-point VN2 policy replay sweep.
  */
 
+import { clampInput as clamp } from './rng.mjs';
 import { getDomainWeightedCogs } from './domain-packs.mjs';
 
 export const DEMAND_REGIME_IDS = Object.freeze(['lost_sales', 'backorder', 'hybrid']);
@@ -62,14 +63,8 @@ export const POLICY_MATURITY_CATALOG = Object.freeze({
   }),
 });
 
-export const VN2_COVER_WEEKS = Object.freeze([1, 2, 3, 4, 5, 6, 7]);
-export const VN2_MATURITIES = Object.freeze(['l1_static', 'l2_error', 'l3_dynamic']);
-
-function clamp(val, min, max) {
-  const n = Number(val);
-  if (!Number.isFinite(n)) return min;
-  return Math.min(max, Math.max(min, n));
-}
+const VN2_COVER_WEEKS = Object.freeze([1, 2, 3, 4, 5, 6, 7]);
+const VN2_MATURITIES = Object.freeze(['l1_static', 'l2_error', 'l3_dynamic']);
 
 function round(val, decimals = 0) {
   const p = 10 ** decimals;

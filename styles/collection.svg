@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 536" fill="none">
+  <title>Autumn collection · Technical drawing of a double-breasted wool coat</title>
+  <defs>
+    <linearGradient id="cloth" x1="0" x2="1" y1="0" y2=".18">
+      <stop stop-color="#652932"/><stop offset=".18" stop-color="#903e43"/>
+      <stop offset=".58" stop-color="#8a343c"/><stop offset="1" stop-color="#67202e"/>
+    </linearGradient>
+    <linearGradient id="sleeve">
+      <stop stop-color="#83333b"/><stop offset=".56" stop-color="#913e45"/><stop offset="1" stop-color="#56222b"/>
+    </linearGradient>
+    <linearGradient id="lapel" x1="0" y1="0" x2=".95" y2=".75">
+      <stop stop-color="#a85657"/><stop offset="1" stop-color="#85333d"/>
+    </linearGradient>
+    <pattern id="twill" patternUnits="userSpaceOnUse" width="4" height="4">
+      <path d="M-1 1L1-1M0 4L4 0M3 5L5 3" stroke="#f7cab0" stroke-width=".55"/>
+    </pattern>
+    <g id="button">
+      <circle r="5.6" cy=".7" fill="#41151f" stroke="#511924"/>
+      <circle r="4.3" fill="#3e2522" stroke="#bb8873" stroke-width=".9"/>
+      <path d="M-1-1l2 2m0-2l-2 2" stroke="#ba917f" stroke-width=".9"/>
+    </g>
+    <g id="arm">
+      <path d="M152 95Q135 101 130 127L109 245l-14 102q19 9 53 10l17-98 23-98Z" fill="url(#sleeve)"/>
+      <path d="M146 105Q131 139 125 202l-5 38-5 51-8 56m41 8 20-124M119 240l-3 15" stroke="#562533" stroke-width="1"/>
+      <path d="M100 315q29 8 54 7l-4 18q-28-1-53-8Z" fill="#8f3841"/>
+      <path d="M102 318l47 7m-50 4 49 8m-49 7q22 9 47 10" stroke="#d08d83" stroke-width=".8" stroke-dasharray="2 2"/>
+      <use href="#button" x="138" y="330"/>
+    </g>
+    <g id="side">
+      <path d="M152 98q27 35 26 96l-5 70-12 189M156 105q27 35 26 92" stroke="#56232b"/>
+      <path d="M184 156l10 80-8 151M220 180l-1 56-3 38" stroke="#64202a" stroke-width=".9"/>
+      <path d="M179 330l24-61 12 4-24 62Z" fill="#67242e"/>
+      <path d="M178 329l24-62 11 4-23 62Z" fill="#9a474d"/>
+      <path d="M181 328l22-58m-15 60 22-57" stroke="#e5a89a" stroke-width=".75" stroke-dasharray="2 2"/>
+      <path d="M154 111Q168 135 174 163M184 401l-4 52" stroke="#dd897e" stroke-width=".75"/>
+      <path d="M141 452l107 6" stroke="#daad97" stroke-width=".9" stroke-dasharray="3 2"/>
+    </g>
+  </defs>
+  <g stroke="#968578" stroke-width=".75">
+    <path d="M69 69H473M69 463H473M270 36v454" stroke-dasharray="5 6" opacity=".58"/>
+    <path d="M66 74V458m-5-384h10m-10 384h10M474 104v239m-5-239h10m-10 239h10"/>
+    <path d="M185 233H48M454 356h37M324 84h115l21-22h31" stroke-dasharray="3 3"/>
+    <circle cx="48" cy="233" r="2" fill="#968578"/><circle cx="491" cy="62" r="2" fill="#968578"/>
+  </g>
+  <g stroke="#451d25" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.45">
+    <use href="#arm"/><use href="#arm" transform="translate(540) scale(-1 1)"/>
+    <path d="M148 97 231 65 310 65 392 97Q364 143 363 174L400 454Q288 475 140 454L177 174Q176 146 148 97Z" fill="url(#cloth)"/>
+    <path d="M227 60Q261 39 313 60L319 105 273 216 218 101Z" fill="#48222b"/>
+    <path d="M224 68Q267 50 316 68L312 96Q263 78 224 96Z" fill="#7d343e"/>
+    <path d="M229 97Q269 76 312 97L271 193Z" fill="#562b32"/>
+    <rect x="254" y="97" width="32" height="11" fill="#d2bda5" stroke-width=".6"/>
+    <path d="M261 101h18m-15 3h12" stroke="#754954" stroke-width=".75"/>
+    <use href="#side"/><use href="#side" transform="translate(540) scale(-1 1)"/>
+    <path d="M253 460V236l2-38" stroke="#501d29" stroke-width="2.5"/>
+    <path d="M257 460V203" stroke="#d19182" stroke-width=".8" stroke-dasharray="3 2"/>
+    <path d="M235 65l64 157-98-96 23-10-25-3Z" fill="#5b222b"/>
+    <path d="M231 63l62 151-95-94 24-9-24-5Z" fill="url(#lapel)"/>
+    <path d="M231 59q-11 13-38 44l40 7-11-8 30 19Z" fill="#9d484f"/>
+    <path d="M228 69l-28 31 22 5m-13 18 70 70" stroke="#dda194" stroke-dasharray="3 2" stroke-width="1"/>
+    <path d="M310 65l-59 160 96-97-23-12 20-4Z" fill="#501e28"/>
+    <path d="M309 60q-12 30-58 154l94-94-26-10 24-6Z" fill="url(#lapel)"/>
+    <path d="M310 58q15 18 37 45l-41 7 11-8-30 20Z" fill="#a14a4e"/>
+    <path d="M310 66l30 34-23 5m19 18-75 75" stroke="#e3ae98" stroke-dasharray="3 2" stroke-width="1"/>
+    <path d="M141 455q132 18 259 0M260 457l108-2" stroke="#501d29"/>
+    <path d="M184 212l3-33m163 63-4 76 10 101M227 371l-7 82M305 318l3 125" stroke="#b36165" stroke-width=".85"/>
+    <path d="M151 99l79-32 78-1 81 33-24 79 32 274q-124 20-254 0l32-274Z" fill="url(#twill)" opacity=".15" stroke="none"/>
+    <use href="#button" x="232" y="202"/><use href="#button" x="306" y="202"/>
+    <use href="#button" x="232" y="252"/><use href="#button" x="306" y="252"/>
+    <use href="#button" x="232" y="302"/><use href="#button" x="306" y="302"/>
+  </g>
+  <path d="M330 270h72l38-39h50m-61 89h60" stroke="#897568" stroke-width=".8" stroke-dasharray="3 3"/>
+  <g fill="#816e60"><circle cx="490" cy="231" r="2"/><circle cx="489" cy="320" r="2"/></g>
+</svg>

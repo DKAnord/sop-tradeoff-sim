@@ -34,10 +34,6 @@ export const CUSTOMER_TIERS = Object.freeze([
   }),
 ]);
 
-export const CUSTOMER_TIER_BY_ID = Object.freeze(
-  Object.fromEntries(CUSTOMER_TIERS.map((tier) => [tier.id, tier])),
-);
-
 export const DEFAULT_CUSTOMER_PRIORITIES = Object.freeze(
   Object.fromEntries(CUSTOMER_TIERS.map((tier) => [tier.id, tier.defaultPriority])),
 );

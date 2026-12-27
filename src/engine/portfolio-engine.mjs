@@ -2,7 +2,7 @@
  * ChainCraft — Stage 1 Portfolio, Assortment Rationalization & NPI Gate Engine
  * Models an 80/20 consumer-goods SKU Pareto curve (1,200 baseline SKUs),
  * halo substitution decay, factory changeover & DC pallet slot relief,
- * forecast WAPE noise reduction, NPI launch gates, and pre-pack standardization.
+ * demand substitution, NPI launch gates and pre-pack standardization.
  */
 
 import { ANNUAL_BASE_UNITS, FAMILIES, FAMILY_IDS } from './catalog.mjs';
@@ -451,7 +451,6 @@ export function evaluatePortfolioPolicy({
 
   const setupCoeff = isFashion ? 0.11 : 0.085;
   const palletCoeff = isFashion ? 0.15 : 0.11;
-  const wapeCoeff = isFashion ? -1.55 : -1.15;
   const liqCoeff = isFashion ? 0.24 : 0.16;
   const optLow = isFashion ? 18 : 12;
   const optHigh = isFashion ? 30 : 20;
@@ -461,7 +460,6 @@ export function evaluatePortfolioPolicy({
   const factoryCapReliefMult = round(tailSetupRelief * npiSetupRelief, 4);
   const palletCapReliefMult = cleanCutPct <= 0 ? 1.0 : round(1 + palletCoeff * ((cleanCutPct / 35) ** 0.85), 4);
 
-  const wapeDeltaPp = cleanCutPct <= 0 ? 0 : round(wapeCoeff * ((cleanCutPct / 35) ** 0.78), 2);
   const tailLiqRelief = cleanCutPct <= 0 ? 1.0 : 1 - liqCoeff * ((cleanCutPct / 35) ** 0.85);
   const liquidationRiskMult = round(npiMeta.liquidationRiskMult * tailLiqRelief, 4);
 
@@ -526,7 +524,6 @@ export function evaluatePortfolioPolicy({
     pickLaborMult: prepackMeta.pickLaborMult,
     handlingDeltaPerUnitEur: prepackMeta.handlingDeltaPerUnitEur,
     tier2MaterialMult: npiMeta.tier2MaterialMult,
-    wapeDeltaPp,
     aspMixDeltaEur: npiMeta.aspMixDeltaEur,
     liquidationRiskMult,
     complexityCostSavedEur: tail.complexityCostSavedEur,

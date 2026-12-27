@@ -4,46 +4,25 @@
  * symmetric Score% = MAE% + |Bias%|, MAPE diagnostics, Pinball Loss (Makridakis et al. 2022),
  * and correlation-adjusted portfolio quantile aggregation.
  */
-import { FAMILIES, FAMILY_IDS } from './catalog.mjs';
-import { getDomainPack } from './domain-packs.mjs';
+import { FAMILY_IDS } from './catalog.mjs';
+import { DOMAIN_PACKS } from './domain-packs.mjs';
 import { clamp, round } from './rng.mjs';
 
 const Z_90 = 1.28155;
 const DEFAULT_PORTFOLIO_RHO = 0.25;
 
-/** Gross-margin EUR/unit weights derived directly from FAMILIES catalog. */
-export const FAMILY_VALUE_WEIGHTS = Object.freeze(
-  Object.fromEntries(FAMILIES.map((f) => [f.id, round(f.aspEur - f.cogsEur, 2)])),
-);
-
-/** Average selling price EUR/unit weights derived directly from FAMILIES catalog. */
-export const FAMILY_ASP_WEIGHTS = Object.freeze(
-  Object.fromEntries(FAMILIES.map((f) => [f.id, round(f.aspEur, 2)])),
-);
-
-const VALUE_WEIGHTS_BY_DOMAIN = Object.freeze({
-  consumer_goods: FAMILY_VALUE_WEIGHTS,
-  fashion_house: Object.freeze(
-    Object.fromEntries(getDomainPack('fashion_house').families.map((f) => [f.id, round(f.aspEur - f.cogsEur, 2)])),
-  ),
-});
-
-const ASP_WEIGHTS_BY_DOMAIN = Object.freeze({
-  consumer_goods: FAMILY_ASP_WEIGHTS,
-  fashion_house: Object.freeze(
-    Object.fromEntries(getDomainPack('fashion_house').families.map((f) => [f.id, round(f.aspEur, 2)])),
-  ),
-});
-
-/** Domain-aware gross-margin EUR/unit weights (defaults to CG for backward compatibility). */
-export function getFamilyValueWeights(domainId = 'consumer_goods') {
-  return VALUE_WEIGHTS_BY_DOMAIN[domainId === 'fashion_house' ? 'fashion_house' : 'consumer_goods'];
+// Build the gross-margin and selling-price weights once per product family.
+function familyWeights(valueOf) {
+  const weights = Object.fromEntries(Object.values(DOMAIN_PACKS).map(({ id, families }) => [
+    id, Object.freeze(Object.fromEntries(families.map(f => [f.id, round(valueOf(f), 2)]))),
+  ]));
+  return domainId => domainId === 'fashion_house' ? weights.fashion_house : weights.consumer_goods;
 }
 
-/** Domain-aware ASP EUR/unit weights (defaults to CG for backward compatibility). */
-export function getFamilyAspWeights(domainId = 'consumer_goods') {
-  return ASP_WEIGHTS_BY_DOMAIN[domainId === 'fashion_house' ? 'fashion_house' : 'consumer_goods'];
-}
+export const getFamilyValueWeights = familyWeights(f => f.aspEur - f.cogsEur);
+export const getFamilyAspWeights = familyWeights(f => f.aspEur);
+export const FAMILY_VALUE_WEIGHTS = getFamilyValueWeights();
+export const FAMILY_ASP_WEIGHTS = getFamilyAspWeights();
 
 /**
  * Computes unit-based accuracy and bias metrics using signed error (pred - actual).

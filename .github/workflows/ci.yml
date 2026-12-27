@@ -14,5 +14,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Run checks, modularity gate, CDN/privacy scans, and tests
+      - name: Run CDN and privacy scans and tests
         run: node scripts/check.mjs

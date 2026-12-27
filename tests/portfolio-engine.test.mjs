@@ -64,7 +64,6 @@ test('neutral 0% baseline preserves 1,200 SKUs and 1.0 multipliers', () => {
   assert.equal(res.palletCapReliefMult, 1.0);
   assert.equal(res.pickLaborMult, 1.0);
   assert.equal(res.handlingDeltaPerUnitEur, 0);
-  assert.equal(res.wapeDeltaPp, 0);
   assert.equal(res.complexityCostSavedEur, 0);
   assert.equal(res.aspMixDeltaEur, 0);
   assert.equal(res.trustDelta, 0.5);
@@ -87,7 +86,6 @@ test('Pareto curve models convex tail, substitution decay, and economic peak in 
   assert.ok(subRate35 >= 0.30 && subRate35 <= 0.34);
 
   assert.equal(p15.sweetSpotStatus, 'optimal_zone');
-  assert.ok(p15.wapeDeltaPp < 0 && p35.wapeDeltaPp === -1.15);
   assert.equal(p35.factoryCapReliefMult, 1.085);
   assert.equal(p35.palletCapReliefMult, 1.11);
   assert.equal(p35.complexityCostSavedEur, 44_000);

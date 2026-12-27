@@ -3,7 +3,7 @@
  * Sanitizes, persists, and base64url-encodes `#pack=` UI display labels
  * without ever embedding private organization names in the repository.
  */
-
+import { fromBase64Url, toBase64Url } from '../base64url.mjs';
 export const LABEL_PACK_STORAGE_KEY = 'chaincraft_workshop_pack_v1';
 const MAX_LABEL_LEN = 48;
 const MAX_HASH_PAYLOAD_LEN = 4096;
@@ -63,33 +63,6 @@ export function sanitizeLabelPack(raw) {
   return hasAny ? Object.freeze(out) : null;
 }
 
-function toBase64Url(str) {
-  const bytes = new TextEncoder().encode(str);
-  let b64;
-  if (typeof globalThis.btoa === 'function') {
-    let bin = '';
-    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
-    b64 = globalThis.btoa(bin);
-  } else {
-    b64 = Buffer.from(bytes).toString('base64');
-  }
-  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function fromBase64Url(b64url) {
-  if (!/^[A-Za-z0-9\-_]+$/.test(b64url)) return null;
-  const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (b64url.length % 4)) % 4);
-  let bytes;
-  if (typeof globalThis.atob === 'function') {
-    const bin = globalThis.atob(b64);
-    bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-  } else {
-    bytes = Buffer.from(b64, 'base64');
-  }
-  return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-}
-
 /** Encodes a sanitized label pack into `#pack=<base64url>`. */
 export function encodeLabelPackHash(pack) {
   const clean = sanitizeLabelPack(pack);
@@ -106,7 +79,7 @@ export function decodeLabelPackHash(hrefOrHash) {
   const match = fragment.match(/(?:^|&)pack=([^&]+)/);
   if (!match?.[1] || match[1].length > MAX_HASH_PAYLOAD_LEN) return null;
   try {
-    const json = fromBase64Url(match[1]);
+    const json = fromBase64Url(match[1], MAX_HASH_PAYLOAD_LEN);
     return json ? sanitizeLabelPack(JSON.parse(json)) : null;
   } catch {
     return null;

@@ -29,6 +29,12 @@ export function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+// UI controls can supply numeric strings. Internal engine calculations use strict clamp above.
+export function clampInput(value, min, max, fallback = min) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+}
+
 /**
  * Round a number to d decimal places, normalizing -0 to 0.
  * @param {number} v

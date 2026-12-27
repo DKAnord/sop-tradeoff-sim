@@ -4,10 +4,7 @@
  * constraints, late-churn frozen commitment tax, GLEC emissions, and Ops responses.
  */
 
-import {
-  ANNUAL_BASE_UNITS, CHANNELS, DEFAULT_HUBS, FACTORY_OVERTIME_CAP, FACTORY_REGULAR_CAP,
-  FAMILY_IDS, SEASONALITY_WEIGHTS,
-} from './catalog.mjs';
+import { CHANNELS, FACTORY_OVERTIME_CAP, FACTORY_REGULAR_CAP, FAMILY_IDS } from './catalog.mjs';
 import { getDomainCoverPolicy, getDomainLogisticsProfile, getDomainPack } from './domain-packs.mjs';
 import { computeFashionOrderbookSplit, getFashionAutoWaveCap } from './fashion-physics.mjs';
 import { resolvePackLabel } from './label-pack.mjs';
@@ -50,10 +47,7 @@ function buildCoreFlow({
   minOceanOrderPct = 0, oceanDistanceDelta = 0, nonMoverUnits = 0, tailCutPct = 0,
 }) {
   const isFashion = domainId === 'fashion_house';
-  const pack = isFashion ? getDomainPack('fashion_house') : null;
-  const hubsCfg = isFashion ? pack.hubs : DEFAULT_HUBS;
-  const seasonWeights = isFashion ? pack.seasonalityWeights : SEASONALITY_WEIGHTS;
-  const annualBase = isFashion ? pack.annualBaseUnits : ANNUAL_BASE_UNITS;
+  const { hubs: hubsCfg, seasonalityWeights: seasonWeights, annualBaseUnits: annualBase } = getDomainPack(domainId);
   const baseShare = isFashion ? 0.78 : BASE_NORTH_SHARE;
   const effOffload = isFashion ? clamp(Number(proactiveOffloadPct) || 0, 0, 40) : 0;
 
@@ -172,16 +166,37 @@ function buildCoreFlow({
   };
 }
 
-function buildGraph(flow, { airChasePct, leadTimeDays, hasShock, airEmissionScale = 1.0, autoHubName = 'North Hub DC', manualHubName = 'Central Hub DC', logProf = getDomainLogisticsProfile('consumer_goods') }) {
-  const airOceanRatio = Math.round(logProf.airKgCo2ePerUnit / logProf.oceanKgCo2ePerUnit);
-  const safRatio = Math.round((logProf.airKgCo2ePerUnit * 0.75) / logProf.oceanKgCo2ePerUnit);
+// Full graphs and fast projections use the same thresholds and allocation rules.
+function nodeStatuses(flow, airChasePct, leadTimeDays) {
   const northSt = flow.overflow3pl && flow.northHubUtilPct >= 100 ? 'amber' : statusFromUtil(flow.northHubUtilPct, 90, 100);
   const centralSt = flow.overflow3pl && flow.centralHubUtilPct >= 100 ? 'amber' : statusFromUtil(flow.centralHubUtilPct, 90, 100);
   const factorySt = flow.factoryCapShortfall > 0 ? 'red' : flow.factoryLoad > flow.regCap ? 'amber' : statusFromUtil(flow.factoryUtilPct, 94, 105);
   const nearSt = flow.nearshoreUnits > 12_000 ? 'amber' : 'ok';
   const airSt = flow.totalAirUnits >= 10_000 || airChasePct >= 20 ? 'red' : flow.totalAirUnits >= 5_500 || airChasePct >= 12 ? 'amber' : 'ok';
   const oceanSt = leadTimeDays >= 48 || flow.oceanDistanceDelta >= 6_000 ? 'red' : leadTimeDays >= 40 || flow.oceanDistanceDelta >= 3_000 ? 'amber' : 'ok';
+  return { northSt, centralSt, factorySt, nearSt, airSt, oceanSt };
+}
+
+function channelFills(flow) {
   const fillRatio = clamp(flow.constrainedSupplyUnits / Math.max(1, flow.demand), 0.5, 1.0);
+  const rationedUnits = Math.max(0, flow.demand - flow.effectiveDemand);
+  return CHANNELS.map(ch => {
+    const chDem = flow.demand * ch.share;
+    const chRation = ch.id === 'wholesale' ? rationedUnits : 0;
+    const chFillRatio = ch.id === 'wholesale' && chRation > 0
+      ? clamp(Math.min(fillRatio, 1 - chRation / Math.max(1, chDem)), 0.5, 1.0)
+      : fillRatio;
+    const chFillPct = round(clamp(chFillRatio * 100, 0, 100), 0);
+    const chFlow = Math.round(chDem * chFillRatio);
+    const st = chFillPct < 89 ? 'red' : chFillPct < 95 ? 'amber' : 'ok';
+    return { ch, chRation, chFillPct, chFlow, st };
+  });
+}
+
+function buildGraph(flow, { statuses, channels, leadTimeDays, hasShock, airEmissionScale = 1.0, autoHubName = 'North Hub DC', manualHubName = 'Central Hub DC', logProf = getDomainLogisticsProfile('consumer_goods') }) {
+  const airOceanRatio = Math.round(logProf.airKgCo2ePerUnit / logProf.oceanKgCo2ePerUnit);
+  const safRatio = Math.round((logProf.airKgCo2ePerUnit * 0.75) / logProf.oceanKgCo2ePerUnit);
+  const { northSt, centralSt, factorySt, nearSt, airSt, oceanSt } = statuses;
   const hubSum = Math.max(1, flow.northLoad + flow.centralLoad);
   const northCapLabel = flow.overflow3pl && flow.northLoad > flow.northCap ? `${Math.round(flow.northCap / 1000)}k+3PL` : `${Math.round(flow.northCap / 1000)}k`;
   const centralCapLabel = flow.overflow3pl && flow.centralLoad > flow.centralCap ? `${Math.round(flow.centralCap / 1000)}k+3PL` : `${Math.round(flow.centralCap / 1000)}k`;
@@ -263,16 +278,7 @@ function buildGraph(flow, { airChasePct, leadTimeDays, hasShock, airEmissionScal
     { from: 'air_lane', to: 'central_hub', flowUnits: Math.round(flow.totalAirUnits * 0.35), mode: 'air', status: airSt },
   ];
 
-  const rationedUnits = Math.max(0, flow.demand - flow.effectiveDemand);
-  for (const ch of CHANNELS) {
-    const chDem = flow.demand * ch.share;
-    const chRation = ch.id === 'wholesale' ? rationedUnits : 0;
-    const chFillRatio = ch.id === 'wholesale' && chRation > 0
-      ? clamp(Math.min(fillRatio, 1 - chRation / Math.max(1, chDem)), 0.5, 1.0)
-      : fillRatio;
-    const chFillPct = round(clamp(chFillRatio * 100, 0, 100), 0);
-    const chFlow = Math.round(chDem * chFillRatio);
-    const st = chFillPct < 89 ? 'red' : chFillPct < 95 ? 'amber' : 'ok';
+  for (const { ch, chRation, chFillPct, chFlow, st } of channels) {
     nodes.push({
       id: ch.id, tier: 4, label: ch.name, metricKind: 'fill',
       metric: `${Math.round(chFlow / 1000)}k u fill`,
@@ -369,36 +375,7 @@ function buildPushbackOptions(baseFlow, args, baseCo2, onlyId = null) {
   });
 }
 
-/**
- * Evaluate 4-tier supply constraints, utilization, Late-Churn tax, CO₂e, and Ops pushback.
- */
-function countNodeSeverities(flow, airChasePct, leadTimeDays) {
-  const northSt = flow.overflow3pl && flow.northHubUtilPct >= 100 ? 'amber' : statusFromUtil(flow.northHubUtilPct, 90, 100);
-  const centralSt = flow.overflow3pl && flow.centralHubUtilPct >= 100 ? 'amber' : statusFromUtil(flow.centralHubUtilPct, 90, 100);
-  const factorySt = flow.factoryCapShortfall > 0 ? 'red' : flow.factoryLoad > flow.regCap ? 'amber' : statusFromUtil(flow.factoryUtilPct, 94, 105);
-  const nearSt = flow.nearshoreUnits > 12_000 ? 'amber' : 'ok';
-  const airSt = flow.totalAirUnits >= 10_000 || airChasePct >= 20 ? 'red' : flow.totalAirUnits >= 5_500 || airChasePct >= 12 ? 'amber' : 'ok';
-  const oceanSt = leadTimeDays >= 48 || flow.oceanDistanceDelta >= 6_000 ? 'red' : leadTimeDays >= 40 || flow.oceanDistanceDelta >= 3_000 ? 'amber' : 'ok';
-  let red = 0, amber = 0;
-  for (const st of [northSt, centralSt, factorySt, nearSt, airSt, oceanSt]) {
-    if (st === 'red') red += 1;
-    else if (st === 'amber') amber += 1;
-  }
-  const fillRatio = clamp(flow.constrainedSupplyUnits / Math.max(1, flow.demand), 0.5, 1.0);
-  const rationedUnits = Math.max(0, flow.demand - flow.effectiveDemand);
-  for (const ch of CHANNELS) {
-    const chDem = flow.demand * ch.share;
-    const chRation = ch.id === 'wholesale' ? rationedUnits : 0;
-    const chFillRatio = ch.id === 'wholesale' && chRation > 0
-      ? clamp(Math.min(fillRatio, 1 - chRation / Math.max(1, chDem)), 0.5, 1.0)
-      : fillRatio;
-    const chFillPct = round(clamp(chFillRatio * 100, 0, 100), 0);
-    if (chFillPct < 89) red += 1;
-    else if (chFillPct < 95) amber += 1;
-  }
-  return { bottleneckCount: red, tightCount: amber };
-}
-
+/** Evaluate 4-tier supply constraints, utilization, Late-Churn tax, CO₂e, and Ops pushback. */
 export function evaluateSupplyConstraints({
   consensusByFamily = null, totalConsensusUnits = 50_000, onHandByFamily = null, pipeline = null,
   leadTimeDays = 34, airChasePct = 6, hubShiftPct = 0, pullForwardPct = 0,
@@ -412,8 +389,7 @@ export function evaluateSupplyConstraints({
   minOceanOrderPct = null, oceanDistanceDelta = null, nonMoverUnits = 0,
 } = {}) {
   const isFashion = domainId === 'fashion_house';
-  const pack = isFashion ? getDomainPack('fashion_house') : null;
-  const hubsCfg = isFashion ? pack.hubs : DEFAULT_HUBS;
+  const hubsCfg = getDomainPack(domainId).hubs;
   const autoHubName = isFashion ? resolvePackLabel(labelPack, 'hubs.auto', hubsCfg[0].name) : hubsCfg[0].name;
   const manualHubName = isFashion ? resolvePackLabel(labelPack, 'hubs.manual', hubsCfg[1].name) : hubsCfg[1].name;
   const effOffload = isFashion ? clamp(Number(proactiveOffloadPct) || 0, 0, 40) : 0;
@@ -494,18 +470,19 @@ export function evaluateSupplyConstraints({
     })
     : baseFlow;
 
+  const statuses = nodeStatuses(effFlow, effAirPct, effLead);
+  const channels = channelFills(effFlow);
   const graph = skipGraph ? null : buildGraph(effFlow, {
-    airChasePct: effAirPct, leadTimeDays: effLead, hasShock: Boolean(shock),
+    statuses, channels, leadTimeDays: effLead, hasShock: Boolean(shock),
     airEmissionScale: effAirScale, autoHubName, manualHubName, logProf: getDomainLogisticsProfile(sciArgs.domainId),
   });
   const hubs = skipGraph ? [] : [
     { id: hubsCfg[0].id, name: autoHubName, capUnits: effFlow.northCap, loadUnits: effFlow.northLoad, utilPct: effFlow.northHubUtilPct },
     { id: hubsCfg[1].id, name: manualHubName, capUnits: effFlow.centralCap, loadUnits: effFlow.centralLoad, utilPct: effFlow.centralHubUtilPct },
   ];
-  const sevCounts = graph
-    ? { bottleneckCount: graph.nodes.filter((n) => n.status === 'red').length, tightCount: graph.nodes.filter((n) => n.status === 'amber').length }
-    : countNodeSeverities(effFlow, effAirPct, effLead);
-  const { bottleneckCount, tightCount } = sevCounts;
+  const severities = [...Object.values(statuses), ...channels.map(c => c.st)];
+  const bottleneckCount = severities.filter(s => s === 'red').length;
+  const tightCount = severities.filter(s => s === 'amber').length;
   const pushbackSeverity = bottleneckCount > 0 || baseFlow.peakHubUtilPct >= 100 || baseFlow.factoryUtilPct >= 105 ? 'red'
     : tightCount > 0 || baseFlow.peakHubUtilPct >= 90 || baseFlow.factoryUtilPct >= 94 || pushbackReasons.length > 0 ? 'amber' : 'none';
 

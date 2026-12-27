@@ -4,35 +4,134 @@
  */
 
 import {
-  DEMAND_REGIME_CATALOG,
-  DEMAND_REGIME_IDS,
-  POLICY_MATURITY_CATALOG,
-  POLICY_MATURITY_IDS,
-  computeEconomicServiceTarget,
-  computeRegimeOrderJumpDemo,
-  getRegimeCarryShare,
-  runVn2PolicyReplay,
+  DEMAND_REGIME_CATALOG, DEMAND_REGIME_IDS, POLICY_MATURITY_CATALOG, POLICY_MATURITY_IDS,
+  computeEconomicServiceTarget, computeRegimeOrderJumpDemo, getRegimeCarryShare, runVn2PolicyReplay,
 } from './inventory-science.mjs';
-import {
-  ADVANCED_LEVER_BOUNDS,
-  SANDBOX_CUSTOMER_POLICIES,
-  SANDBOX_CUSTOMER_POLICY_CATALOG,
-  evaluateSandboxAdvanced,
-  normalizeSandboxAdvanced,
-} from './sandbox-advanced.mjs';
+import { MONTH_NAMES as MONTHS } from './catalog.mjs';
+import { clampInput as clamp, createRng as mulberry32, clampInput } from './rng.mjs';
+
+// --- Sandbox Advanced Levers ---
+
+export const SANDBOX_CUSTOMER_POLICIES = Object.freeze([
+  'fair_share', 'pocket_margin_lp', 'sla_shield', 'd2c_cash_first', 'custom',
+]);
+
+export const SANDBOX_CUSTOMER_POLICY_CATALOG = Object.freeze({
+  fair_share: Object.freeze({ id: 'fair_share', label: 'Pro-Rata Fair Share', shortLabel: 'Fair Share' }),
+  pocket_margin_lp: Object.freeze({ id: 'pocket_margin_lp', label: 'Pocket-Margin & SLA LP', shortLabel: 'Pocket-Margin LP' }),
+  sla_shield: Object.freeze({ id: 'sla_shield', label: 'Wholesale SLA Shield', shortLabel: 'SLA Shield' }),
+  d2c_cash_first: Object.freeze({ id: 'd2c_cash_first', label: 'D2C Cash First', shortLabel: 'D2C Cash First' }),
+  custom: Object.freeze({ id: 'custom', label: 'Custom Account Priorities', shortLabel: 'Custom Mix' }),
+});
+
+const ADVANCED_LEVER_BOUNDS = Object.freeze({
+  tailCutPct: Object.freeze({ min: 0, max: 35, step: 1, default: 0 }),
+  materialCapPct: Object.freeze({ min: 75, max: 115, step: 1, default: 100 }),
+});
+
+function readLever(value, { min, max, default: fallback }) {
+  return clampInput(value, min, max, fallback);
+}
+
+function normalizeSandboxAdvanced(input = {}) {
+  return {
+    tailCutPct: readLever(input.tailCutPct, ADVANCED_LEVER_BOUNDS.tailCutPct),
+    customerPolicy: SANDBOX_CUSTOMER_POLICIES.includes(input.customerPolicy) ? input.customerPolicy : 'fair_share',
+    materialCapPct: readLever(input.materialCapPct, ADVANCED_LEVER_BOUNDS.materialCapPct),
+    demandRegime: DEMAND_REGIME_IDS.includes(input.demandRegime) ? input.demandRegime : 'lost_sales',
+    policyMaturity: POLICY_MATURITY_IDS.includes(input.policyMaturity) ? input.policyMaturity : 'default',
+    censoredHistory: Boolean(input.censoredHistory),
+  };
+}
+
+/**
+ * Evaluate continuous, inventory-conserving Sandbox modifiers for SKU pruning,
+ * Tier-2 material quota, and Customer Cost-to-Serve allocation rules.
+ */
+export function evaluateSandboxAdvanced(levers = {}, baseStockoutPenaltyEur = 6.50, baselineMonthlyDemand = 50_000) {
+  const { tailCutPct, customerPolicy, materialCapPct } = normalizeSandboxAdvanced(levers);
+  const isDefault = tailCutPct === 0 && customerPolicy === 'fair_share' && materialCapPct === 100;
+  const baseMatCapAt100 = baselineMonthlyDemand * 1.40;
+
+  if (isDefault) {
+    return {
+      isDefault: true, tailCutPct: 0, customerPolicy: 'fair_share', materialCapPct: 100,
+      activeSkuCount: 1200, demandRetentionMult: 1.0,
+      safetyBufferMult: 1.0, hubCapMult: 1.0, monthlyComplexitySavedEur: 0, portfolioAspDeltaEur: 0,
+      monthlyMaterialCapUnits: baseMatCapAt100, materialRespMult: 1.0, monthlyMaterialRetainerEur: 0,
+      unitMarginDeltaEur: 0, shortageMixBonusPerUnitEur: 0,
+      stockoutPenaltyEur: baseStockoutPenaltyEur, dsoWcMult: 1.0,
+    };
+  }
+
+  const u = tailCutPct / 35;
+  const activeSkuCount = Math.round(1200 * (1 - tailCutPct / 100));
+  const grossPrunedShare = 0.155 * Math.pow(u, 1.72);
+  const subRate = tailCutPct <= 18
+    ? 0.68 - 0.04 * (tailCutPct / 18)
+    : 0.64 - 0.32 * ((tailCutPct - 18) / 17);
+  const demandRetentionMult = 1 - grossPrunedShare * (1 - subRate);
+  const safetyBufferMult = 1 - 0.14 * Math.min(1, tailCutPct / 20);
+  const hubCapMult = 1 + 0.11 * u;
+  const monthlyComplexitySavedEur = tailCutPct === 0 ? 0 : Math.round(44_000 * (1 - Math.pow(1 - u, 1.65)));
+  const portfolioAspDeltaEur = tailCutPct === 0
+    ? 0
+    : tailCutPct <= 20
+      ? 0.35 * Math.sin((tailCutPct / 20) * (Math.PI / 2))
+      : 0.35 - 2.15 * Math.pow((tailCutPct - 20) / 15, 1.35);
+
+  const matRelief = 1 + 0.05 * u;
+  const quotaFactor = 1.40 + (materialCapPct - 100) * 0.0256;
+  const monthlyMaterialCapUnits = baselineMonthlyDemand * quotaFactor * matRelief;
+  const materialRespMult = materialCapPct > 100 ? 1 + ((materialCapPct - 100) / 15) * 0.08 : 1.0;
+  const monthlyMaterialRetainerEur = materialCapPct > 100
+    ? Math.round(Math.pow((materialCapPct - 100) / 15, 1.3) * 9_500)
+    : 0;
+
+  let unitMarginDeltaEur = 0;
+  let shortageMixBonusPerUnitEur = 0;
+  let stockoutPenaltyEur = baseStockoutPenaltyEur;
+  let dsoWcMult = 1.0;
+  if (customerPolicy === 'pocket_margin_lp') {
+    unitMarginDeltaEur = 0.42;
+    shortageMixBonusPerUnitEur = 5.20;
+    stockoutPenaltyEur = 2.60;
+    dsoWcMult = 0.955;
+  } else if (customerPolicy === 'sla_shield') {
+    unitMarginDeltaEur = -0.28;
+    shortageMixBonusPerUnitEur = 2.10;
+    stockoutPenaltyEur = 2.20;
+    dsoWcMult = 1.05;
+  } else if (customerPolicy === 'd2c_cash_first') {
+    unitMarginDeltaEur = 0.55;
+    shortageMixBonusPerUnitEur = -1.50;
+    stockoutPenaltyEur = 12.40;
+    dsoWcMult = 0.88;
+  } else if (customerPolicy === 'custom') {
+    unitMarginDeltaEur = 0.20;
+    shortageMixBonusPerUnitEur = 2.40;
+    stockoutPenaltyEur = 4.50;
+    dsoWcMult = 0.98;
+  }
+
+  return {
+    isDefault: false, tailCutPct, customerPolicy, materialCapPct, activeSkuCount,
+    demandRetentionMult, safetyBufferMult, hubCapMult,
+    monthlyComplexitySavedEur, portfolioAspDeltaEur, monthlyMaterialCapUnits,
+    materialRespMult, monthlyMaterialRetainerEur, unitMarginDeltaEur,
+    shortageMixBonusPerUnitEur, stockoutPenaltyEur, dsoWcMult,
+  };
+}
+
+// --- Core Season Simulation ---
 
 export {
-  SANDBOX_CUSTOMER_POLICIES,
-  SANDBOX_CUSTOMER_POLICY_CATALOG,
   DEMAND_REGIME_IDS,
   DEMAND_REGIME_CATALOG,
   POLICY_MATURITY_IDS,
   POLICY_MATURITY_CATALOG,
-  computeEconomicServiceTarget,
   computeRegimeOrderJumpDemo,
 };
-
-export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // Sum is exactly 12.00 so annual baseline demand stays 600,000 units (€24M @ €40/unit)
 export const SEASONALITY = [0.72, 0.70, 0.85, 0.92, 0.98, 1.05, 0.95, 1.08, 1.15, 1.18, 1.32, 1.10];
@@ -73,49 +172,20 @@ export const LEVER_BOUNDS = Object.freeze({
   materialCapPct: ADVANCED_LEVER_BOUNDS.materialCapPct,
 });
 
-export const DEFAULT_LEVERS = Object.freeze({
-  airChasePct: 12,
-  safetyWeeks: 3.5,
-  leadTimeDays: 34,
-  markdownWeek: 7,
-  demandVolatility: 20,
-  salesBiasPct: 0,
-  autoDebias: false,
-  tailCutPct: 0,
-  customerPolicy: 'fair_share',
-  materialCapPct: 100,
-  demandRegime: 'lost_sales',
-  policyMaturity: 'default',
-  censoredHistory: false,
-});
+export const DEFAULT_LEVERS = Object.freeze(normalizeLevers());
 
-/** Deterministic Mulberry32 PRNG */
-export function createRng(seed = 2026) {
-  let state = (seed >>> 0) || 1;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/** Clamp a numeric value cleanly with finite fallback */
-export function clamp(val, min, max, fallback = min) {
-  const n = Number(val);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, n));
-}
+// The sandbox historically maps a zero seed to 1.
+const createRng = (seed = 2026) => mulberry32((seed >>> 0) || 1);
 
 /** Sanitize and bound user levers (incl. optional bias & advanced portfolio/CTS/material levers) */
 export function normalizeLevers(input = {}) {
   return {
-    airChasePct: clamp(input.airChasePct, LEVER_BOUNDS.airChasePct.min, LEVER_BOUNDS.airChasePct.max, DEFAULT_LEVERS.airChasePct),
-    safetyWeeks: clamp(input.safetyWeeks, LEVER_BOUNDS.safetyWeeks.min, LEVER_BOUNDS.safetyWeeks.max, DEFAULT_LEVERS.safetyWeeks),
-    leadTimeDays: clamp(input.leadTimeDays, LEVER_BOUNDS.leadTimeDays.min, LEVER_BOUNDS.leadTimeDays.max, DEFAULT_LEVERS.leadTimeDays),
-    markdownWeek: Math.round(clamp(input.markdownWeek, LEVER_BOUNDS.markdownWeek.min, LEVER_BOUNDS.markdownWeek.max, DEFAULT_LEVERS.markdownWeek)),
-    demandVolatility: clamp(input.demandVolatility, LEVER_BOUNDS.demandVolatility.min, LEVER_BOUNDS.demandVolatility.max, DEFAULT_LEVERS.demandVolatility),
-    salesBiasPct: clamp(input.salesBiasPct, LEVER_BOUNDS.salesBiasPct.min, LEVER_BOUNDS.salesBiasPct.max, DEFAULT_LEVERS.salesBiasPct),
+    airChasePct: readLever(input.airChasePct, LEVER_BOUNDS.airChasePct),
+    safetyWeeks: readLever(input.safetyWeeks, LEVER_BOUNDS.safetyWeeks),
+    leadTimeDays: readLever(input.leadTimeDays, LEVER_BOUNDS.leadTimeDays),
+    markdownWeek: Math.round(readLever(input.markdownWeek, LEVER_BOUNDS.markdownWeek)),
+    demandVolatility: readLever(input.demandVolatility, LEVER_BOUNDS.demandVolatility),
+    salesBiasPct: readLever(input.salesBiasPct, LEVER_BOUNDS.salesBiasPct),
     autoDebias: Boolean(input.autoDebias),
     ...normalizeSandboxAdvanced(input),
   };
@@ -151,7 +221,7 @@ export function generateDemandSeries(seed = 2026, demandVolatility = 20, demandS
 }
 
 /** Distribute an order quantity into future arrival month buckets; returns same-month arrival (<30d) */
-export function scheduleOceanOrder(pipeline, currentMonth, qty, leadTimeDays) {
+function scheduleOceanOrder(pipeline, currentMonth, qty, leadTimeDays) {
   const lagMonths = Math.max(0.5, leadTimeDays / 30);
   const lo = Math.floor(lagMonths);
   const frac = lagMonths - lo;
@@ -162,14 +232,14 @@ export function scheduleOceanOrder(pipeline, currentMonth, qty, leadTimeDays) {
 }
 
 /** Sum pipeline units not yet arrived strictly after month m */
-export function sumPipelineUnits(pipeline, afterMonth) {
+function sumPipelineUnits(pipeline, afterMonth) {
   let total = 0;
   for (let k = afterMonth + 1; k < pipeline.length; k += 1) total += pipeline[k] || 0;
   return total;
 }
 
 /** Transparent 0-100 Composite Balanced Score from KPIs */
-export function computeBalancedScore({ ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur, co2PerUnitKg }) {
+function computeBalancedScore({ ebtMarginPct, serviceLevelPct, peakWorkingCapitalEur, co2PerUnitKg }) {
   const marginScore = clamp((ebtMarginPct / 16) * 100, 0, 100, 0);
   const serviceScore = clamp(((serviceLevelPct - 78) / 22) * 100, 0, 100, 0);
   const wcScore = clamp(((4_200_000 - peakWorkingCapitalEur) / 2_900_000) * 100, 0, 100, 0);
@@ -211,15 +281,10 @@ export function simulateSeason(leverInput = {}, options = {}) {
   const biasFactor = 1 + effectiveSalesBiasPct / 100;
   const ef = freightEmissionsPerUnit(oceanDistanceKm, airDistanceKm);
   const rawSeries = options.demandSeries || generateDemandSeries(seed, levers.demandVolatility, demandScale);
-  const forecast = adv.isDefault
-    ? rawSeries.forecast
-    : rawSeries.forecast.map((f) => Math.max(5_000, Math.round(f * adv.demandRetentionMult)));
-  const actual = adv.isDefault
-    ? rawSeries.actual
-    : rawSeries.actual.map((a, idx) => {
-      const f0 = rawSeries.forecast[idx];
-      return Math.max(5_000, Math.round((f0 + (a - f0) * adv.forecastNoiseDampMult) * adv.demandRetentionMult));
-    });
+  const retained = series => adv.demandRetentionMult === 1 ? series
+    : series.map(units => Math.max(5_000, Math.round(units * adv.demandRetentionMult)));
+  const forecast = retained(rawSeries.forecast);
+  const actual = retained(rawSeries.actual);
   const planForecast = effectiveSalesBiasPct === 0 ? forecast : forecast.map((f) => Math.max(5_000, f * biasFactor));
   const carryShare = getRegimeCarryShare(levers.demandRegime);
   const policyMaturity = levers.policyMaturity;

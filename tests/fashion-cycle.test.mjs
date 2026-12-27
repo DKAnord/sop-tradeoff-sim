@@ -177,7 +177,7 @@ test('fashion 5-seat role-play, consumer goods isolation & mp-client #pack= URL 
   assert.equal(getRoleplaySeatsForDomain('consumer_goods'), ROLEPLAY_SEATS);
   const fSeats = getRoleplaySeatsForDomain('fashion_house');
   assert.notEqual(fSeats, ROLEPLAY_SEATS);
-  assert.equal(fSeats.portfolio.title, 'Assortment & Brand Tail');
+  assert.equal(new Set(Object.values(fSeats).map(seat => seat.shortTitle)).size, 5);
   assert.deepEqual(ROLEPLAY_SEATS.operations.ownedKeys, ['opsResponseId', 'pullForwardPct']);
 
   const fGame = createIbpGame({ scenarioId: 'fashion_balanced' });
@@ -293,7 +293,7 @@ test('v11.1: Fashion attribution, Role-Play ripple/signals & nonMoverUnits conse
   assert.match(JSON.stringify(pfSig.visibleMetrics), /100,000/);
 
   const sum = summarizeRoleplayYear(rp1.game);
-  assert.match(sum.seatSummaries.portfolio.empathyLesson, /100,000|Decoupled|Integrated IBP/);
+  assert.match(sum.seatSummaries.portfolio.question, /styles/i);
 
   // Force scarce ending stock so endOnHand < fashionFlow.proactiveClearedUnits
   const scarceActor = cloneActor(g.human);
@@ -395,15 +395,12 @@ test('v12.0 regressions: continuous skuClearancePct, leadTime<30 mass conservati
   assert.ok(fIds.includes('customer_cts'));
   assert.ok(!fIds.includes('portfolio_cts'));
 
-  // Bug #12b: policy_switch attribution card emitted on switch, zero fake fee when holding
+  // Switching pack policy costs money. Holding the same policy has no charge.
   let swGame = createIbpGame({ scenarioId: 'balanced_year', seed: 2026 });
   swGame = commitIbpMonth(swGame, { ...getDefaultMonthDecision(swGame), prepackRatio: 'strict_prepack' }).game;
-  const swAttr = attributeTurnDecisions({
-    game: swGame, monthIdx: 1, actorBefore: cloneActor(swGame.human), arena: swGame.currentArena,
-    shock: getShockForMonth(swGame.scenario, 1),
-    decision: { ...getDefaultMonthDecision(swGame), prepackRatio: 'balanced_packs' },
-  });
-  assert.ok(swAttr.negatives.some((n) => n.id === 'policy_switch'));
+  const switched = commitIbpMonth(swGame, getDefaultMonthDecision(swGame)).monthResult;
+  assert.ok(switched.policySwitchFeeEur > 0);
+  assert.deepEqual(switched.attribution.comparisons, []);
   const holdPrev = previewMonthPlan(swGame, { ...getDefaultMonthDecision(swGame), prepackRatio: 'strict_prepack' });
   assert.equal(holdPrev.projectedMetrics.policySwitchFeeEur, 0);
   const legacyBridge = computeZeroPlugBridge({

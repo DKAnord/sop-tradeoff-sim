@@ -10,7 +10,7 @@ import { generateDemandHistory, runForecastArena } from '../src/engine/forecast-
 import { commitIbpMonth, createIbpGame, getDefaultMonthDecision, previewMonthPlan } from '../src/engine/ibp-cycle.mjs';
 import { normalizeDecision, pickBotDecision } from '../src/engine/ibp-helpers.mjs';
 import { DEFAULT_LEVERS, simulateSeason } from '../src/engine/model.mjs';
-import { auditScheduleRegistries, buildScenarioRunSchedule, scaleShockInstance } from '../src/engine/probabilistic-run.mjs';
+import { auditScheduleRegistries, buildScenarioRunSchedule, scaleShockInstance } from '../src/engine/shocks.mjs';
 import { SEAT_IDS, getSeatAllowedKeys, mergeSeatDecisions, pickAiSiloDecision, resolveRoleplayMonth } from '../src/engine/roleplay-silos.mjs';
 import { ALL_SCENARIOS, SHOCK_DECK, getShockForMonth } from '../src/engine/shocks.mjs';
 import { evaluateSupplyConstraints } from '../src/engine/supply-network.mjs';
@@ -264,7 +264,7 @@ test('Invariant 5: lever directionality & Sandbox baseline anchor hold', () => {
   for (let m = 0; m < 4; m += 1) sg = commitIbpMonth(sg, getDefaultMonthDecision(sg)).game;
   const spPrev = previewMonthPlan(sg, { ...getDefaultMonthDecision(sg), opsResponseId: null });
   const spRation = spPrev.constraints.pushbackOptions.find((o) => o.id === 'ration_defer');
-  assert.ok(spRation.netEnterpriseDeltaEur < 0, `expected negative netEnterpriseDeltaEur, got ${spRation.netEnterpriseDeltaEur}`);
+  assert.ok(spRation.pipelineDeltaUnits < 0);
 
   // ml_driver responds meaningfully to promo/price driver signal (no Ridge collapse).
   const hist = generateDemandHistory(2026, 18, 'consumer_goods');

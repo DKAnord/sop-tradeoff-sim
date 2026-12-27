@@ -7,7 +7,7 @@
 
 import { DEMAND_REGIME_CATALOG, POLICY_MATURITY_CATALOG } from '../engine/model.mjs';
 import { getResearchNote } from '../engine/decision-context.mjs';
-import { escapeHtml, fmtEurK, fmtPct, fmtUnits } from './format.mjs';
+import { escapeHtml, formatCompactEur, formatPct, formatUnits } from './format.mjs';
 
 const CURVE_META = [
   {
@@ -40,7 +40,7 @@ function fmtDeltaEurK(val) {
   const n = Math.round(Number(val) || 0);
   if (Math.abs(n) < 500) return '€0k';
   const sign = n < 0 ? '-' : '+';
-  return `${sign}${fmtEurK(Math.abs(n))}`;
+  return `${sign}${formatCompactEur(Math.abs(n))}`;
 }
 
 function fmtShortEurTick(val) {
@@ -129,7 +129,7 @@ function buildReplaySvg(replay, activeSafetyWeeks) {
       const isBest = Boolean(best && p.safetyWeeks === best.safetyWeeks);
       if (isBest && m.key === 'l3_dynamic') {
         dots.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="9.5" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="1.5" />`);
-        const callText = `Best ${fmtEurK(p.totalInvCostEur)}`;
+        const callText = `Best ${formatCompactEur(p.totalInvCostEur)}`;
         const pillW = Math.max(82, callText.length * 7.2 + 16);
         const pillH = 20;
         const plotBottom = pad.top + plotH;
@@ -141,7 +141,7 @@ function buildReplaySvg(replay, activeSafetyWeeks) {
           + `<text x="${(pillX + pillW / 2).toFixed(1)}" y="${(pillY + 14).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary-ink)" class="tabular">${escapeHtml(callText)}</text>`
           + `</g>`;
       }
-      const tip = `${m.label} · ${p.safetyWeeks}w: ${fmtEurK(p.totalInvCostEur)} inv cost (Hold ${fmtEurK(p.holdingEur)}, Short ${fmtEurK(p.shortageEur)}, Liq ${fmtEurK(p.liquidationEur)}) · Fill ${fmtPct(p.serviceLevelPct)}`;
+      const tip = `${m.label} · ${p.safetyWeeks}w: ${formatCompactEur(p.totalInvCostEur)} inv cost (Hold ${formatCompactEur(p.holdingEur)}, Short ${formatCompactEur(p.shortageEur)}, Liq ${formatCompactEur(p.liquidationEur)}) · Fill ${formatPct(p.serviceLevelPct)}`;
       const fill = isBest ? m.stroke : 'var(--surface)';
       const stroke = isBest ? 'var(--surface)' : m.stroke;
       dots.push(`<g role="img" aria-label="${escapeHtml(tip)}"><title>${escapeHtml(tip)}</title>${renderMarker(m.shape, cx, cy, 4.2, fill, stroke, isBest)}</g>`);
@@ -180,7 +180,7 @@ export function renderSandboxSciencePanel(hostEl, { levers = {}, kpis = {}, repl
   const savings = Math.round(Number(replay.l3SavingsVsL1Eur) || 0);
   const badgeCls = savings > 0 ? 'badge-good' : savings < 0 ? 'badge-warn' : 'badge-neutral';
   const badgeText = savings > 0
-    ? `L3 Dynamic saves ${fmtEurK(savings)} vs L1 Static`
+    ? `L3 Dynamic saves ${formatCompactEur(savings)} vs L1 Static`
     : `L3 Δ ${fmtDeltaEurK(savings)} vs L1 Static`;
 
   const eco = replay.economicTarget || kpis.economicTarget || {};
@@ -195,12 +195,12 @@ export function renderSandboxSciencePanel(hostEl, { levers = {}, kpis = {}, repl
   const spiralAlertHtml = kpis.censoredHistory && (Number(kpis.censoredMonths) || 0) > 0
     ? `
       <div class="sb-spiral-alert" role="status">
-        <strong>"100% Accuracy" Stockout Death Spiral Detected</strong>
+        <strong>Sales history understates demand</strong>
         <p>
           ${Number(kpis.censoredMonths)} censored month${Number(kpis.censoredMonths) === 1 ? '' : 's'} hid
-          <strong class="tabular">${fmtUnits(kpis.cumulativeLostSignalUnits)} u</strong> of true demand from ERP sales feeds.
-          Apparent accuracy reads <strong class="tabular">${fmtPct(kpis.apparentAccuracyPct)}</strong> while true fill rate dropped to
-          <strong class="tabular">${fmtPct(kpis.serviceLevelPct)}</strong>.
+          <strong class="tabular">${formatUnits(kpis.cumulativeLostSignalUnits)} u</strong> of true demand from ERP sales feeds.
+          Apparent accuracy is <strong class="tabular">${formatPct(kpis.apparentAccuracyPct)}</strong> and the fill rate is
+          <strong class="tabular">${formatPct(kpis.serviceLevelPct)}</strong>.
         </p>
       </div>`
     : '';
@@ -209,12 +209,12 @@ export function renderSandboxSciencePanel(hostEl, { levers = {}, kpis = {}, repl
     const b = replay.bestByMaturity?.[m.key];
     if (!b) return '';
     const shortTag = m.key === 'l1_static' ? 'L1' : m.key === 'l2_error' ? 'L2' : 'L3';
-    return `<div class="sb-best-row"><span class="sb-best-tag ${m.inkClass}">${shortTag}</span><span class="tabular">${b.safetyWeeks}w · ${fmtEurK(b.totalInvCostEur)} · ${fmtPct(b.serviceLevelPct)}</span></div>`;
+    return `<div class="sb-best-row"><span class="sb-best-tag ${m.inkClass}">${shortTag}</span><span class="tabular">${b.safetyWeeks}w · ${formatCompactEur(b.totalInvCostEur)} · ${formatPct(b.serviceLevelPct)}</span></div>`;
   }).join('');
 
   const note = getResearchNote('sim_first_inventory');
   const backlogLine = (backlogEnd > 0 || backlogTot > 0)
-    ? ` · Carried: ${fmtUnits(backlogTot)} u (End: ${fmtUnits(backlogEnd)} u)`
+    ? ` · Carried: ${formatUnits(backlogTot)} u (End: ${formatUnits(backlogEnd)} u)`
     : '';
 
   hostEl.innerHTML = `
@@ -231,8 +231,8 @@ export function renderSandboxSciencePanel(hostEl, { levers = {}, kpis = {}, repl
     <div class="sb-science-metrics">
       <div class="sb-science-metric">
         <span class="sb-metric-label">Economic Optimal Target</span>
-        <strong class="sb-metric-value tabular">${fmtPct(eco.recommendedTargetPct ?? 0)}</strong>
-        <span class="sb-metric-sub">${escapeHtml(eco.formulaLabel || 'CR* = Cᵤ/(Cᵤ+Cₒ)')} · α* ${fmtPct(eco.alphaBackorderPct ?? 0)} vs CR* ${fmtPct(eco.newsvendorCriticalRatioPct ?? 0)}</span>
+        <strong class="sb-metric-value tabular">${formatPct(eco.recommendedTargetPct ?? 0)}</strong>
+        <span class="sb-metric-sub">${escapeHtml(eco.formulaLabel || 'CR* = Cᵤ/(Cᵤ+Cₒ)')} · α* ${formatPct(eco.alphaBackorderPct ?? 0)} vs CR* ${formatPct(eco.newsvendorCriticalRatioPct ?? 0)}</span>
       </div>
       <div class="sb-science-metric">
         <span class="sb-metric-label">Demand Regime &amp; Ch. 6 Order Jump</span>
