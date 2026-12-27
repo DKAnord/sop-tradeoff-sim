@@ -284,7 +284,7 @@ export function createIbpCockpit(rootEl, {
     onInspectMonth: (idx) => openInspectModal(idx),
   });
   const renderSimple = () => renderSimpleCockpitView(rootEl, ui, {
-    mpHooks, isTurnLocked, lockTurnInputs, markDirty, snapshotActive, toggleResearchDrawer, bindMetaBar, commitTurn,
+    mpHooks, isTurnLocked, lockTurnInputs, markDirty, snapshotActive, toggleResearchDrawer, bindMetaBar, commitTurn, setDepth,
   });
   const renderDeep = ({ keepFocus = false } = {}) => renderDeepCockpitView(rootEl, ui, {
     keepFocus, mpHooks, isTurnLocked, lockTurnInputs, markDirty, snapshotActive,

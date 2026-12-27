@@ -125,7 +125,7 @@ export function buildExecOpsSectionHtml(constraints, dctx, selectedId) {
   return `${buildOpsBaselineBarHtml(dctx, selectedId, 'data-exec-ops')}<div class="ops-cards-grid">${cardsHtml}</div>`;
 }
 
-export function buildSimpleCockpitGridHtml({ decision, mName, mdBtns, turnLocked, showResearch, domainId = 'consumer_goods' }) {
+export function buildSimpleCockpitGridHtml({ decision, mName, mdBtns, turnLocked, showResearch, domainId = 'consumer_goods', canGoDeep = true }) {
   const fashion = domainId === 'fashion_house';
   return `<div class="exec-cockpit-grid">
     <section class="exec-controls-grid" aria-label="Decisions">
@@ -138,7 +138,7 @@ export function buildSimpleCockpitGridHtml({ decision, mName, mdBtns, turnLocked
         <p class="plain-hint">Move right to give the sales team’s estimate more weight in the demand plan.</p>
       </div>
       ${fashion ? '<div id="fashion-exec-host"></div>' : ''}
-      <details class="fold" id="more-decisions"${fashion ? '' : ' open'}>
+      <details class="fold" id="more-decisions" open>
         <summary>${fashion ? 'Other decisions' : 'Supply and pricing'}<small id="decision-summary"></small></summary>
         <div class="plan-row">
           <label class="checkbox-hit" for="exec-autodebias"><input id="exec-autodebias" type="checkbox" ${decision.autoDebias ? 'checked' : ''} />Adjust for sales bias</label>
@@ -158,6 +158,7 @@ export function buildSimpleCockpitGridHtml({ decision, mName, mdBtns, turnLocked
           <div class="seg-group" role="group" aria-label="Pricing">${mdBtns}</div>
         </div>
       </details>
+      ${canGoDeep ? '<p class="plain-hint">Need range, forecast models, or customer allocation? <button type="button" class="text-btn" id="exec-open-deep">Switch to Detailed 6-stage view →</button></p>' : ''}
     </section>
     <aside class="projection" aria-label="Projected result">
       <h2 class="eyebrow">Projected profit before tax</h2>

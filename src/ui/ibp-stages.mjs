@@ -171,7 +171,8 @@ export function renderCustomerStage(host, { decision, comparison }) {
     ${more('customer-margin', 'What does each channel cost?',
       table(['Per unit', 'Gross margin', 'Cost to serve', 'Net margin'], tiers.map(t => [
         escapeHtml(t.shortName), formatEur(t.grossMarginPerUnit, 2), formatEur(t.ctsPerUnit, 2), formatEur(t.pocketMarginPerUnit, 2),
-      ])) + '<p>Net margin here deducts picking, returns, delivery and payment delays. Contract penalties apply separately.</p><div id="s5-cts-chart"></div>')}`;
+      ])) + '<p>Net margin here deducts picking, returns, delivery and payment delays. Contract penalties apply separately.</p><div id="s5-cts-chart"></div>',
+      'Net margin & CTS chart')}`;
   renderCustomerCtsChart(host.querySelector('#s5-cts-chart'), allocation);
 }
 
@@ -232,6 +233,8 @@ const RESPONSES = {
   overtime_3pl: 'Overtime and extra storage', air_nearshore: 'Local sourcing and air',
   rebalance_smooth: 'Build early and redistribute', ration_defer: 'Cap orders and defer promotions',
 };
+const REGIMES = { lost_sales: 'Cancel', hybrid: 'Carry half', backorder: 'Carry all' };
+const BUFFERS = { default: 'Standard buffer', l1_static: 'Fixed buffer', l2_error: 'Error buffer', l3_dynamic: 'Seasonal buffer' };
 
 export function renderOpsStage(host, { game, preview, comparison, decision: d, labelPack, selectedNodeId, onNodeSelect, onDecisionChange }) {
   const { constraints: c, inventoryScience, multiConstraints } = preview;
@@ -267,18 +270,20 @@ export function renderOpsStage(host, { game, preview, comparison, decision: d, l
       }) + range('s4-pull-fwd', 'pullForwardPct', 'Bring production forward', d.pullForwardPct, {
         max: 30, hint: 'Spread peak production across earlier weeks. Changes inside the fixed schedule may cost extra.',
       }) + table(['Change vs standard at forecast demand', 'Profit'], c.pushbackOptions.map(o =>
-        [RESPONSES[o.id], formatSignedExactEur(o.ebtDeltaEur)])))}
+        [RESPONSES[o.id], formatSignedExactEur(o.ebtDeltaEur)])),
+      `Hub shift ${d.hubShiftPct > 0 ? `+${d.hubShiftPct}` : d.hubShiftPct}% · Pull-forward ${d.pullForwardPct}%`)}
     ${more('supply-policy', 'Backorders and stock buffers',
       field('Unfilled orders', 'demandRegime', d.demandRegime,
         [['lost_sales', 'Cancel'], ['hybrid', 'Carry half'], ['backorder', 'Carry all']],
         `${formatUnits(inventoryScience.backlogCarryUnits)} backorders at opening. Carrying unfilled orders forward adds ${formatEur(m.backorderFeeEur)} in fees this month.`)
       + field('Stock buffer', 'policyMaturity', d.policyMaturity,
         [['default', 'Standard'], ['l1_static', 'Fixed'], ['l2_error', 'By error'], ['l3_dynamic', 'Seasonal']],
-        'A fixed buffer follows average demand. An error buffer grows when forecasts are less reliable. A seasonal buffer anticipates the next peak.'))}
+        'A fixed buffer follows average demand. An error buffer grows when forecasts are less reliable. A seasonal buffer anticipates the next peak.'),
+      `${REGIMES[d.demandRegime] || 'Cancel'} · ${BUFFERS[d.policyMaturity] || 'Standard buffer'}`)}
     ${more('network-map', 'Warehouse and factory capacity',
       table(['Resource', 'Load or cost'], measures) +
       `<p>Loads above 100% need extra capacity. Opening stock may still cover orders when production falls short.</p>
-       <div id="s4-shadow-chart"></div><div id="s4-supply-graph"></div>`, `${formatPct(c.peakHubUtilPct, 0)} peak warehouse load`)}`;
+       <div id="s4-shadow-chart"></div><div id="s4-supply-graph"></div>`, `${formatPct(c.peakHubUtilPct, 0)} peak · map & constraints`)}`;
 
   host.querySelector('#s4-capacity').addEventListener('change', e => onDecisionChange({ opsResponseId: e.target.value || null }));
   renderSupplyGraph(host.querySelector('#s4-supply-graph'), c.graph, {
@@ -322,7 +327,8 @@ export function renderForecastStage(host, { game, preview, decision, stage2Horiz
       <p>Mean absolute percentage error (MAPE) gives small and large observations equal weight and can favour low forecasts.</p>`,
       `${byValue ? 'Margin' : 'Units'} · ${period}`)}
     ${more('forecast-band', 'Demand outlook', (game.weatherProfile ? `<p>${escapeHtml(game.weatherProfile.summary)}</p>` : '') + '<div id="s2-fan-chart"></div>' +
-      `<p>In past tests ${formatPct(selected.backtestCoveragePct)} of outcomes fell inside this model’s 80% interval.</p>`)}
+      `<p>In past tests ${formatPct(selected.backtestCoveragePct)} of outcomes fell inside this model’s 80% interval.</p>`,
+      '80% interval & fan chart')}
     ${more('forecast-history', 'Data for next month',
       check('s2-feed', 'censoredHistory', decision.censoredHistory, 'Record only the sales we could fulfil') +
       `<p>Recording only sales hides unmet demand after stockouts. So far, ${formatUnits(history.cumulativeLostSignalUnits)} units have been left out of the history.</p>`,
@@ -370,14 +376,15 @@ export function renderSalesStage(host, { preview, decision: d, labelPack, onDeci
     ${check('s3-autodebias', 'autoDebias', d.autoDebias, 'Adjust estimates for past sales bias')}
     ${more('sales-evidence', 'Check the evidence by product',
       `<p>Review the three estimates and adjust their weights independently. Checking evidence also refines the bias adjustment.</p>${evidence}`,
-      overrides ? `${overrides} custom weights` : '3 sales estimates')}
+      overrides ? `${overrides} custom weights · audit` : 'Per-family weights & audit')}
     ${more('sales-price', 'Selling price', field('Discount', 'markdownAction', d.markdownAction,
       Object.values(MARKDOWN_ACTIONS).map(m => [m.id, m.label]),
       `The model assumes ${price.demandLift === 1 ? 'no demand lift at full price' : `${formatPct((price.demandLift - 1) * 100, 0)} more demand at this discount`}. Compare units sold with profit before tax.`), price.label)}
     ${more('sales-targets', 'Compare with the budget',
       check('s3-blind-consensus', 'blindConsensus', d.blindConsensus, 'Hide the budget during sales planning') +
       (d.blindConsensus ? '<p>Agree on a demand forecast before reviewing the financial target.</p>'
-        : `<p>Finance budgeted for ${formatUnits(c.budgetUnits)} units. Sales proposed ${formatUnits(s.totalSalesUnits)}. The current plan calls for ${formatUnits(c.totalConsensusUnits)} before discounts and disruptions.</p>`))}`;
+        : `<p>Finance budgeted for ${formatUnits(c.budgetUnits)} units. Sales proposed ${formatUnits(s.totalSalesUnits)}. The current plan calls for ${formatUnits(c.totalConsensusUnits)} before discounts and disruptions.</p>`),
+      d.blindConsensus ? 'Blind consensus' : 'Budget shown')}`;
   bindChoice(host, 'data-audit-id', id => onDecisionChange({ auditedIds: [...d.auditedIds, id] }));
   return live => { host.querySelector('#sales-comparison').innerHTML = forecastBars(live, d.autoDebias); };
 }
@@ -445,15 +452,18 @@ export function renderReconcileStage(host, ctx) {
         ['Free cash flow', formatEur(m.freeCashFlowEur)],
       ]), formatSignedExactEur(m.ebtEur - before.projectedMetrics.ebtEur))}
     ${more('review-budget', 'Forecast vs budget', '<div id="s6-pvm-bridge"></div>' +
-      table(['Team', 'View at forecast demand'], debate.personas.map(p => [names[p.role], escapeHtml(p.headline)])))}
+      table(['Team', 'View at forecast demand'], debate.personas.map(p => [names[p.role], escapeHtml(p.headline)])),
+      'PVM waterfall & team views')}
     ${more('review-alternatives', 'Try a different plan',
       '<p>Pin the draft first to keep a copy. Selecting an alternative replaces decisions across teams. The figures below use each proposal’s own forecast.</p>' +
-        debate.packages.map(proposal).join(''))}
+        debate.packages.map(proposal).join(''),
+      '3 preset packages')}
     ${vintage ? more('review-past', 'Forecast accuracy so far',
       table(['Error', 'Units', 'Margin'], [
         ['Absolute', formatPct(vintage.realizedUnitMaePct), formatPct(vintage.realizedValueMaePct)],
         ['Bias', formatPct(vintage.realizedUnitBiasPct), formatPct(vintage.realizedValueBiasPct)],
-      ]) + '<div id="s6-vintage-chart"></div>') : ''}`;
+      ]) + '<div id="s6-vintage-chart"></div>',
+      'Error, bias & FVA chart') : ''}`;
 
   renderPvmBridgeChart(host.querySelector('#s6-pvm-bridge'), bridge);
   if (vintage) renderVintageFvaChart(host.querySelector('#s6-vintage-chart'), vintage);

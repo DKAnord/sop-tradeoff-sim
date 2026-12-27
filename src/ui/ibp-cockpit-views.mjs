@@ -56,7 +56,7 @@ function planningHeader(ui, mpHooks) {
 
 export function renderSimpleCockpitView(rootEl, ui, {
   mpHooks, isTurnLocked, lockTurnInputs, markDirty, snapshotActive,
-  toggleResearchDrawer, bindMetaBar, commitTurn,
+  toggleResearchDrawer, bindMetaBar, commitTurn, setDepth,
 }) {
   function setDecision(key, value, { persist = true } = {}) {
     if (isTurnLocked()) return;
@@ -112,6 +112,7 @@ export function renderSimpleCockpitView(rootEl, ui, {
   }
 
   const g = ui.game, turnLocked = isTurnLocked();
+  const canGoDeep = !mpHooks?.isDepthLockedSimple?.();
   const mdBtns = MD_OPTIONS.map((md) => {
     const act = ui.decision.markdownAction === md.id;
     return `<button type="button" class="seg-btn ${act ? 'is-active' : ''}" data-exec-md="${escapeHtml(md.id)}" aria-pressed="${act}">${escapeHtml(MD_DEFAULT_LABELS[md.id] || md.label)}</button>`;
@@ -119,12 +120,13 @@ export function renderSimpleCockpitView(rootEl, ui, {
   rootEl.innerHTML = `${planningHeader(ui, mpHooks)}
     <div id="exec-shock-wrap"></div>
     ${buildSimpleCockpitGridHtml({ decision: ui.decision, mName: fullMonth(monthNameOf(g)), mdBtns,
-      turnLocked, showResearch: ui.showResearch, domainId: g.domainId })}`;
+      turnLocked, showResearch: ui.showResearch, domainId: g.domainId, canGoDeep })}`;
 
   bindMetaBar();
   updateExecDynamic();
   mpHooks?.renderArenaBar?.(rootEl, g);
   rootEl.querySelector('#exec-close-research')?.addEventListener('click', () => toggleResearchDrawer(false));
+  rootEl.querySelector('#exec-open-deep')?.addEventListener('click', () => setDepth?.('deep'));
   rootEl.querySelector('#exec-sales-weight').addEventListener('input', e => setDecision('salesWeightPct', Number(e.target.value), { persist: false }));
   rootEl.querySelector('#exec-sales-weight').addEventListener('change', e => setDecision('salesWeightPct', Number(e.target.value), { persist: true }));
   rootEl.querySelector('#exec-autodebias').addEventListener('change', e => setDecision('autoDebias', e.target.checked));
