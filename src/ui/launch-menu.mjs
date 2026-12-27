@@ -4,6 +4,8 @@ import { iconSvg } from './icons.mjs';
 import { escapeHtml } from './format.mjs';
 
 const PLAY_MODES = [
+  { id: 'case', icon: 'spark', title: 'Guided fashion case', action: 'Start guided case',
+    desc: 'A 10–15 minute autumn buying exercise: set a forecast, revise it with the team, and compare both plans on the same market.' },
   { id: 'solo', icon: 'person', title: 'Individual simulation', action: 'Start simulation',
     desc: 'Plan a year on your own and compare your decisions with a computer-generated plan.' },
   { id: 'roleplay', icon: 'users', title: 'Team workshop', action: 'Set up workshop',
@@ -43,12 +45,11 @@ export function renderLaunchMenu(rootEl, opts = {}) {
     sessions = null,
     selectedDomainId = 'consumer_goods',
     activePack = null,
-    selectedMode = 'solo',
+    selectedMode = 'case',
     selectedDepth = 'simple',
     selectedScenarioId = scenarios[0]?.id || 'balanced_year',
     selectedSeed = 2026,
     seedError = '',
-    onOpenCase,
     onSelectDomain,
     onOpenPackModal,
     onSelectMode,
@@ -82,9 +83,15 @@ export function renderLaunchMenu(rootEl, opts = {}) {
     const saved = sessions?.getBadge?.(sc.id, null);
     return `<option value="${escapeHtml(sc.id)}"${sc === activeSc ? ' selected' : ''}>${escapeHtml(sc.name)} · ${escapeHtml(sc.difficulty)}${saved ? ' · ' + escapeHtml(saved) : ''}</option>`;
   }).join('');
-  const setup = mode.id === 'sandbox'
-    ? `<p>The sandbox uses a separate consumer goods model. Compare operating policies under steady demand or choose one of four disruption presets.</p>`
-    : `${choices('domain', 'Industry', [['consumer_goods', 'Consumer goods'], ['fashion_house', 'Fashion house']], selectedDomainId)}
+  const setup = mode.id === 'case'
+    ? `<p>A fashion business is buying its autumn collection. Sales wants stock for the wholesale peak, Logistics faces an automated warehouse cap, and Finance watches cash and slow stock.</p>
+      <p><strong>1. Sales forecast</strong> — weigh Sales against the statistical model.<br>
+        <strong>2. Team review</strong> — adjust forecast weight, manual warehouse routing, and clearance.<br>
+        <strong>3. Results</strong> — compare original and revised plans on identical full-year markets.</p>
+      <p>No setup required. Share a link ending in <code>?case</code> to open this exercise directly.</p>`
+    : mode.id === 'sandbox'
+      ? `<p>The sandbox uses a separate consumer goods model. Compare operating policies under steady demand or choose one of four disruption presets.</p>`
+      : `${choices('domain', 'Industry', [['consumer_goods', 'Consumer goods'], ['fashion_house', 'Fashion house']], selectedDomainId)}
       <div class="setup-field">
         <label for="launch-scenario">Scenario</label>
         <select id="launch-scenario" class="field-select">${options}</select>
@@ -109,8 +116,7 @@ export function renderLaunchMenu(rootEl, opts = {}) {
 
   rootEl.innerHTML = `<div class="launch-shell">
     <header class="launch-heading">
-      <div><button type="button" class="text-btn" id="open-buying-case">← Guided fashion case</button>
-      <h1 class="page-title">All exercises</h1>
+      <div><h1 class="page-title">Planning exercises</h1>
       <p class="page-lead">Explore how decisions across the supply chain affect profit, inventory and service.</p></div>
       <img src="./styles/harbour.svg" width="510" height="153" alt="" />
     </header>
@@ -124,7 +130,7 @@ export function renderLaunchMenu(rootEl, opts = {}) {
         ${menu}
       </section>
       <section class="setup-panel" aria-label="Simulation settings">
-        <h2 class="eyebrow">${mode.id === 'sandbox' ? 'Sandbox model' : 'Simulation settings'}</h2>
+        <h2 class="eyebrow">${mode.id === 'case' ? 'Opening exercise' : mode.id === 'sandbox' ? 'Sandbox model' : 'Simulation settings'}</h2>
         ${setup}
         ${mode.id === 'solo' && sessions?.hasProgress?.(activeSc?.id) ? '<p>Starting again will replace your saved run for this scenario.</p>' : ''}
         <button type="button" class="btn btn-primary btn-lg" id="launch-start-btn">${mode.action} ${iconSvg('arrowRight', 19)}</button>
@@ -133,7 +139,6 @@ export function renderLaunchMenu(rootEl, opts = {}) {
   </div>`;
 
   focus?.restore();
-  rootEl.querySelector('#open-buying-case').addEventListener('click', onOpenCase);
   rootEl.querySelector('#launch-resume-btn')?.addEventListener('click', () => {
     if (resumeSlot) onResume?.(resumeSlot.scenarioId);
   });

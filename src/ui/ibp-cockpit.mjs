@@ -55,7 +55,7 @@ export function createIbpCockpit(rootEl, {
     showMonthClose: false, inspectMonthIdx: null, isHistoricalModal: false,
     skipRecaps: readSkipRecapsPref(),
     sessionNotice: hasInitChallenge ? `Shared challenge loaded: ${chSc.name} · Seed #${chSeed}.` : '',
-    showLaunchMenu: hasInitChallenge ? false : !skipLaunchMenu, launchMode: 'solo', launchDepth: initDepth,
+    showLaunchMenu: hasInitChallenge ? false : !skipLaunchMenu, launchMode: 'case', launchDepth: initDepth,
     launchDomainId: isFashionScenario(initScenarioId) ? 'fashion_house' : 'consumer_goods',
     launchScenarioId: initScenarioId, launchSeed: initSeed, launchSeedError: '',
     activeLabelPack: initLabelPack || null,
@@ -174,7 +174,9 @@ export function createIbpCockpit(rootEl, {
     sessions.setActiveScenarioId(targetId); render(); scrollToTop();
   }
 
-  let showCase = !hasInitChallenge && !skipLaunchMenu && !hashPack;
+  const wantsCase = typeof window !== 'undefined'
+    && /(?:[?&]case(?:=1|=true)?(?:&|$)|#(?:.*&)?case(?:=1|=true)?(?:&|$))/i.test(window.location.href || '');
+  let showCase = wantsCase && !hasInitChallenge && !skipLaunchMenu && !hashPack;
   let renderCase;
   function renderLaunchpad() {
     if (showCase) {
@@ -191,7 +193,6 @@ export function createIbpCockpit(rootEl, {
     const domainScenarios = getScenariosForDomain(ui.launchDomainId);
     if (!domainScenarios.some((s) => s.id === ui.launchScenarioId)) ui.launchScenarioId = domainScenarios[0].id;
     renderLaunchMenu(rootEl, {
-      onOpenCase: () => { showCase = true; renderLaunchpad(); scrollToTop(); },
       scenarios: domainScenarios, sessions, selectedDomainId: ui.launchDomainId, activePack: ui.activeLabelPack,
       selectedMode: ui.launchMode, selectedDepth: ui.launchDepth,
       selectedScenarioId: ui.launchScenarioId, selectedSeed: ui.launchSeed, seedError: ui.launchSeedError,
@@ -221,6 +222,7 @@ export function createIbpCockpit(rootEl, {
       },
       onResume: (id) => resumeSavedRun(id),
       onStart: () => {
+        if (ui.launchMode === 'case') { showCase = true; renderLaunchpad(); scrollToTop(); return; }
         if (ui.launchMode === 'sandbox') { onOpenSandbox?.(); return; }
         const cleanSeed = parseValidSeed(ui.launchSeed);
         if (cleanSeed === null) { ui.launchSeedError = 'Enter integer 1–99,999.'; renderLaunchpad(); return; }

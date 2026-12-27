@@ -16,6 +16,8 @@ Open [ChainCraft](http://127.0.0.1:8080/) in a modern browser. Refresh after edi
 
 ## Present the guided case
 
+Choose **Guided fashion case** from the opening **Planning exercises** menu, or append `?case` to the URL to open it directly.
+
 1. Ask Sales how much confidence to put in its latest estimate. For a repeatable demonstration, keep **75%** and take the forecast to the team.
 2. Ask Logistics where the extra orders will go and ask Finance how much cash the business will tie up. Select **Try 40% sales and 15% manual routing**. This changes two decisions and keeps slow stock. Optionally record who owns the decision and what would trigger another review.
 3. Reveal the results. Look at August, then November, then the full year. Ask which decision the group would keep. The full-year view replays each change separately.
@@ -33,7 +35,7 @@ In the warm autumn scenario the same combined revision earns €23,909 more over
 
 ## Other exercises
 
-Choose **All exercises** to open the full planner. There are four fashion scenarios (August–July) and four consumer goods scenarios (January–December).
+Select another exercise directly from the **Planning exercises** menu (or return with **← Game menu** from inside the guided case). There are four fashion scenarios (August–July) and four consumer goods scenarios (January–December).
 
 - **Individual simulation** offers an Executive view for a short meeting and a Detailed view for six planning stages. Review assortment, statistical forecasts, sales input, supply, customer allocation and financial sign-off. The two views share a decision and a monthly close. The annual review links the largest profit surprises to the monthly records and offers CSV, JSON and PNG exports.
 - **Team workshop** gives each department its own decisions and local performance measures. Practise on one device or assign roles in a live room. In independent planning, estimates use standard settings for other departments. In shared planning, the preview combines submitted drafts and uses the computer policy for missing roles. At close, each department can compare the actual outcome with a replay that resets only its own settings.

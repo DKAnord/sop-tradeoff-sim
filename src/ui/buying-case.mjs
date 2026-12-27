@@ -245,7 +245,7 @@ export function createBuyingCase(root, { onMenu, getResume }) {
         <div class="case-actions">
           ${stage ? `<button class="text-btn" data-case="back">← ${stage === 1 ? 'Forecast' : 'Revise plan'}</button>` : ''}
           ${!stage && getResume() ? '<button class="text-btn" id="launch-resume-btn" data-case="resume">Resume simulation</button>' : ''}
-          <button type="button" class="btn btn-sm" data-case="menu">All exercises</button>
+          <button type="button" class="btn btn-sm" data-case="menu">← Game menu</button>
         </div>
       </div>
       ${body}
